@@ -1,6 +1,7 @@
 // Package approval carries a prepared assistant mutation between its owner and
-// the interaction coordinator. The executable operation is process-local: it is
-// never serialized into an interaction or a clarification journal.
+// the interaction coordinator. Executable closures remain process-local and are
+// never serialized; operations that survive manager restarts supply a versioned,
+// credential-free Durable descriptor executed by a registered family executor.
 package approval
 
 import (
@@ -32,6 +33,10 @@ type Operation struct {
 	// Denied and Unanswered preserve each tool's existing non-approval result.
 	Denied     string
 	Unanswered string
+	// Durable is an optional versioned, credential-free operation descriptor that
+	// lets a manager-owned prepared card survive restarts via a deterministic
+	// family executor. Closures above are never serialized.
+	Durable *Durable
 }
 
 // Outcome is what the original tool call returns. Clarifying is non-final: the

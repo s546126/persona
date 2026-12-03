@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { Interaction, Session } from "./types";
 import { acceptedAtRest, makeSessionLookup, shownStatus, todoRank, todoStatus, todoStatusLabel, type Todo } from "./todos";
 import { checkCount, checklist, decisionDismissed, reviewBadge, type Supervision } from "./supervision";
-import { finishedAt, FOLDED_SECTIONS, lastActivity, relatedKeys, sectionStartsFolded, SHELVE_AFTER_MS, supersededFailedStarts, todoBucket, TRIAGE_SECTIONS, triage, triageTodos, waitingForMerge } from "./todo-triage";
+import { countsAsOpen, finishedAt, FOLDED_SECTIONS, lastActivity, relatedKeys, sectionStartsFolded, SHELVE_AFTER_MS, supersededFailedStarts, todoBucket, TRIAGE_SECTIONS, triage, triageTodos, waitingForMerge } from "./todo-triage";
 import { seenCanFile } from "./todo-details";
 import { resetRestoredCache, restoreTodo } from "./todo-restore";
 
@@ -265,15 +265,20 @@ describe("triage (docs/assistant/todo-status-sop.md, decision table)", () => {
     expect(seenCanFile(row)).toBe(want);
   });
 
-  it("a finished turn seen since it last moved is Done, unless its PR is open", () => {
+  it("a finished turn seen since it last moved waits in Check and close, unless its PR is open", () => {
     // the unseen session last moved an hour ago
-    expect(at(todo("t", { agents: [agent("unseen")], seen_at: hoursAgo(0.5) }))).toMatchObject({ section: "done", rule: "seen" });
+    expect(at(todo("t", { agents: [agent("unseen")], seen_at: hoursAgo(0.5) }))).toMatchObject({ section: "check", rule: "seen" });
     expect(at(todo("t", { agents: [agent("unseen")], seen_at: hoursAgo(2) }))).toMatchObject({ section: "just_done", rule: "finished_unseen" });
     const url = "https://example.com/pull/1";
     expect(at(todo("t", { agents: [agent("unseen")], seen_at: hoursAgo(0.5), pr_url: url, stage: "review", pr_status: { url, state: "open", draft: false, review: "pending", checks: "none", conflicts: false, checked_at: new Date(NOW).toISOString() } }))).toMatchObject({ section: "parked", rule: "pr_open" });
-    // seen, it is no longer open work: every count reads it the same way
-    expect(todoBucket(todo("t", { agents: [agent("unseen")], seen_at: hoursAgo(0.5) }), lookup, NOW)).toBe("closed");
+    // seen, nobody closed it: still open work, and every count reads it the same way (#19378)
+    const seen = todo("t", { agents: [agent("unseen")], seen_at: hoursAgo(0.5) });
+    expect(todoBucket(seen, lookup, NOW)).toBe("open");
+    expect(countsAsOpen(seen, at(seen))).toBe(true);
     expect(todoBucket(todo("t", { agents: [agent("unseen")] }), lookup, NOW)).toBe("open");
+    // 48 hours without a move: shelved, as any task
+    expect(triage(seen, lookup, NOW + SHELVE_AFTER_MS)).toMatchObject({ section: "shelved", rule: "stale" });
+    expect(todoBucket(seen, lookup, NOW + SHELVE_AFTER_MS)).toBe("shelved");
   });
 
   it("legacy PR hints do not claim waiting for merge without fresh PR facts", () => {
@@ -392,7 +397,7 @@ describe("triageTodos", () => {
   });
 
   it("lists the unfinished sections open above Just finished, Shelved and Done folded with Done last (#5707)", () => {
-    expect(TRIAGE_SECTIONS).toEqual(["waiting", "working", "parked", "other", "just_done", "shelved", "done", "cancelled"]);
+    expect(TRIAGE_SECTIONS).toEqual(["waiting", "working", "parked", "other", "just_done", "check", "shelved", "done", "cancelled"]);
     expect([...FOLDED_SECTIONS]).toEqual(["shelved", "done", "cancelled"]);
     expect(sectionStartsFolded("done", [{ last: NOW - 3600_000, lead: {} }], NOW)).toBe(false);
     expect(sectionStartsFolded("done", [{ last: NOW - 25 * 3600_000, lead: {} }], NOW)).toBe(true);
@@ -410,7 +415,7 @@ describe("triageTodos", () => {
     expect(sectionStartsFolded("done", [{ last: NOW - 3600_000, lead: { done_at: hoursAgo(1), done_by: "review" } }], NOW)).toBe(true);
   });
 
-  it("unfinished to-dos lead a row and come before Just finished; seen ones are Done", () => {
+  it("unfinished to-dos lead a row and come before Just finished; seen ones wait in Check and close", () => {
     const look = makeSessionLookup([session("unseen", "unread"), session("unseen2", "unread"), session("idle", "idle", 2)]);
     const list = [
       todo("fix", { title: "Fix #512 crash on launch", agents: [agent("unseen")] }),
@@ -422,8 +427,9 @@ describe("triageTodos", () => {
     const r = triageTodos(list, look, NOW);
     expect(r.sections.other.map((g) => g.members.map((m) => m.id))).toEqual([["test", "fix"]]);
     expect(r.sections.just_done).toHaveLength(0);
-    expect(r.sections.done.map((g) => g.lead.id)).toEqual(["speed", "logs", "notes"]);
-    expect([r.open, r.shelved, r.finished]).toEqual([2, 0, 3]);
+    expect(r.sections.check.map((g) => g.lead.id)).toEqual(["speed"]);
+    expect(r.sections.done.map((g) => g.lead.id)).toEqual(["logs", "notes"]);
+    expect([r.open, r.shelved, r.finished]).toEqual([3, 0, 2]);
   });
 
   it("counts cancelled separately from open and finished", () => {

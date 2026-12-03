@@ -83,6 +83,7 @@ private const val LINKS_SHOWN = 4
 @Composable
 internal fun KnowledgeScreen(model: KnowledgeViewModel, navigator: Navigator) {
     val page by model.page.collectAsStateWithLifecycle()
+    val topicsCuration by model.topicsCuration.collectAsStateWithLifecycle()
     // The list is the current assistant's (a model per assistant): an entry opens as its.
     val owner = persona.core.designsystem.currentAssistant().id
     var tagMenu by remember { mutableStateOf(false) }
@@ -114,7 +115,14 @@ internal fun KnowledgeScreen(model: KnowledgeViewModel, navigator: Navigator) {
                 JEmptyState(stringResource(R.string.knowledge_ui_unpaired_title), stringResource(R.string.knowledge_ui_unpaired_text))
             }
             search -> searchResults(page, navigator, owner)
-            else -> listContent(page, ignored, { ignored = !ignored }, navigator, model::refresh, owner)
+            else -> {
+                if (page.filter.kind == KnowledgeKind.Topics) {
+                    topicsCurationCard(topicsCuration, model::setTopicsCuration) {
+                        navigator.navigate(KnowledgeMapRoute(owner))
+                    }
+                }
+                listContent(page, ignored, { ignored = !ignored }, navigator, model::refresh, owner)
+            }
         }
     }
     if (tagMenu) JActionSheet(listOf(JAction(stringResource(R.string.knowledge_ui_all), checked = page.filter.tag == null) { model.tag(null) }) +
@@ -444,7 +452,10 @@ internal fun KnowledgeDetailScreen(
                         }
                     }
                     agents(page.agents, navigator)
-                    if (detail.kind == KnowledgeKind.Topics.wire) topicPoints(detail, entry.name) { point, crumbs -> openPoint = point to crumbs }
+                    if (detail.kind == KnowledgeKind.Topics.wire) {
+                        topicMetaSection(detail.topicMeta)
+                        topicPoints(detail, entry.name) { point, crumbs -> openPoint = point to crumbs }
+                    }
                     val recording = entry.isRecording
                     val facts = if (recording) RecordingFacts.of(detail.meta) else null
                     facts?.let { recordingFacts(it) }
@@ -457,7 +468,8 @@ internal fun KnowledgeDetailScreen(
                         }
                     }
                     timeline(timeline(detail.log), allLog) { allLog = !allLog }
-                    val profileText = profile(detail.summary, entry.oneLine)
+                    // A topic's summary is its points as Markdown (for search and Persona): the page shows the points themselves.
+                    val profileText = if (detail.kind == KnowledgeKind.Topics.wire) "" else profile(detail.summary, entry.oneLine)
                     // A card like the other sections (and iOS): bare text sat at the card edge, left of every heading.
                     if (profileText.isNotBlank()) item("profile", contentType = "markdown") {
                         JSectionHeader(stringResource(if (recording) R.string.knowledge_ui_recording_summary else R.string.knowledge_ui_profile))
@@ -524,7 +536,13 @@ internal fun KnowledgeDetailScreen(
     openPoint?.let { (point, crumbs) ->
         PointSheet(point, crumbs, detail?.links.orEmpty(), { source -> openPoint = null; navigator.open(source, model.owner) }, { openPoint = null })
     }
-    if (editing && entry != null) KnowledgeTagEditor(entry, tagging, onSave = model::saveTags, onDismiss = { editing = false })
+    if (editing && entry != null) {
+        if (detail?.kind == KnowledgeKind.Topics.wire) {
+            KnowledgeTopicEditor(entry, detail, tagging, onSave = model::saveTags, onDismiss = { editing = false })
+        } else {
+            KnowledgeTagEditor(entry, tagging, onSave = model::saveTags, onDismiss = { editing = false })
+        }
+    }
     if (handoffOpen && access.writes && detail != null && meetingTargets.isNotEmpty()) {
         MeetingHandoffSheet(meetingTargets, machineRows, meetingHandoffTranscriptOffered(detail), handoffSheet?.again, meetingWork,
             onSend = model::handOff,

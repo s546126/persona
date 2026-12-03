@@ -520,7 +520,11 @@ func (n *Node) discoverCodex() {
 	r.mu.Unlock()
 	cfg := n.codexInventory()
 	// Existing official control sockets are discoverable without starting a daemon.
+	deadline := time.Now().Add(n.codexHomeListBudget())
 	for _, home := range cfg.Homes {
+		if !n.codexHomeReadable(home, deadline) {
+			continue
+		}
 		socket := filepath.Join(home, "app-server-control", "app-server-control.sock")
 		// 0.163's socket is an alias to one in a shared private directory (codexSocketPath).
 		if p, err := codexSocketPath(socket); err != nil {
@@ -833,6 +837,9 @@ func (p *codexListPass) appState(home string) *codexAppState {
 	if p == nil {
 		return loadCodexAppState(home)
 	}
+	if p.homeUnavailable(home) {
+		return nil
+	}
 	app, ok := p.apps[home]
 	if !ok {
 		app = loadCodexAppState(home)
@@ -913,8 +920,9 @@ func (n *Node) lastCodexRow(id string) (proto.Session, bool) {
 }
 
 func (n *Node) codexSessions(seen map[string]bool) []proto.Session {
-	out := n.codexSessionsIn(seen, newCodexListPass())
-	n.linkCodexSides(out)
+	pass := newCodexListPass()
+	out := n.codexSessionsIn(seen, pass)
+	n.linkCodexSidesIn(out, pass)
 	return out
 }
 
@@ -961,6 +969,8 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *codexListPass) []prot
 	}
 	var adopted []adoption
 	desktopAsks := map[string]codexSource{}
+	nativeQueues := map[string]map[string][]string{}
+	nativeQueueRead := map[string]bool{}
 	emitUnavailable := func(id string, src codexSource) {
 		if last, ok := previous[id]; ok && !seen[id] && !pass.runtimeOf(src.thread).live &&
 			(!n.agentFiltered("codex", src.path) || n.keptSessions()[id]) {
@@ -1080,6 +1090,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *codexListPass) []prot
 		if c, t, err := n.codexOwner(id); err == nil {
 			elsewhere = true
 			s.SourceKind, s.SourceInstanceID, s.Status, s.Attached = "codex_app_server", c.spec.ID, t.status, t.joined
+			s.Capabilities.QueueEdit, s.Capabilities.QueueSendNow = proto.Bool(false), proto.Bool(false)
 			if t.failure != "" { // turn/completed said it failed: before the rollout read has it
 				reported(t.failure, t.failureKind, m.turnErr).set(&s)
 			}
@@ -1143,6 +1154,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *codexListPass) []prot
 		} else if codexDesktopChatIn(src, pass) {
 			// Retain App identity and grouping when an update removes its bus, including database-only chats.
 			s.AgentName, s.AgentSurface = "Codex App", transcript.SurfaceDesktop
+			s.Capabilities.QueueEdit, s.Capabilities.QueueSendNow = proto.Bool(false), proto.Bool(false)
 			busUp := pass.desktopBusAvailable(src.home)
 			s.Capabilities.Send = busUp || codexDesktopQueueCLI(src.home) != ""
 			elsewhere, desktopViewOnly = s.Capabilities.Send, !s.Capabilities.Send
@@ -1177,6 +1189,16 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *codexListPass) []prot
 			}
 		} else if o.cli {
 			s.AgentName, s.AgentSurface = "Codex CLI", transcript.SurfaceCLI
+		}
+		if !nativeQueueRead[src.home] {
+			nativeQueues[src.home], _ = codexNativeQueue(src.home)
+			nativeQueueRead[src.home] = true
+		}
+		if queues := nativeQueues[src.home]; queues != nil {
+			s.Queued = queues[src.thread]
+		} else if last, ok := previous[id]; ok {
+			// A transient database failure is not evidence that Codex consumed input.
+			s.Queued = last.Queued
 		}
 		if claim.session != "" {
 			if !elsewhere {

@@ -113,7 +113,7 @@ func sectionItemByKey(v *wire.View, key string) (wire.Component, bool) {
 // routine -> deleting routine in Scheduled tasks unbinds page -> rebinding on kept page grants from conversation ->
 // owner Delete now & 30-day purge leave no routine.
 func TestPageWatchDraftPreviewKeepAndRoutineLifecycle(t *testing.T) {
-	s, _, database := pagesToolService(t)
+	s, hub, database := pagesToolService(t)
 	ctx := context.Background()
 
 	watch := map[string]any{
@@ -295,11 +295,13 @@ func TestPageWatchDraftPreviewKeepAndRoutineLifecycle(t *testing.T) {
 	}
 
 	// Binding a new routine on a kept page grants data right from that conversation and enables immediately.
+	attestScheduleOwnerTurn(t, s, hub.fakeHub, "server", "conv-1", "每天定时帮我新建或修改这个周期任务")
 	if _, err := callToolText(s, "server", "conv-1", "schedule_routine", map[string]any{
-		"page_id": pageID,
-		"title":   "Cloud Spend Daily",
-		"prompt":  "Check spend daily.",
-		"time":    "08:00",
+		"page_id":        pageID,
+		"title":          "Cloud Spend Daily",
+		"prompt":         "Check spend daily.",
+		"time":           "08:00",
+		"user_requested": true,
 	}); err != nil {
 		t.Fatalf("bind routine on kept page: %v", err)
 	}

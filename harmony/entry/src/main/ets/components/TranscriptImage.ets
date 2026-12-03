@@ -262,7 +262,7 @@ export struct TranscriptImage {
       NativeImageInspectorSheet({
         pixelMap: this.pixels!,
         ratio: this.ratio,
-        canEdit: !!this.loaded && !this.busy && ['image/jpeg', 'image/png'].includes(this.loaded.mime),
+        canEdit: !!this.pixels && this.model.connected && !this.busy && (!this.loaded || ['image/jpeg', 'image/png'].includes(this.loaded.mime)),
         showGalleryAction: true,
         onClose: () => { this.inspectorOpen = false; },
         onOpenGallery: () => { void this.preview(); },

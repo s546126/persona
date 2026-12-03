@@ -359,7 +359,7 @@
         "network": {"type": "array", "items": {"$ref": "#/$defs/NetworkEntry"}},
         "hub_api": {"type": "boolean", "description": "The old way: the hub's full token. With hub scopes, the scopes win."},
         "hub": {"type": "array", "description": "The scopes of the hub's API it calls: its token opens their routes only.",
-          "items": {"type": "string", "pattern": "^(kb\\.read|kb\\.write|kb\\.import_status|sent\\.read|inbox\\.read|inbox\\.write|agents\\.read|agents\\.attention|agents\\.control|agents\\.archive_idle|agents\\.permission_mode|machines\\.read|machines\\.pair|browser\\.run|notify|push\\.grading|assistant\\.ask|spaces|assistant\\.read|assistant\\.memory\\.read|assistant\\.entries\\.read|assistant\\.entries\\.write|todos\\.read|todos\\.write|tasks\\.schedule|decisions\\.raise|bots\\.feishu\\.identity|bots\\.feishu\\.handoff|leaders\\.read|leaders\\.write|assistant\\.dispatch_policy|assistant\\.start_defaults|dispatch.guard|models|transcription|market\\.refresh_own|assistant\\.events|lark\\.messages\\.read|health\\.archive\\.read|extensions\\.call:[a-z0-9][a-z0-9_-]{0,31})$"}},
+          "items": {"type": "string", "pattern": "^(kb\\.read|kb\\.write|kb\\.import_status|sent\\.read|inbox\\.read|inbox\\.write|agents\\.read|agents\\.attention|agents\\.control|agents\\.archive_idle|agents\\.permission_mode|machines\\.read|machines\\.pair|launchers\\.read|browser\\.run|notify|push\\.grading|assistant\\.ask|spaces|assistant\\.read|assistant\\.memory\\.read|assistant\\.entries\\.read|assistant\\.entries\\.write|todos\\.read|todos\\.write|tasks\\.schedule|decisions\\.raise|bots\\.feishu\\.identity|bots\\.feishu\\.handoff|leaders\\.read|leaders\\.write|assistant\\.dispatch_policy|assistant\\.start_defaults|dispatch.guard|models|transcription|market\\.refresh_own|assistant\\.events|lark\\.messages\\.read|health\\.archive\\.read|extensions\\.call:[a-z0-9][a-z0-9_-]{0,31})$"}},
         "launcher_keys": {"type": "boolean"},
         "gh_login": {"type": "boolean", "description": "It asks the hub for the GitHub token of a computer's gh login (the one the user picks for the GitHub connector), held in its memory only."},
         "usage_gateways": {"type": "boolean", "description": "It reads the account list of the account-pool gateways in the hub's usage sources (usage.gateway_accounts): accounts, status and quota windows, never a key."},
@@ -433,6 +433,7 @@
         "agent_filters": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/AgentFilterItem"}},
         "tunnels": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/TunnelItem"}},
         "routine_facts": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/RoutineFactsItem"}},
+        "inbox_scopes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/InboxScopeItem"}},
         "error_reports": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/ErrorReportsItem"}},
         "auth_relay": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/AuthRelayItem"}},
         "secret_providers": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/SecretProviderItem"}},
@@ -856,6 +857,22 @@
         "title": {"type": "string", "minLength": 1, "maxLength": 80}
       },
       "required": ["id", "title"]
+    },
+    "InboxScopeContributionID": {
+      "type": "string",
+      "x-id": "InboxScopeContributionID",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+      "description": "Identifies one Inbox scope provider within its extension."
+    },
+    "InboxScopeItem": {
+      "description": "A provider of Inbox scopes (inbox_scope.list, inbox_scope.channels): named sets of connector channels the user can narrow the Inbox to. Requires an RPC runtime.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/InboxScopeContributionID"},
+        "name": {"type": "string", "minLength": 1, "maxLength": 40}
+      },
+      "required": ["id", "name"]
     },
     "ErrorReportsItem": {
       "description": "It is given the error and crash reports of the hub and the user's devices (error_reports.deliver): needs the program to speak the protocol, on_startup and permissions.error_reports.",

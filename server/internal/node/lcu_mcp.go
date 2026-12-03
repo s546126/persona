@@ -88,9 +88,14 @@ func (n *Node) lcuComputerCall(ctx context.Context, params json.RawMessage) (*pr
 		Args         json.RawMessage `json:"args"`
 		KeepAwake    bool            `json:"keep_awake"`
 		CallID       json.RawMessage `json:"call_id"`
+		// Secrets are Cua Driver's only (computer_fill.go): LCU refuses them rather than run the steps without.
+		Secrets json.RawMessage `json:"secrets"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, err
+	}
+	if len(p.Secrets) > 0 && string(p.Secrets) != "null" {
+		return nil, errors.New("Nothing was filled: secrets are filled through Cua Driver; this Mac's computer-use backend is LCU")
 	}
 	if p.KeepAwake {
 		awake.operated()

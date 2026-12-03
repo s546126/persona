@@ -1,5 +1,16 @@
 # Lessons: assistant (headless Claude / Codex)
 
+- A copy of an assistant chat is an ordinary chat with every tool unless its origin says otherwise. Branch to new chat
+  copies the transcript and the supervision instructions, and the hub sees an ordinary conversation: it may supervise what
+  it starts (`liveSideSupervisor`), send to Agents and leads, and raise its own cards, while the model believes it is the
+  main chat. An assistant side chat is therefore made only after its read-only origin is noted (`aside`), the policy is
+  the manager's on every tool entry point (`aside_policy.go`), and the node narrows the process's built-ins too; a note
+  in the prompt explains the limits but enforces none of them.
+
+- A folded task can still count in its own status bucket (#19908). The legacy To-dos list counts a carried step
+  with its parent, while Task Workspace counts each matching task in its own bucket. Derive workspace totals
+  from the bucket membership before folding so a filter or expansion cannot give the same board two totals.
+
 - A Claude Code `queued_command` absorbed mid-turn is delivery of that supervision send (#20091). The parser sets
   `Item.Queued` on the user text item; a matching `relay_id` in its message-source block completes confirmation.
   Do not require a non-queued user line, and do not read the attachment's `delivery_id` — that UUID is the runtime's,
@@ -207,6 +218,8 @@
   new attempted text; audit that outcome separately and never report a fresh send.
 
 - Never use a held Postgres transaction or pooled connection as a lock across RPCs, human waits, or same-pool queries (#18578). `WithConversationEpoch`, `WithTodoRecoverySweep`, and `WithExternalInboxSweep` each held a transaction (row `FOR SHARE` or `pg_try_advisory_xact_lock`) without passing `tx` to their callback, causing callbacks to re-enter the same `MaxConns=8` pool and deadlock permanently under concurrent load; `Peer.Serve` synchronous DB writes, `AutoDoneTodo`/`ReviewTodo` transaction guards calling `logicalIndex()` / `ListTodoDecisions`, `SetTodoDecisionSupersedes` keeping a pooled `*pgxpool.Conn` across `ListTodoDecisions`, `LockKeyRotation`/`LockManagerMove` borrowing pooled slots, and `InboxItems` invoking callbacks over open `pgx.Rows` shared the same failure class. Replace callback lock wrappers with short-transaction durable leases (`conversation_execution_leases`, `manager_background_leases`) + compile-time I/O gates (`PhysicalCtx`) + node-side monotonic epoch fences (`RetiredAtEpoch`), isolate manager pools (`:fg`/`:bg`/`:ctl`) with bounded acquires and per-pool `idle_in_transaction_session_timeout`/`lock_timeout`, decouple `Peer.Serve` events via a per-machine ordered async queue with a `state.load` flush barrier, enforce R1/R2 in `internal/archguard`, keep `/api/v1/health` pure in-memory 200 (separate from `/api/v1/ready` and `/api/v1/health/deep`), and test every new path under `MaxConns=1` + `WithStrictReentrant()` + `TestPoolFreeAtIOBoundary`.
+
+  Session `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` are recovery backstops, never proof that a transaction boundary is correct. Pair their pool-recovery tests with a cancellation test that proves a preparing switch rolls back, its logical row lock is released, and its source stays active. Observe current lock waits through a separate control pool and count SQLSTATE `55P03`, so both waiting `FOR UPDATE` and immediate `FOR UPDATE NOWAIT` failures remain visible.
 
 - Rechecking an Inbox task link must not replay event handling (#5680). Existing processing conversations and saved
   drafts skip the initial task judge; resetting their processing fields to force another pass can duplicate work.
@@ -673,6 +686,10 @@ open tasks takes them with `todosWhere`, not `todosOf(ctx, "*")`, which deep-cop
 still counts, so it reads them all. The To-dos view's pushes (`todo_view_push.go`) need the same answer without that
 copy: their recheck and clock read only the to-dos they are about and take supersession from each to-do's title, PR,
 plan and close alone (`projection.Superseded`).
+
+Core Tasks shares the view cache with legacy To-dos (#19908). A legacy list read or a clock recheck can replace an
+entry after a Core list read. Decide task membership in the shared projection so each path fingerprints the same set
+for `/api/v1/tasks/revision`. Keep the legacy view and its wake deadline for every row.
 
 ## Disable ToolSearch per server, not for the whole assistant process (#5838)
 
@@ -1366,3 +1383,12 @@ The web then left it out of its attention count (#20264), and the badge stopped 
 reads as closed and unseen (`spec/fixtures/todo-view/README.md`, `closed_unseen`): Just finished for its first 24
 hours, then Done. Before a state goes into a section, check that every client offers the action that moves it out
 there, or that time moves it out.
+
+## Re-parking must compare readings across Agent turns (#21609)
+
+An Agent checking the same queue is activity, not progress. Persist the wait fingerprint in review history and compare
+with the previous park even after an Agent turn or restart. Ignore report timestamps and repeated artifact receipts;
+retain known artifacts when an in-memory report disappears. The second identical reading requires a different review
+reason and carries a no-progress warning; the third requires an owner decision. Explicit PR events, merge reviews
+and person replies only remind: they must not force a decision merely because an external actor has not responded.
+Pre-upgrade active parks lack a comparable snapshot and retain their old budget until they end.

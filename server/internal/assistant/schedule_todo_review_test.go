@@ -267,9 +267,11 @@ func TestScheduledTodoFailedAttemptsDoNotCountAsNoProgress(t *testing.T) {
 			SessionID: sid, Status: proto.StatusIdle, State: proto.StateIdle})
 	}
 	f.mu.Unlock()
-	if _, err := runJSON(t, s, "conv1", "schedule_followup", map[string]any{
-		"title": "Backfill check", "prompt": "Advance the backfill", "todo_id": todo.ID,
-		"every": "30m", "new_conversation": true, "push": "asked",
+	if _, err := withConsentApproved(t, s, func() (string, error) {
+		return runJSON(t, s, "conv1", "schedule_followup", map[string]any{
+			"title": "Backfill check", "prompt": "Advance the backfill", "todo_id": todo.ID,
+			"every": "30m", "new_conversation": true, "push": "asked",
+		})
 	}); err != nil {
 		t.Fatal(err)
 	}

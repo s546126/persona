@@ -11,7 +11,8 @@ import java.security.MessageDigest
 internal class RequestDraftJournal(private val read: (String) -> String?, private val write: (String, String?) -> Unit) {
     private fun key(scope: String, request: Interaction) = digest("$scope\u0000${request.machineId}\u0000${request.sessionId}\u0000${request.id}")
     private fun fingerprint(request: Interaction) = digest(JsonCodec.encodeToString(Interaction.serializer(),
-        request.copy(expiresAt = null, sessionTitle = null, cwd = null, summary = null, mcpServerName = null, mcpConfigSource = null)))
+        request.copy(expiresAt = null, sessionTitle = null, cwd = null, summary = null, mcpServerName = null, mcpConfigSource = null,
+            canQueueAnswer = null, answerDelivery = null)))
     private fun initial(request: Interaction) = AnswerDraft(
         fields = ElicitationForm.defaults(request.elicitation?.requestedSchema),
         selected = checkedAtComputer(request),

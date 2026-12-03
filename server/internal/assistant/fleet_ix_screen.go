@@ -42,17 +42,17 @@ func (s *Service) syncScreenInteractions(machine string, list []proto.Session) {
 		}
 	}
 	s.fleet.mu.Lock()
+	now := time.Now()
 	for k, a := range s.fleet.screenAnswered {
-		if _, still := blocked[a.session]; a.machine == machine && !still || time.Now().After(a.until) {
+		if _, still := blocked[a.session]; a.machine == machine && !still || !a.until.IsZero() && now.After(a.until) {
 			delete(s.fleet.screenAnswered, k)
 		}
 	}
 	for k, g := range s.fleet.screenHandedBack {
-		if _, still := blocked[g.session]; g.machine == machine && !still || time.Since(g.at) > screenHandedBackFor {
+		if _, still := blocked[g.session]; g.machine == machine && !still || now.Sub(g.at) > screenHandedBackFor {
 			delete(s.fleet.screenHandedBack, k)
 		}
 	}
-	now := time.Now()
 	for id, g := range s.fleet.screenDetached {
 		// Too old, or the agent moved on while its node was away (anything but blocked, or unknown while the node is
 		// gone): the same dialog asked later is a new question (screenBackLocked).
@@ -122,17 +122,10 @@ func (s *Service) createScreenInteraction(machine string, sess proto.Session) {
 		return
 	}
 	s.screenMovedOnLocked(machine, sess.SessionID, id)
-	if left, first := s.screenJustAnsweredLocked(id, time.Now()); left > 0 {
-		// The dialog just answered, still on screen: no second card, no second push. Still there after the quiet
-		// time, the answer did not take, and it is asked again.
+	if hold, retryIn := s.screenJustAnsweredLocked(id, time.Now()); hold {
 		s.fleet.mu.Unlock()
-		if first {
-			go func() {
-				time.Sleep(left)
-				if cur, ok := s.nodeSession(machine, sess.SessionID); ok && cur.Status == proto.StatusBlocked {
-					s.createScreenInteraction(machine, cur)
-				}
-			}()
+		if retryIn > 0 {
+			s.retryScreenAfterQuiet(machine, sess.SessionID, retryIn)
 		}
 		return
 	}
@@ -158,19 +151,23 @@ func (s *Service) createScreenInteraction(machine string, sess proto.Session) {
 		}
 		params, err := screenAnswer(sess.SessionID, d, r)
 		if err != nil {
-			s.forgetScreenAnswer(id) // nothing pressed: the dialog is the same question still
+			s.forgetScreenAnswer(ix) // nothing pressed: the dialog is the same question still
 			return err
 		}
 		kctx, kcancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer kcancel()
 		err = s.nodeCall(kctx, machine, "session.keys", params, nil)
 		var re *rpc.Error
-		if errors.As(err, &re) && re.Code == screen.PromptChanged {
+		errors.As(err, &re)
+		if re != nil && re.Code == screen.PromptChanged {
 			// Both revisions and what the node read, from a node that says so (#5538).
 			s.logf("[%s] screen card %s: prompt_changed, the node read %s", machine, id, re.Data)
-			s.forgetScreenAnswer(id)                    // nothing pressed
+			s.forgetScreenAnswer(ix)                    // nothing pressed
 			go s.createScreenInteraction(machine, sess) // the card for what is on screen now
-		} else if err == nil {
+			return err
+		}
+		s.settleScreenAnswer(ix, re != nil && re.Code == "codex_read_only")
+		if err == nil {
 			go s.recheckScreen(machine, sess.SessionID, ix.ID)
 		}
 		return err
@@ -322,23 +319,30 @@ var screenRecheck, screenRecheckFor = 250 * time.Millisecond, 2 * time.Second
 // answered one (its keys not landed yet, herdr still calling the agent blocked), not a new question (#4391).
 var screenAnsweredQuiet = 5 * time.Second
 
-// answeredScreen is a screen card answered lately: until when, and whether a look after the quiet time is scheduled.
-// A new question that reads exactly like the answered one (the same prompt asked twice, herdr never reporting the
-// agent working in between) waits out the quiet time too: shown late, never lost.
+// answeredScreen holds a card while its answer is in flight and while the keys settle.
 type answeredScreen struct {
 	machine, session string
-	until            time.Time // the end of its quiet time (screenAnsweredQuiet, taken when it was answered)
-	retry            bool
+	createdAt        time.Time
+	until            time.Time // zero while the request is in flight
+	retry            bool      // the dialog was observed again and needs a look after the quiet time
 }
 
 // screenHandedBackFor: how long a screen card handed back to the computer is remembered at most (its card's own
 // lifetime); a session that stays blocked longer, or a machine that never lists again, does not keep it forever.
 const screenHandedBackFor = 24 * time.Hour
 
-// screenHandedBackLocked: card id is the dialog its user handed back to the computer ({"dismiss":true}: "Hand back to computer"),
-// still on screen: no new card, no push, until the agent is no longer blocked (syncScreenInteractions) or something
-// else shows. A card handed back before its dialog could be read (no dialog in its id) is the first dialog drawn
-// after it, as upgradeScreenCard takes it for the same card. Callers hold s.fleet.mu.
+// handBackScreenLocked preserves a dialog on the computer after dismissal or a permanent control refusal.
+// Callers hold s.fleet.mu.
+func (s *Service) handBackScreenLocked(ix proto.Interaction) {
+	delete(s.fleet.screenAnswered, ix.ID)
+	if s.fleet.screenHandedBack == nil {
+		s.fleet.screenHandedBack = map[string]screenGone{}
+	}
+	s.fleet.screenHandedBack[ix.ID] = screenGone{machine: ix.MachineID, session: ix.SessionID, at: time.Now()}
+}
+
+// screenHandedBackLocked suppresses the dialog until the agent moves on. A card handed back before its dialog
+// could be read is the first dialog drawn after it, as in upgradeScreenCard. Callers hold s.fleet.mu.
 func (s *Service) screenHandedBackLocked(machine, session, id string, dialog bool) bool {
 	bare := "scr_" + machine + "_" + session
 	for k, g := range s.fleet.screenHandedBack {
@@ -369,30 +373,61 @@ func (s *Service) screenMovedOnLocked(machine, session, keep string) {
 	}
 }
 
-// forgetScreenAnswer: screen card id's answer pressed nothing (refused before any key): no quiet time for it. Any
-// other error keeps it: the keys may have gone, and the look after the quiet time asks again if they did not.
-func (s *Service) forgetScreenAnswer(id string) {
+// forgetScreenAnswer releases this occurrence's hold when the dialog changed or the answer failed validation.
+func (s *Service) forgetScreenAnswer(ix proto.Interaction) {
 	s.fleet.mu.Lock()
-	delete(s.fleet.screenAnswered, id)
-	s.fleet.mu.Unlock()
+	defer s.fleet.mu.Unlock()
+	if a, ok := s.fleet.screenAnswered[ix.ID]; ok && a.createdAt.Equal(ix.CreatedAt) {
+		delete(s.fleet.screenAnswered, ix.ID)
+	}
 }
 
-// screenJustAnsweredLocked: card id was answered within screenAnsweredQuiet; left is how much of it remains, and
-// first whether this call is the one to look again after it. Callers hold s.fleet.mu.
-func (s *Service) screenJustAnsweredLocked(id string, now time.Time) (left time.Duration, first bool) {
+func (s *Service) settleScreenAnswer(ix proto.Interaction, readOnly bool) {
+	s.fleet.mu.Lock()
+	defer s.fleet.mu.Unlock()
+	a, ok := s.fleet.screenAnswered[ix.ID]
+	if !ok || !a.createdAt.Equal(ix.CreatedAt) {
+		return
+	}
+	if readOnly {
+		s.handBackScreenLocked(ix)
+		return
+	}
+	a.until = time.Now().Add(screenAnsweredQuiet)
+	s.fleet.screenAnswered[ix.ID] = a
+	if a.retry {
+		s.retryScreenAfterQuiet(ix.MachineID, ix.SessionID, screenAnsweredQuiet)
+	}
+}
+
+// screenJustAnsweredLocked holds the same dialog until delivery returns and the quiet time elapses.
+// Its first repeat schedules a fresh look after that hold. Callers hold s.fleet.mu.
+func (s *Service) screenJustAnsweredLocked(id string, now time.Time) (hold bool, retryIn time.Duration) {
 	for k, a := range s.fleet.screenAnswered {
-		if !now.Before(a.until) {
+		if !a.until.IsZero() && !now.Before(a.until) {
 			delete(s.fleet.screenAnswered, k)
 		}
 	}
 	a, ok := s.fleet.screenAnswered[id]
 	if !ok {
-		return 0, false
+		return false, 0
 	}
-	first = !a.retry
-	a.retry = true
-	s.fleet.screenAnswered[id] = a
-	return a.until.Sub(now), first
+	if !a.retry {
+		a.retry = true
+		s.fleet.screenAnswered[id] = a
+		if !a.until.IsZero() {
+			return true, a.until.Sub(now)
+		}
+	}
+	return true, 0
+}
+
+func (s *Service) retryScreenAfterQuiet(machine, session string, wait time.Duration) {
+	time.AfterFunc(wait, func() {
+		if cur, ok := s.nodeSession(machine, session); ok && canReadBlockedScreen(cur) {
+			s.createScreenInteraction(machine, cur)
+		}
+	})
 }
 
 // recheckScreen: after a screen card's answer the agent may ask again at once (the next question of an

@@ -282,6 +282,10 @@ class ServerTestEnvironmentTests(unittest.TestCase):
             (agy_fixtures / "autonomous-wake.jsonl").write_text('{"fixture":true}\n')
             agy_capture = root / "agy-fixtures-sync.json"
             remote_agy = remote / ".cache/persona-test-checkout/integrations/antigravity/test/fixtures"
+            # The node's slash-command policy test reads the Claude Code plugin's copy of the policy (#21062).
+            plugin_policy = "integrations/claude-code-plugin/hooks/slash-commands.ts"
+            (checkout / plugin_policy).parent.mkdir(parents=True)
+            (checkout / plugin_policy).write_text("export const safeSlashBuiltins = 'fixture'\n")
             # toolriskadapt's phone tool test reads the Android app's declarations from this directory.
             phonetools = "android/platform/phonetools/src/main/kotlin/persona/platform/phonetools"
             (checkout / phonetools).mkdir(parents=True)
@@ -472,6 +476,8 @@ class ServerTestEnvironmentTests(unittest.TestCase):
                                      ["-a", "--delete", "integrations/antigravity/test/fixtures/",
                                       "fake-hub:.cache/persona-test-checkout/integrations/antigravity/test/fixtures/"])
                     self.assertFalse((remote_agy / "stale.jsonl").exists())
+                    self.assertEqual((remote_checkout / plugin_policy).read_text(),
+                                     (checkout / plugin_policy).read_text())
                     self.assertEqual((remote_phonetools / "PhoneToolCatalog.kt").read_text(),
                                      (checkout / phonetools / "PhoneToolCatalog.kt").read_text())
                     for record in records:

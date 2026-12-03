@@ -133,14 +133,17 @@ func TestScheduleMutationWriteFailure(t *testing.T) {
 }
 
 func TestScheduleToolWriteFailure(t *testing.T) {
-	for _, tc := range []struct{ name, session, args string }{
-		{"schedule_followup", "", `{"at":"30m","title":"New","prompt":"New task"}`},
-		{"schedule_followup", "previous", `{"at":"30m","title":"Daily","prompt":"Example"}`},
-		{"schedule_followup", "once-run", `{"at":"30m","title":"Once","prompt":"Example"}`},
-		{"schedule_routine", "", `{"title":"New","prompt":"Example","time":"10:00"}`},
-		{"schedule_routine", "", `{"id":"daily","title":"Edited","time":"10:00"}`},
-		{"cancel_followup", "", `{"id":"once"}`},
-		{"delete_routine", "", `{"id":"daily"}`},
+	for _, tc := range []struct {
+		name, session, args string
+		attest              bool
+	}{
+		{"schedule_followup", "", `{"at":"30m","title":"New","prompt":"New task"}`, false},
+		{"schedule_followup", "previous", `{"at":"30m","title":"Daily","prompt":"Example updated","user_requested":true}`, true},
+		{"schedule_followup", "once-run", `{"at":"30m","title":"Once","prompt":"Example","user_requested":true}`, true},
+		{"schedule_routine", "s1", `{"title":"New","prompt":"Example","time":"10:00","user_requested":true}`, true},
+		{"schedule_routine", "s1", `{"id":"daily","title":"Edited","time":"10:00","user_requested":true}`, true},
+		{"cancel_followup", "", `{"id":"once"}`, false},
+		{"delete_routine", "", `{"id":"daily"}`, false},
 	} {
 		t.Run(tc.name+tc.args, func(t *testing.T) {
 			s, f, st := scheduleStorageFixture(t)
@@ -149,6 +152,9 @@ func TestScheduleToolWriteFailure(t *testing.T) {
 				s.sched.tasks[s.sched.indexLocked("once")].Enabled = false
 				s.sched.mu.Unlock()
 				s.recordRun(ScheduleRun{RefID: "once", SessionID: tc.session, Status: runOK, At: time.Now().UTC()})
+			}
+			if tc.attest {
+				attestScheduleOwnerTurn(t, s, f, "server", tc.session, "每天定时帮我新建或修改这个周期任务")
 			}
 			before, history := scheduleState(s)
 			events := f.eventTypes()

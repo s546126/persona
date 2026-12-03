@@ -379,8 +379,7 @@ private struct TranslatedCell<Words: View>: View {
         if let translation, let id = ReplyTranslationText.slotID(in: content.renderMarkdown()) {
             VStack(alignment: alignment, spacing: Theme.Space.xxs) {
                 words
-                ReplyTranslationSlotView(entry: translation, id: id)
-                    .markdownTextStyle { FontSize(.em(0.88)) }
+                ReplyTranslationSlotView(entry: translation, id: id, cell: true)
             }
         } else {
             words

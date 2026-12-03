@@ -51,50 +51,52 @@ func TestJSONCallsMessagesAPI(t *testing.T) {
 }
 
 func TestJSONRequestPreservesDisableThinkingAndBoundOutputAcrossRetry(t *testing.T) {
-	t.Run("messages retries truncated output once with thinking disabled", func(t *testing.T) {
-		var bodies []map[string]any
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var body map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			bodies = append(bodies, body)
-			if len(bodies) == 1 {
+	for _, model := range []string{"claude-haiku-5-5", "custom/fast-model"} {
+		t.Run("messages retries truncated output once with thinking disabled/"+model, func(t *testing.T) {
+			var bodies []map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				bodies = append(bodies, body)
+				if len(bodies) == 1 {
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"stop_reason": "max_tokens",
+						"content":     []any{map[string]any{"type": "text", "text": `{"goal":"cut`}},
+					})
+					return
+				}
 				_ = json.NewEncoder(w).Encode(map[string]any{
-					"stop_reason": "max_tokens",
-					"content":     []any{map[string]any{"type": "text", "text": `{"goal":"cut`}},
+					"stop_reason": "end_turn",
+					"content":     []any{map[string]any{"type": "text", "text": `{"goal":"complete"}`}},
 				})
-				return
+			}))
+			defer srv.Close()
+			c := New(Config{BaseURL: srv.URL, APIKey: "k", Model: model, ReasoningEffort: "high"})
+			var out struct{ Goal string }
+			err := c.JSONRequest(context.Background(), Request{
+				System:          "sys",
+				Messages:        []Message{{Role: RoleUser, Content: "user"}},
+				MaxTokens:       4000,
+				DisableThinking: true,
+				BoundOutput:     true,
+			}, &out)
+			if err != nil || out.Goal != "complete" {
+				t.Fatalf("JSONRequest = %+v, %v", out, err)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"stop_reason": "end_turn",
-				"content":     []any{map[string]any{"type": "text", "text": `{"goal":"complete"}`}},
-			})
-		}))
-		defer srv.Close()
-		c := New(Config{BaseURL: srv.URL, APIKey: "k", Model: "claude-haiku-5-5", ReasoningEffort: "high"})
-		var out struct{ Goal string }
-		err := c.JSONRequest(context.Background(), Request{
-			System:          "sys",
-			Messages:        []Message{{Role: RoleUser, Content: "user"}},
-			MaxTokens:       4000,
-			DisableThinking: true,
-			BoundOutput:     true,
-		}, &out)
-		if err != nil || out.Goal != "complete" {
-			t.Fatalf("JSONRequest = %+v, %v", out, err)
-		}
-		if len(bodies) != 2 {
-			t.Fatalf("attempts = %d, want 2", len(bodies))
-		}
-		for i, wantMax := range []float64{4000, 8000} {
-			if got, _ := bodies[i]["max_tokens"].(float64); got != wantMax {
-				t.Fatalf("attempt %d max_tokens = %v, want %v", i+1, bodies[i]["max_tokens"], wantMax)
+			if len(bodies) != 2 {
+				t.Fatalf("attempts = %d, want 2", len(bodies))
 			}
-			thinking, _ := bodies[i]["thinking"].(map[string]any)
-			if thinking == nil || thinking["type"] != "disabled" {
-				t.Fatalf("attempt %d thinking = %+v, want disabled", i+1, bodies[i]["thinking"])
+			for i, wantMax := range []float64{4000, 8000} {
+				if got, _ := bodies[i]["max_tokens"].(float64); got != wantMax {
+					t.Fatalf("attempt %d max_tokens = %v, want %v", i+1, bodies[i]["max_tokens"], wantMax)
+				}
+				thinking, _ := bodies[i]["thinking"].(map[string]any)
+				if thinking == nil || thinking["type"] != "disabled" {
+					t.Fatalf("attempt %d thinking = %+v, want disabled", i+1, bodies[i]["thinking"])
+				}
 			}
-		}
-	})
+		})
+	}
 
 	t.Run("messages returns ErrTruncated after doubled retry still truncates", func(t *testing.T) {
 		calls := 0
@@ -183,26 +185,30 @@ func TestMessagesAPIWithBearer(t *testing.T) {
 }
 
 func TestMessagesAPIWithThinkingDisabled(t *testing.T) {
-	var gotBody map[string]any
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && r.URL.Path == "/" {
-			http.NotFound(w, r)
-			return
-		}
-		_ = json.NewDecoder(r.Body).Decode(&gotBody)
-		_ = json.NewEncoder(w).Encode(map[string]any{"content": []any{map[string]any{"type": "text", "text": "ok"}}})
-	}))
-	defer srv.Close()
-	keyFile := filepath.Join(t.TempDir(), "key")
-	_ = os.WriteFile(keyFile, []byte("k\n"), 0o600)
-	c := New(Config{BaseURL: srv.URL, APIKeyFile: keyFile, Model: "claude-haiku-5-5", ReasoningEffort: "off"})
-	text, err := c.Complete(context.Background(), "sys", "user", 16)
-	if err != nil || text != "ok" {
-		t.Fatalf("Complete = %q, %v", text, err)
-	}
-	thinking, _ := gotBody["thinking"].(map[string]any)
-	if thinking == nil || thinking["type"] != "disabled" {
-		t.Fatalf("expected thinking disabled, got %+v", gotBody["thinking"])
+	for _, model := range []string{"claude-haiku-5-5", "custom/fast-model"} {
+		t.Run(model, func(t *testing.T) {
+			var gotBody map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && r.URL.Path == "/" {
+					http.NotFound(w, r)
+					return
+				}
+				_ = json.NewDecoder(r.Body).Decode(&gotBody)
+				_ = json.NewEncoder(w).Encode(map[string]any{"content": []any{map[string]any{"type": "text", "text": "ok"}}})
+			}))
+			defer srv.Close()
+			keyFile := filepath.Join(t.TempDir(), "key")
+			_ = os.WriteFile(keyFile, []byte("k\n"), 0o600)
+			c := New(Config{BaseURL: srv.URL, APIKeyFile: keyFile, Model: model, ReasoningEffort: "off"})
+			text, err := c.Complete(context.Background(), "sys", "user", 16)
+			if err != nil || text != "ok" {
+				t.Fatalf("Complete = %q, %v", text, err)
+			}
+			thinking, _ := gotBody["thinking"].(map[string]any)
+			if thinking == nil || thinking["type"] != "disabled" {
+				t.Fatalf("expected thinking disabled for %s, got %+v", model, gotBody["thinking"])
+			}
+		})
 	}
 }
 

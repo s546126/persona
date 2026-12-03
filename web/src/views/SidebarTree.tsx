@@ -6,6 +6,8 @@ import { isSpaceMuted } from "../lib/agent-filter";
 import { isQuiet, sessionHost, type AgentMutes, type Space } from "../lib/agent-groups";
 import { engineName } from "../lib/engine-names";
 import { sessionTitle } from "../lib/format";
+import { holdSidebarScroll } from "../lib/sidebar-api";
+import { sidebarKeepPlace } from "../lib/labs";
 import { openNewAgent } from "../lib/new-agent";
 import { useHeldSeenOrder } from "../lib/seen-rows";
 import { showsWorktreeLevel, type RepoMachine, type RepoTree, type RepoWorktree } from "../lib/agent-repos-core";
@@ -40,7 +42,7 @@ import { storedValue, storeValue } from "../lib/compatibility";
 
 type TreeRowProps = { showHost?: boolean; /** Before each agent row's glide key and its children's fold key: a second copy of a row (the sidebar's 常驻 tree) keeps its own, apart from the Agents list's. */ keyPrefix?: string; reg: RegFn; hover: (k: string | null) => void; activeKey: string; go: GoFn; onRowMenu?: RowMenuFn; onNavigate?: () => void };
 
-const TREE_TONE: Record<TreeState, string> = { needs_you: "text-attention", working: "text-orange", bg_waiting: "text-status-waiting", waiting: "text-ink-2", done: "text-ink-3" };
+const TREE_TONE: Record<TreeState, string> = { needs_you: "text-status-needs-ink", working: "text-orange", bg_waiting: "text-status-waiting", waiting: "text-ink-2", done: "text-ink-3" };
 
 /** "Needs you" / "Working" / "Done" at the end of a tree node's line; `label`: a to-do's own word for it (the To-dos
  *  page's, #6458), in the color of the state it ranks as, but for a waiting to-do's (`wait`, #11090): Needs you's
@@ -238,6 +240,18 @@ export const TreeTodoRows = memo(function TreeTodoRows({ td, top, ...p }: { td: 
   );
 });
 
+/** A to-do group's copy of an Agent row (a key prefix): with Labs › "Keep the sidebar in place" on, opening it leaves the
+ *  sidebar's scroll where it is instead of revealing its row in the Agents section (#21604). Off, `go` as it was. */
+function keepPlaceGo(go: GoFn, s: Session): GoFn {
+  return (to, open) => {
+    const click = go(to, open);
+    return (e) => {
+      if (sidebarKeepPlace()) holdSidebarScroll(`s:${s.machine_id}/${s.session_id}`);
+      click(e);
+    };
+  };
+}
+
 /** An agent and, folded under it, the agents it spawned for the same todo. */
 const TreeAgentRows = memo(function TreeAgentRows({ a, depth, showHost, keyPrefix = "", reg, hover, activeKey, go, onRowMenu }: { a: TreeAgent; depth: number } & TreeRowProps) {
   const subtree = (n: TreeAgent): Session[] => n.children.flatMap((c) => [c.session, ...subtree(c)]);
@@ -253,7 +267,7 @@ const TreeAgentRows = memo(function TreeAgentRows({ a, depth, showHost, keyPrefi
           </button>
         )}
         <div className="min-w-0 flex-1">
-          <SessionRow s={s} k={key} reg={reg} hover={hover} active={activeKey === key} to={{ name: "session", mid: s.machine_id, sid: s.session_id }} go={go} host={showHost && sessionHost(s) !== "herdr" && sessionHost(s) !== "botmux" ? engineName(sessionHost(s)) : undefined} onMenu={onRowMenu} />
+          <SessionRow s={s} k={key} reg={reg} hover={hover} active={activeKey === key} to={{ name: "session", mid: s.machine_id, sid: s.session_id }} go={keyPrefix ? keepPlaceGo(go, s) : go} host={showHost && sessionHost(s) !== "herdr" && sessionHost(s) !== "botmux" ? engineName(sessionHost(s)) : undefined} onMenu={onRowMenu} />
         </div>
       </div>
       {a.children.length > 0 && (

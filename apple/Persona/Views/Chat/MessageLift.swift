@@ -19,6 +19,8 @@ struct MessageBarInfo {
     var delete: MessageBarDelete? = nil
     var starItem: Item? = nil
     var starredAction: StarredMenuAction? = nil
+    /// Translate, on a reply whose footer has no button for it (`ReplyTranslations.menuAction`, #21695).
+    var translate: (() -> Void)? = nil
 }
 
 /// The bar's last item on a message that is only on this phone (`PendingMessage.onlyHere`, #4626), in the danger color:
@@ -786,7 +788,7 @@ private struct LiftedMessage: View {
         let message = CGRect(x: f.minX - pad.leading, y: f.minY - pad.top - above, width: f.width + pad.leading + pad.trailing,
                              height: height > 0 ? height : f.height + pad.top + pad.bottom)
         let count = MessageActionBar.count(id: lift.bar.id, isUser: lift.bar.isUser, menu: menu, pending: lift.bar.pending,
-                                           deletes: lift.bar.delete != nil)
+                                           deletes: lift.bar.delete != nil) + (lift.bar.translate != nil ? 1 : 0)
         let barWidth = min(MessageActionBar.width(count: count), bounds.width - 2 * Theme.Space.s)
         let selects = MessageActionBar.selects(id: lift.bar.id, menu: menu, pending: lift.bar.pending)
         let star = lift.bar.starredAction
@@ -810,7 +812,8 @@ private struct LiftedMessage: View {
             if !selecting {
                 MessageActionBar(id: lift.bar.id, text: lift.bar.text, isUser: lift.bar.isUser, date: lift.bar.date, menu: menu,
                                  pending: lift.bar.pending, from: lift.bar.from, delete: lift.bar.delete,
-                                 itemWidth: MessageActionBar.itemWidth(barWidth, count: count), starredAction: star)
+                                 itemWidth: MessageActionBar.itemWidth(barWidth, count: count),
+                                 starredAction: star, translate: lift.bar.translate)
                     .position(x: p.bar.midX, y: p.bar.midY)
                     .transition(.scale(scale: 0.85, anchor: p.below ? .top : .bottom).combined(with: .opacity))
             }

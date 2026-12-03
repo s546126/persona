@@ -110,7 +110,13 @@ internal class ChatInteractionController(
                 val result = submitInteraction(keepUnconfirmedReason = interaction.isCommandInputPermission) { resolve(interaction, resolution,
                     handoffCard = (interaction.isSecretHandoff || interaction.secretRun?.delivery == "env") && resolution.allow == true) }
                 result.submission.haptic?.let(haptics)
+                if (result.submission == InteractionSubmission.CodexGone) {
+                    // The interaction center has closed this occurrence and sent the notice to the shell.
+                    if (feedback == null) interactionFeedback.value = result.notice(resources, interaction)
+                    return@launch
+                }
                 taps.value = taps.value.answered(interaction.id, result.card)
+                if (result.submission.awaitsDelivery) return@launch
                 if (result.withdraw) {
                     interactionFeedback.value = result.notice(resources, interaction, resolution)
                     if (result.offersNext(resolution)) answeredHere.value++
@@ -144,7 +150,7 @@ internal class ChatInteractionController(
     }
 
     fun discard(interaction: Interaction) {
-        if (taps.value.busy) return
+        if (taps.value.busy || interactions.pending.value.firstOrNull { it.id == interaction.id }?.answerLocked == true) return
         taps.value = taps.value.tapped(interaction.id)
         scope.launch {
             try {

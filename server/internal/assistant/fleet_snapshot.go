@@ -219,7 +219,7 @@ func (s *Service) withTask(ix proto.Interaction) proto.Interaction {
 		ix.TaskTitle = l.Title
 	}
 	ix.FoldedUnderMachineID, ix.FoldedUnder, ix.FoldedAs, ix.FoldedSide = s.foldedUnderWithMachine(ix.MachineID, ix.SessionID)
-	return ix
+	return s.withPreparedStaleness(ix)
 }
 
 // isInboxAgent: the conversation is an inbox agent's (no "finished" push for it: the draft in the inbox is the result).

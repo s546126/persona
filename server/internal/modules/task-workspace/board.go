@@ -39,6 +39,13 @@ func boardQuery(values url.Values) (modapi.WorkspaceBoardQuery, bool) {
 		Direction:  modapi.WorkspaceDirectionID(strings.TrimSpace(values.Get("direction"))),
 		Repository: modapi.WorkspaceRepositoryID(strings.TrimSpace(values.Get("repository"))),
 	}
+	switch values.Get("include_open_children") {
+	case "true":
+		query.IncludeOpenChildren = true
+	case "", "false":
+	default:
+		return query, false
+	}
 	stale := values.Get("stale")
 	switch stale {
 	case "true":

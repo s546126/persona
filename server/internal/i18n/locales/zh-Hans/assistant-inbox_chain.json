@@ -25,6 +25,7 @@
   "rejected": "你驳回了",
   "instructed": "你说：{text}",
   "self_replied": "你在{source}里回复了",
+  "self_reacted": "你在{source}里点了表情确认",
   "failed": "处理失败",
   "concluded": "助手的结论",
   "done_user": "你标了已处理",

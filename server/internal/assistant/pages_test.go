@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/db"
@@ -76,14 +74,11 @@ func pagesTestService(t *testing.T, also ...func(string, ...any)) (*Service, *pa
 		t.Fatal(err)
 	}
 	t.Cleanup(database.Close)
-	conn, err := pgx.Connect(ctx, url)
-	if err != nil {
+	// A clean database, as todoTestDB leaves one: not only the pages. A page alert's push reads the Manager's attention
+	// digest (tw_attention_prefs), which a test before it may have saved (#21876).
+	if err := database.TruncateForTest(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.Exec(ctx, `TRUNCATE assistant_pages CASCADE`); err != nil {
-		t.Fatal(err)
-	}
-	_ = conn.Close(ctx)
 	f := newFakeHub().withMachine()
 	f.setSessions("server", proto.Session{SessionID: "main-1", Assistant: true}, proto.Session{SessionID: "conv-1", Assistant: true})
 	hub := &pagesHub{fakeHub: f}

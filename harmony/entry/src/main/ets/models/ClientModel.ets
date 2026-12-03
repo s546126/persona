@@ -2,6 +2,7 @@ import { turnChangesFromWork } from '../core/WorkPresentation';
 import type { BackgroundRound } from '../core/BackgroundActivity';
 import { activityFeedRound, splitBackgroundRounds } from '../core/BackgroundActivity';
 import type { TailBranchSummary, ViewerRole } from '../core/RewindEdit';
+import type { MentionContextPayload } from '../core/MentionMenu';
 import { parseBranchGroup } from '../core/RewindEdit';
 import type { HubAccess } from '../core/HubAccess';
 import { liftedMessageWords, markdownVisibleText, parseMarkdown } from '../core/Markdown';
@@ -1990,11 +1991,20 @@ export class ClientModel {
     return dictationLocale(dictationPreference.choice, dictationTexts(this.draft, this.revisionItems), dictationPreference.last, language);
   }
   rememberDictationLocale(locale: string): void { dictationPreference.remember(locale); }
-  private publishTranscript(items: readonly TranscriptItem[], running: boolean, fromStart: boolean = !this.hasMoreMessages, stableItems: boolean = false): void {
+  private publishTranscript(
+    items: readonly TranscriptItem[],
+    running: boolean,
+    fromStart: boolean = !this.hasMoreMessages,
+    stableItems: boolean = false,
+    overrideHistory?: string,
+    overrideTailBranches?: readonly TailBranchSummary[],
+  ): void {
     const changed = !stableItems || items !== this.publishedSource, working = running || !!this.transcript?.liveActive;
-    const history = this.transcript?.historyKey || '';
-    const branches = this.transcript?.tailBranches?.();
-    const branchesChanged = branches !== this.publishedBranchSource && (!!branches?.length || this.tailBranches.length > 0);
+    const history = overrideHistory !== undefined ? overrideHistory : (this.transcript?.historyKey || '');
+    const branches = overrideTailBranches !== undefined ? overrideTailBranches : this.transcript?.tailBranches?.();
+    const branchesChanged = overrideTailBranches !== undefined
+      ? JSON.stringify(branches || []) !== JSON.stringify(this.tailBranches)
+      : (branches !== this.publishedBranchSource && (!!branches?.length || this.tailBranches.length > 0));
     if (changed || this.revisionHistory !== history || branchesChanged) this.revisionItemsVersion++;
     this.revisionHistory = history;
     this.publishedBranchSource = branches;
@@ -2117,7 +2127,22 @@ export class ClientModel {
   }
 
   async loadChat(row: ResourceRow): Promise<void> {
-    if (this.demo && this.demoRepository) { this.publishTranscript(this.demoRepository.historyItems(row) as Object as TranscriptItem[], this.turnWorking(), true); this.hasMoreMessages = false; this.transcriptHistoryReady = true; void this.acknowledgeVisibleSession(row); await this.refreshDecisions(); return; }
+    if (this.demo && this.demoRepository) {
+      const meta = this.demoRepository.transcriptMeta(row);
+      this.publishTranscript(
+        this.demoRepository.historyItems(row) as Object as TranscriptItem[],
+        this.turnWorking(),
+        true,
+        false,
+        meta.history,
+        meta.tailBranches as Object as TailBranchSummary[],
+      );
+      this.hasMoreMessages = false;
+      this.transcriptHistoryReady = true;
+      void this.acknowledgeVisibleSession(row);
+      await this.refreshDecisions();
+      return;
+    }
     const generation = this.generation, scope = this.scope(), target = this.target(row);
     if (!this.connected) { await this.cachedChat(row); return; }
     const visibility = this.chatVisibilityRevision;
@@ -2977,6 +3002,68 @@ export class ClientModel {
     if (!refs.length) return '';
     return JSON.stringify(refs.length===1 ? refs[0] : Wire.payload(['contexts'],[refs]));
   }
+  private hasSameMentionContext(contexts: readonly Record<string, Object>[], payload: MentionContextPayload): boolean {
+    const normPath = (value: string): string => value.replace(/\/+$/, '');
+    for (const item of contexts) {
+      if (Wire.text(item, 'kind') !== payload.kind) continue;
+      if (payload.kind === 'workspace') {
+        if (
+          Wire.text(item, 'machine') === (payload.machine || '') &&
+          normPath(Wire.text(item, 'cwd')) === normPath(payload.cwd || '') &&
+          Wire.text(item, 'branch') === (payload.branch || '')
+        ) return true;
+      } else {
+        const url = Wire.text(item, 'url');
+        if (payload.url && url === payload.url) return true;
+        if (!payload.url && Wire.text(item, 'title') === payload.title && Wire.text(item, 'text') === payload.text) return true;
+      }
+    }
+    return false;
+  }
+  async addMentionContext(payload: MentionContextPayload): Promise<boolean> {
+    const generation = this.generation, scope = this.scope(), target = this.target();
+    const current = (): boolean => this.owns(generation, scope) && this.target() === target && this.canCompose();
+    if (!current() || this.draftLoading) return false;
+    const previous = this.sourceContext, previousRevision = this.draftRevision;
+    const contexts = this.draftContexts(previous);
+    if (this.hasSameMentionContext(contexts, payload)) return true;
+    const reference = payload.kind === 'workspace'
+      ? Wire.payload(['kind', 'title', 'url', 'machine', 'cwd', 'text'],
+          ['workspace', payload.title, payload.url, payload.machine || '', payload.cwd || '', payload.text])
+      : Wire.payload(['kind', 'title', 'url', 'text'], ['context', payload.title, payload.url, payload.text]);
+    if (payload.kind === 'workspace' && payload.branch) reference['branch'] = payload.branch;
+    contexts.push(reference);
+    const next = this.serializeDraftContexts(contexts);
+    if (contexts.length > 16 || utf8Bytes(next) > 65536 || !current()) return false;
+    const revision = util.generateRandomUUID();
+    this.sourceContext = next;
+    this.draftRevision = revision;
+    try {
+      await this.persistDraft();
+      return current() && this.draftRevision === revision;
+    } catch (_) {
+      if (current() && this.draftRevision === revision) {
+        this.sourceContext = previous;
+        this.draftRevision = previousRevision;
+        this.error = 'cache_unavailable';
+      }
+      return false;
+    }
+  }
+  draftMentionContexts(): Record<string, Object>[] {
+    if (!this.sourceContext) return [];
+    return this.draftContexts(this.sourceContext).filter((ref: Record<string, Object>) => ['workspace', 'context'].includes(Wire.text(ref, 'kind')));
+  }
+  removeMentionContext(ref: Record<string, Object>): void {
+    const before = this.draftContexts(this.sourceContext), key = JSON.stringify(ref);
+    const index = before.findIndex((candidate: Record<string, Object>) =>
+      JSON.stringify(candidate) === key && ['workspace', 'context'].includes(Wire.text(candidate, 'kind')));
+    if (index < 0) return;
+    before.splice(index, 1);
+    this.sourceContext = this.serializeDraftContexts(before);
+    this.draftRevision = util.generateRandomUUID();
+    void this.persistDraft().catch(() => { this.error = 'cache_unavailable'; });
+  }
   draftMessageQuotes(): Record<string,Object>[] {
     if (!this.sourceContext) return [];
     return this.draftContexts(this.sourceContext).filter((ref:Record<string,Object>) => ['message','quote'].includes(Wire.text(ref,'kind')));
@@ -2985,6 +3072,22 @@ export class ClientModel {
     if (!this.sourceContext) return '';
     return this.draftContexts(this.sourceContext).filter((ref:Record<string,Object>) => !['message','quote','forward'].includes(Wire.text(ref,'kind')))
       .map((ref:Record<string,Object>) => Wire.text(ref,'title')).filter((title:string) => !!title).join(' · ');
+  }
+  nonMentionOtherContextTitle(): string {
+    if (!this.sourceContext) return '';
+    return this.draftContexts(this.sourceContext)
+      .filter((ref: Record<string, Object>) => !['message', 'quote', 'forward', 'workspace', 'context'].includes(Wire.text(ref, 'kind')))
+      .map((ref: Record<string, Object>) => Wire.text(ref, 'title'))
+      .filter((title: string) => !!title)
+      .join(' · ');
+  }
+  removeNonMentionOtherContexts(): void {
+    const keep = this.draftContexts(this.sourceContext)
+      .filter((ref: Record<string, Object>) => ['message', 'quote', 'forward', 'workspace', 'context'].includes(Wire.text(ref, 'kind')));
+    if (!keep.length) { this.removeContext(); return; }
+    this.sourceContext = this.serializeDraftContexts(keep);
+    this.draftRevision = util.generateRandomUUID();
+    void this.persistDraft().catch(() => { this.error = 'cache_unavailable'; });
   }
   removeMessageQuote(ref: Record<string,Object>): void {
     const before=this.draftContexts(this.sourceContext),key=JSON.stringify(ref);

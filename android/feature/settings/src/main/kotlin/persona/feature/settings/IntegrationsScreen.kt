@@ -85,6 +85,7 @@ internal fun IntegrationsPage(
     onOpenDestination: (IntegrationDestination) -> Unit,
     onNavigate: ((NavKey) -> Unit)?,
     onOpenPage: (SettingsPage) -> Unit,
+    onOpenExternalSources: (() -> Unit)? = null,
 ) {
     val res = LocalResources.current
     val scope = rememberCoroutineScope()
@@ -186,6 +187,8 @@ internal fun IntegrationsPage(
     val showSlots = !services.demo && onNavigate != null &&
         (assistant.roster == null || assistant.id == assistant.roster?.defaultManagerId) &&
         (effectiveFilter == IntegrationFilter.All || effectiveFilter == IntegrationFilter.Tools)
+    val showExternalSourcesRow = onOpenExternalSources != null && !services.demo &&
+        (effectiveFilter == IntegrationFilter.All || effectiveFilter == IntegrationFilter.Data)
     val showSentRow = services.sent != null && !services.demo &&
         (effectiveFilter == IntegrationFilter.All || effectiveFilter == IntegrationFilter.Data)
     val inboxSourcesTitle = stringResource(R.string.settings_inbox_sources)
@@ -298,16 +301,35 @@ internal fun IntegrationsPage(
                 }
             }
         }
-        if (showSentRow) {
-            item("integrations-sent") {
-                JGroupItem(GroupPosition.Single, Modifier.padding(top = Tokens.Space.l)) {
-                    JRow(
-                        selected = detailKey == SettingsPageRoute(SettingsPage.Sent),
-                        title = stringResource(R.string.settings_sent_title),
-                        leadingIcon = PersonaIcons.sentAsYou,
-                        subtitle = stringResource(R.string.settings_sent_subtitle),
-                        onClick = { onOpenPage(SettingsPage.Sent) },
-                    )
+        if (showExternalSourcesRow || showSentRow) {
+            val footerCount = (if (showExternalSourcesRow) 1 else 0) + (if (showSentRow) 1 else 0)
+            var footerIndex = 0
+            if (showExternalSourcesRow) {
+                val pos = GroupPosition.of(footerIndex++, footerCount)
+                item("integrations-external-sources") {
+                    JGroupItem(pos, Modifier.padding(top = Tokens.Space.l)) {
+                        JRow(
+                            title = stringResource(R.string.settings_ext_src_section),
+                            leadingIcon = PersonaIcons.link,
+                            subtitle = stringResource(R.string.settings_ext_src_subtitle),
+                            onClick = onOpenExternalSources,
+                        )
+                    }
+                }
+            }
+            if (showSentRow) {
+                val pos = GroupPosition.of(footerIndex, footerCount)
+                val topPad = if (showExternalSourcesRow) Modifier else Modifier.padding(top = Tokens.Space.l)
+                item("integrations-sent") {
+                    JGroupItem(pos, topPad) {
+                        JRow(
+                            selected = detailKey == SettingsPageRoute(SettingsPage.Sent),
+                            title = stringResource(R.string.settings_sent_title),
+                            leadingIcon = PersonaIcons.sentAsYou,
+                            subtitle = stringResource(R.string.settings_sent_subtitle),
+                            onClick = { onOpenPage(SettingsPage.Sent) },
+                        )
+                    }
                 }
             }
         }

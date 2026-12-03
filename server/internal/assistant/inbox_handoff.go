@@ -261,19 +261,43 @@ func (s *Service) recordHandoff(ctx context.Context, id string, in handoffReq) (
 // sendHandoff sends text to the main conversation once per op (session.send_once, the client's message id), or
 // starts the main conversation with it when there is none.
 func (s *Service) sendHandoff(ctx context.Context, text, op string) (SessionRef, error) {
-	cfg := s.settings(ctx)
-	if cfg.Main == "" || cfg.mainRouteMachine() == "" {
-		sess, err := s.Start(ctx, StartParams{Text: s.withWorkspaces(ctx, text), Main: true}) // as SendParams does for the next messages
-		if err != nil {
-			return SessionRef{}, err
-		}
-		return SessionRef{MachineID: sess.MachineID, SessionID: sess.SessionID}, nil
+	to, started, err := s.handoffMainConversation(ctx, text)
+	if err != nil || started {
+		return to, err
 	}
-	to := SessionRef{MachineID: cfg.mainRouteMachine(), SessionID: cfg.Main}
 	if err := s.sendHandoffTo(ctx, to, text, op); err != nil {
 		return SessionRef{}, err
 	}
 	return to, nil
+}
+
+func mainHandoffTarget(cfg Settings) SessionRef {
+	machine := cfg.mainRouteMachine()
+	if cfg.Main == "" || machine == "" {
+		return SessionRef{}
+	}
+	return SessionRef{MachineID: machine, SessionID: cfg.Main}
+}
+
+// handoffMainConversation opens Main if needed. firstText, when supplied, goes with the start and is not sent again.
+func (s *Service) handoffMainConversation(ctx context.Context, firstText string) (SessionRef, bool, error) {
+	if to := mainHandoffTarget(s.settings(ctx)); to != (SessionRef{}) {
+		return to, false, nil
+	}
+	s.main.mu.Lock()
+	defer s.main.mu.Unlock()
+	if to := mainHandoffTarget(s.settings(ctx)); to != (SessionRef{}) {
+		return to, false, nil
+	}
+	params := StartParams{Main: true}
+	if firstText != "" {
+		params.Text = s.withWorkspaces(ctx, firstText) // as SendParams does for follow-up messages
+	}
+	sess, err := s.startUserWith(ctx, params, s.startMainLocked)
+	if err != nil {
+		return SessionRef{}, false, err
+	}
+	return SessionRef{MachineID: sess.MachineID, SessionID: sess.SessionID}, true, nil
 }
 
 // sendHandoffTo sends text to an existing assistant conversation once per op (session.send_once).

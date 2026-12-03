@@ -204,6 +204,7 @@ func (s *Service) contextSnapshotWithSourceSync(ctx context.Context, scope strin
 		out.ModelProfile.Lookup = lookup()
 	}
 	out.DefaultCodingAgent = s.defaultCodingAgentSummary(ctx)
+	out.Notified, out.NotifiedTotal = s.snapshotNotified(ctx, time.Now()) // read live: the cached snapshot may be 45 s behind
 	out = scopeSnapshot(out, scope)
 	if background {
 		out = backgroundSnapshot(out)
@@ -372,12 +373,14 @@ const (
 	snapshotBudget = 6000
 )
 
-// snapshotOmits are the sections fitSnapshot leaves out, the least needed first. Never left out: the agents waiting
+// snapshotOmits are the sections fitSnapshot leaves out, the least needed first (the recently notified list, a hint
+// against repeating oneself, goes before everything else). Never left out: the agents waiting
 // for the user (needs you, awaiting a reply, unread ones stopped on the user's decision), the plan cards waiting for
 // "Start" and the failed scheduled runs (no tool lists them), the calendar and the chats that @ the user. Finished
 // agents and the other unread chats are counts with their lookup in every snapshot (#16606), so there is nothing of
 // theirs to leave out.
 var snapshotOmits = []func(*prompts.SnapshotOmit){
+	func(o *prompts.SnapshotOmit) { o.Notified = true }, // only a reminder not to repeat: the first to go
 	func(o *prompts.SnapshotOmit) { o.Waiting = true },
 	func(o *prompts.SnapshotOmit) { o.Routines = true },
 	func(o *prompts.SnapshotOmit) { o.Following = true },

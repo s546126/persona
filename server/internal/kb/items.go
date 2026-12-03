@@ -128,6 +128,60 @@ func (e *Engine) CollectItems(ctx context.Context, src ItemSource, sources ...st
 	return nil
 }
 
+// BodylessItems returns stored items of kinds that carry a URL but have no body content yet (Content and BodyHash are
+// both empty), excluding items owned by excludeSource (when non-empty) and items marked read=false by the selection.
+// Unlike List, untitled stubs (such as link stubs written by noteDoc) are included. Results are ordered newest first
+// (At, falling back to Seen) and capped at limit.
+func (e *Engine) BodylessItems(kinds []string, excludeSource string, limit int) []*Item {
+	if limit <= 0 {
+		return nil
+	}
+	sel := e.selection()
+	var out []*Item
+	for _, k := range kinds {
+		switch k {
+		case KindDoc, KindMeeting, KindEvent:
+		default:
+			continue
+		}
+		for _, it := range e.Store.Items(k) {
+			if strings.TrimSpace(it.URL) == "" || strings.TrimSpace(it.Content) != "" || it.BodyHash != "" {
+				continue
+			}
+			owner := e.itemSource(it)
+			if excludeSource != "" && owner == excludeSource {
+				continue
+			}
+			if sel != nil {
+				if x := sel.Item(owner, ItemDoc, it.ID); x != nil && !x.Read {
+					continue
+				}
+			}
+			out = append(out, it)
+		}
+	}
+	itemOrderTime := func(it *Item) time.Time {
+		if !it.At.IsZero() {
+			return it.At
+		}
+		return it.Seen
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		ti, tj := itemOrderTime(out[i]), itemOrderTime(out[j])
+		if !ti.Equal(tj) {
+			return ti.After(tj)
+		}
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind < out[j].Kind
+		}
+		return out[i].ID < out[j].ID
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
 // itemSource recovers legacy attribution only from an existing source chat.
 func (e *Engine) itemSource(it *Item) string {
 	if it.Source != "" {

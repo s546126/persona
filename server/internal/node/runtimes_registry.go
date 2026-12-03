@@ -17,6 +17,7 @@ import (
 )
 
 var errAttestedSessionConflict = errors.New("session_id is already owned by a runtime")
+var errOriginTokenRevoked = errors.New("origin_token was revoked during attestation")
 
 // runtimeRegistry is the node's registry of connected runtimes.
 type runtimeRegistry struct {
@@ -75,10 +76,31 @@ type runtimeRegistry struct {
 	// originStarts holds single-use pending origin attestation tokens registered by assistantSendRuntime before
 	// invoking session.start or session.send on a verified built-in companion.
 	originStarts map[string]*pendingOriginStart
+	// originEpoch tracks per-session monotonic revocation epochs so an in-flight attestSessionOrigin that
+	// consumed a token before a concurrent demotion/close/interrupt cannot bind attestedPIDs after revocation.
+	originEpoch     map[string]uint64
+	originRevokeSeq uint64
+	// originNow, originStartTTL, and originQueuedTTL are optionally set in unit tests for deterministic TTL checks.
+	originNow       func() time.Time
+	originStartTTL  time.Duration
+	originQueuedTTL time.Duration
 	// guestStarts holds single-use pending guest isolation attestation tokens registered before starting or sending
 	// a guest/meeting.room conversation on a verified guest-isolated runtime (#20011).
 	guestStarts map[string]*pendingGuestStart
 }
+
+const (
+	// defaultOriginStartTTL bounds how long a single-use origin_token remains valid while a cold start,
+	// agy_cold_start_gate wait, or in-flight send/compact/modes call completes attestation.
+	defaultOriginStartTTL = runtimeStartBudget
+	// defaultOriginQueuedTTL bounds how long a single-use origin_token for a queued inbox session.send
+	// remains valid while waiting behind an active turn.
+	defaultOriginQueuedTTL = 20 * time.Minute
+	// maxPendingOriginStarts caps concurrent unconsumed originStarts entries to bound memory and lock scans.
+	maxPendingOriginStarts = 256
+	// maxOriginEpochs bounds idle per-session revocation epoch entries retained in memory.
+	maxOriginEpochs = 4096
+)
 
 type pendingOriginStart struct {
 	host              *runtimeConn
@@ -87,6 +109,9 @@ type pendingOriginStart struct {
 	launcher          string
 	cwd               string
 	expectedSessionID string
+	allowTransition   bool
+	epoch             uint64
+	expiresAt         time.Time
 	consumed          bool
 	attestedSessionID string
 }
@@ -848,7 +873,143 @@ func (b *runtimeRegistry) setAssistantPIDs(h *runtimeConn, reports map[string]in
 	}
 }
 
+func (b *runtimeRegistry) nowOriginLocked() time.Time {
+	if b != nil && b.originNow != nil {
+		return b.originNow()
+	}
+	return time.Now()
+}
+
+func (b *runtimeRegistry) originTTLLocked() time.Duration {
+	if b != nil && b.originStartTTL > 0 {
+		return b.originStartTTL
+	}
+	return defaultOriginStartTTL
+}
+
+func (b *runtimeRegistry) originQueueTTLLocked() time.Duration {
+	if b != nil && b.originQueuedTTL > 0 {
+		return b.originQueuedTTL
+	}
+	return defaultOriginQueuedTTL
+}
+
+func (b *runtimeRegistry) pruneExpiredOriginStartsLocked(now time.Time) {
+	for tok, rec := range b.originStarts {
+		if rec == nil || (!rec.expiresAt.IsZero() && !now.Before(rec.expiresAt)) {
+			delete(b.originStarts, tok)
+		}
+	}
+}
+
+func (b *runtimeRegistry) pruneIdleOriginEpochsLocked() {
+	if len(b.originEpoch) <= maxOriginEpochs {
+		return
+	}
+	active := make(map[string]struct{}, len(b.originStarts)+len(b.owner))
+	for _, rec := range b.originStarts {
+		if rec != nil && rec.expectedSessionID != "" {
+			active[rec.expectedSessionID] = struct{}{}
+		}
+	}
+	for sid := range b.owner {
+		active[sid] = struct{}{}
+	}
+	for len(b.originEpoch) > maxOriginEpochs {
+		var oldestID string
+		var oldestEpoch uint64
+		for sid, ep := range b.originEpoch {
+			if _, keep := active[sid]; keep {
+				continue
+			}
+			if oldestID == "" || ep < oldestEpoch {
+				oldestID = sid
+				oldestEpoch = ep
+			}
+		}
+		if oldestID == "" {
+			break
+		}
+		delete(b.originEpoch, oldestID)
+	}
+}
+
+func (b *runtimeRegistry) revokeOriginStartsForSessionLocked(h *runtimeConn, sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	for tok, rec := range b.originStarts {
+		if rec != nil && rec.expectedSessionID == sessionID && (h == nil || rec.host == h) {
+			delete(b.originStarts, tok)
+		}
+	}
+	if b.originEpoch == nil {
+		b.originEpoch = map[string]uint64{}
+	}
+	b.originRevokeSeq++
+	b.originEpoch[sessionID] = b.originRevokeSeq
+	b.pruneIdleOriginEpochsLocked()
+}
+
+func (b *runtimeRegistry) revokeOriginStartsForSession(h *runtimeConn, sessionID string) {
+	if b == nil || sessionID == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.revokeOriginStartsForSessionLocked(h, sessionID)
+}
+
+func (b *runtimeRegistry) originEpochMatches(sessionID string, epoch uint64) bool {
+	if b == nil || sessionID == "" {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.originEpoch[sessionID] == epoch
+}
+
 func (b *runtimeRegistry) beginOriginStart(h *runtimeConn, token, origin, launcher, cwd, expectedSessionID string) *pendingOriginStart {
+	return b.beginOriginStartWithOptions(h, token, origin, launcher, cwd, expectedSessionID, false)
+}
+
+func (b *runtimeRegistry) beginOriginStartTransition(h *runtimeConn, token, origin, launcher, cwd, expectedSessionID string) *pendingOriginStart {
+	return b.beginOriginStartWithOptions(h, token, origin, launcher, cwd, expectedSessionID, true)
+}
+
+func (b *runtimeRegistry) beginOriginStartWithOptions(h *runtimeConn, token, origin, launcher, cwd, expectedSessionID string, allowTransition bool) *pendingOriginStart {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.nowOriginLocked()
+	if b.originStarts == nil {
+		b.originStarts = map[string]*pendingOriginStart{}
+	} else {
+		b.pruneExpiredOriginStartsLocked(now)
+	}
+	if _, exists := b.originStarts[token]; !exists {
+		for len(b.originStarts) >= maxPendingOriginStarts {
+			var oldestTok string
+			var oldestAt time.Time
+			for k, v := range b.originStarts {
+				if v == nil || oldestTok == "" || v.expiresAt.Before(oldestAt) {
+					oldestTok = k
+					if v != nil {
+						oldestAt = v.expiresAt
+					} else {
+						oldestAt = time.Time{}
+					}
+				}
+			}
+			if oldestTok == "" {
+				break
+			}
+			delete(b.originStarts, oldestTok)
+		}
+	}
+	var epoch uint64
+	if expectedSessionID != "" {
+		epoch = b.originEpoch[expectedSessionID]
+	}
 	rec := &pendingOriginStart{
 		host:              h,
 		token:             token,
@@ -856,11 +1017,9 @@ func (b *runtimeRegistry) beginOriginStart(h *runtimeConn, token, origin, launch
 		launcher:          launcher,
 		cwd:               cwd,
 		expectedSessionID: expectedSessionID,
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.originStarts == nil {
-		b.originStarts = map[string]*pendingOriginStart{}
+		allowTransition:   allowTransition,
+		epoch:             epoch,
+		expiresAt:         now.Add(b.originTTLLocked()),
 	}
 	b.originStarts[token] = rec
 	return rec
@@ -875,14 +1034,51 @@ func (b *runtimeRegistry) endOriginStart(token string) {
 	delete(b.originStarts, token)
 }
 
+// releaseOriginStartForCall either immediately removes token (when consumed, unbound, transitioning origin,
+// completed without queueing, or definitively rejected) or keeps an unconsumed session-bound token valid
+// through a bounded TTL when an already-inbox session.send is queued behind an active turn or its caller
+// timed out while a non-cancelled cold start is still finishing attestation.
+func (b *runtimeRegistry) releaseOriginStartForCall(token string, queued bool, err error) {
+	if b == nil || token == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rec := b.originStarts[token]
+	if rec == nil {
+		return
+	}
+	if rec.consumed || rec.expectedSessionID == "" || rec.allowTransition {
+		delete(b.originStarts, token)
+		return
+	}
+	var keepTTL time.Duration
+	switch {
+	case err == nil && queued:
+		keepTTL = b.originQueueTTLLocked()
+	case errors.Is(err, context.DeadlineExceeded):
+		keepTTL = b.originTTLLocked()
+	}
+	if keepTTL <= 0 {
+		delete(b.originStarts, token)
+		return
+	}
+	rec.expiresAt = b.nowOriginLocked().Add(keepTTL)
+}
+
 func (b *runtimeRegistry) consumeOriginStart(h *runtimeConn, token, origin, sessionID string) (*pendingOriginStart, error) {
 	if b == nil || h == nil || token == "" {
 		return nil, fmt.Errorf("invalid origin_token")
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	now := b.nowOriginLocked()
 	rec := b.originStarts[token]
 	if rec == nil || rec.host != h || rec.consumed {
+		return nil, fmt.Errorf("invalid or expired origin_token")
+	}
+	if !rec.expiresAt.IsZero() && !now.Before(rec.expiresAt) {
+		delete(b.originStarts, token)
 		return nil, fmt.Errorf("invalid or expired origin_token")
 	}
 	if rec.origin != origin {
@@ -892,6 +1088,7 @@ func (b *runtimeRegistry) consumeOriginStart(h *runtimeConn, token, origin, sess
 		return nil, fmt.Errorf("session_id mismatch")
 	}
 	rec.consumed = true
+	delete(b.originStarts, token)
 	return rec, nil
 }
 
@@ -987,6 +1184,10 @@ func (b *runtimeRegistry) attestedGuestSessionOf(rec *pendingGuestStart) (string
 // defeat PID reuse) on h and claims ownership of sessionID before the companion loads MCP servers, closing the
 // pre-tool startup window. When requireFresh is true, ownership/known-session conflicts are rejected atomically under b.mu.
 func (b *runtimeRegistry) bindAttestedAssistantWorker(h *runtimeConn, sessionID string, workerPID int, requireFresh bool) error {
+	return b.bindAttestedAssistantWorkerWithEpoch(h, sessionID, workerPID, requireFresh, false, 0)
+}
+
+func (b *runtimeRegistry) bindAttestedAssistantWorkerWithEpoch(h *runtimeConn, sessionID string, workerPID int, requireFresh, checkEpoch bool, expectedEpoch uint64) error {
 	if b == nil || h == nil || !runtimeSessionID(sessionID) || workerPID <= 0 {
 		return fmt.Errorf("invalid worker binding")
 	}
@@ -995,6 +1196,9 @@ func (b *runtimeRegistry) bindAttestedAssistantWorker(h *runtimeConn, sessionID 
 	defer b.mu.Unlock()
 	if b.conns[h.serial] != h {
 		return fmt.Errorf("runtime connection closed")
+	}
+	if checkEpoch && b.originEpoch[sessionID] != expectedEpoch {
+		return errOriginTokenRevoked
 	}
 	if requireFresh {
 		if _, owned := b.owner[sessionID]; owned {
@@ -1046,6 +1250,7 @@ func (b *runtimeRegistry) demoteAttestedWorker(h *runtimeConn, sessionID string)
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.revokeOriginStartsForSessionLocked(h, sessionID)
 	demoteOne := func(c *runtimeConn) {
 		c.mu.Lock()
 		if prev, ok := c.attestedPIDs[sessionID]; ok {
@@ -1071,6 +1276,7 @@ func (b *runtimeRegistry) clearAttestedWorker(h *runtimeConn, sessionID string) 
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.revokeOriginStartsForSessionLocked(h, sessionID)
 	if h != nil {
 		h.mu.Lock()
 		delete(h.attestedPIDs, sessionID)
@@ -1084,6 +1290,24 @@ func (b *runtimeRegistry) clearAttestedWorker(h *runtimeConn, sessionID string) 
 		delete(c.assistantPIDs, sessionID)
 		c.mu.Unlock()
 	}
+}
+
+// clearAttestedWorkerPID removes a specific workerPID binding rolled back after a late TOCTOU rejection without
+// disturbing a newer ordinary worker PID already reported for sessionID.
+func (b *runtimeRegistry) clearAttestedWorkerPID(h *runtimeConn, sessionID string, workerPID int) {
+	if b == nil || h == nil || sessionID == "" || workerPID <= 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	h.mu.Lock()
+	if entry, ok := h.attestedPIDs[sessionID]; ok && entry.pid == workerPID {
+		delete(h.attestedPIDs, sessionID)
+	}
+	if h.assistantPIDs[sessionID] == workerPID {
+		delete(h.assistantPIDs, sessionID)
+	}
+	h.mu.Unlock()
 }
 
 type runtimeAssistantWorker struct {
@@ -1252,16 +1476,17 @@ func (b *runtimeRegistry) beginWatchLocked(h *runtimeConn, id string, since int)
 // yet (with the sequence and generation of each attempt), and the sessions it now runs that another runtime started
 // for the hub lately, which it has not been told of yet (runtime.driven).
 func (b *runtimeRegistry) setSessions(h *runtimeConn, list []proto.Session) (map[string]runtimeWatchAttempt, []string) {
-	return b.setSessionList(h, list, nil, nil)
+	return b.setSessionList(h, list, agyRowExtras{}, nil)
 }
 
-func (b *runtimeRegistry) setSessionList(h *runtimeConn, list []proto.Session, agyPaneBackground map[string][]proto.BackgroundTask, waits map[runtimeInputKey]runtimeInputReport) (map[string]runtimeWatchAttempt, []string) {
+func (b *runtimeRegistry) setSessionList(h *runtimeConn, list []proto.Session, agy agyRowExtras, waits map[runtimeInputKey]runtimeInputReport) (map[string]runtimeWatchAttempt, []string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	h.mu.Lock()
 	h.sessions = list
 	h.sessionsListed = true
-	h.agyPaneBackground = agyPaneBackground
+	h.agyPaneBackground = agy.background
+	h.agyNative = agy.native
 	h.inputWaits = b.reconcileInputs(h, list, waits)
 	if h.hello.Runtime == agyRuntimeID && h.daemon == "" {
 		h.agyPreviews = nextAgyPreviews(h.agyPreviews, list)
@@ -1368,6 +1593,33 @@ func (b *runtimeRegistry) ownerOf(id string) *runtimeConn {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.owner[id]
+}
+
+// agyNativeRows are the rows the Antigravity companion lists as conversations Persona neither started nor continued
+// (agy_native, agyexited.go), from the connections each such row is listed by now; nil when there are none.
+func (b *runtimeRegistry) agyNativeRows() map[string]bool {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var rows map[string]bool
+	for _, h := range b.conns {
+		h.mu.Lock()
+		if h.hello.Runtime == agyRuntimeID && h.daemon == "" {
+			for id := range h.agyNative {
+				if b.owner[id] != h {
+					continue
+				}
+				if rows == nil {
+					rows = make(map[string]bool, len(h.agyNative))
+				}
+				rows[id] = true
+			}
+		}
+		h.mu.Unlock()
+	}
+	return rows
 }
 
 // appendSessions appends every connected runtime's sessions to dst, each id once, in the order the runtimes connected:

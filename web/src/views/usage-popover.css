@@ -50,6 +50,10 @@
   transition: width 300ms var(--ease-out-strong);
 }
 
+.usage-popover[data-fit-anchor="true"][data-ready="true"] {
+  transition: none;
+}
+
 .usage-popover[data-state="open"] {
   animation: usage-popover-in 240ms var(--ease-out-strong) both;
 }

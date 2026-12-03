@@ -58,4 +58,41 @@ class KnowledgeRouteTest {
         kept.handOff("r1", request)
         assertEquals(listOf("list", "handOff mac"), calls)
     }
+
+    @Test fun onlyWithRouteForwardsTopicsCurationAndFailsWithNoNetworkWhenOffline() = runTest {
+        val calls = mutableListOf<String>()
+        var curation = true
+        val inner = object : KnowledgeRepository {
+            override val scope = HubScope("hub1", "gen1")
+            override suspend fun list(kind: KnowledgeKind, tag: String?) = KnowledgeList()
+            override suspend fun detail(kind: KnowledgeKind, id: String): KnowledgeDetail = error("unused")
+            override suspend fun search(query: String): List<KnowledgeHit> = emptyList()
+            override suspend fun topicsCurationEnabled(): Boolean {
+                calls += "get"
+                return curation
+            }
+            override suspend fun setTopicsCurationEnabled(enabled: Boolean): Boolean {
+                calls += "set:$enabled"
+                curation = enabled
+                return enabled
+            }
+        }
+        var route = false
+        val kept = OnlyWithRoute(inner) { route }
+
+        val getErr = runCatching { kept.topicsCurationEnabled() }.exceptionOrNull()
+        assertTrue(getErr is HubFailure)
+        assertEquals(HubError.NoNetwork, (getErr as HubFailure).kind)
+        val setErr = runCatching { kept.setTopicsCurationEnabled(false) }.exceptionOrNull()
+        assertTrue(setErr is HubFailure)
+        assertEquals(HubError.NoNetwork, (setErr as HubFailure).kind)
+        assertEquals(emptyList<String>(), calls)
+
+        route = true
+        assertTrue(kept.topicsCurationEnabled())
+        assertFalse(kept.setTopicsCurationEnabled(false))
+        assertFalse(kept.topicsCurationEnabled())
+        assertTrue(kept.setTopicsCurationEnabled(true))
+        assertEquals(listOf("get", "set:false", "get", "set:true"), calls)
+    }
 }

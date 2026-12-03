@@ -238,6 +238,9 @@ struct TodoCalendarView: View {
     /// A to-do's tick (#18857): given by the V1 list, whose tick has its own Undo and asks before stopping an Agent;
     /// nil marks it done or open again here with Undo in the toast, as the to-dos list's swipe does.
     var tick: ((TodoItem) -> Void)? = nil
+    /// The page's "+" taps: New To-Do due on the day shown, or over a day's card on its day (#21698; the page can't show
+    /// a sheet while the card is up).
+    var newToDo = 0
 
     @StoredValue("todos.calendar.showDone") private var showDone = true
     @StoredValue("todos.calendar.monthStyle") private var monthStyle = TodoCalendarMonthStyle.stacked
@@ -266,6 +269,16 @@ struct TodoCalendarView: View {
     @State private var axisY: CGFloat?
     /// The day level last shown, a day or a few days (a week on an iPad): what a day picked in the month opens in.
     @StoredValue("todos.calendar.dayLevel") private var dayLevel = TodoCalendarMode.day
+    /// A phone's month, Stacked and Compact (#21698): a day tapped opens its card, which lists it whole.
+    @State private var cardShown = false
+    @State private var card = CalendarDayPick(day: .now)
+    @State private var cardDetent: PresentationDetent = .medium
+    /// The card's top in the window at half height, measured once it is up: the months keep the picked week above it.
+    @State private var cardTop: CGFloat?
+    /// An Agent opened from a to-do's page in the card: opened once the card has gone.
+    @State private var cardAgent: SessionKey?
+    /// The page's "+" with the card up: New To-Do over it.
+    @State private var cardAdding: TodoCalendarSlot?
     #if DEBUG
     /// The `-openRescheduleTitled` sheet came up (then it isn't asked for again).
     @State private var debugRescheduleShown = false
@@ -297,6 +310,8 @@ struct TodoCalendarView: View {
         }
         .onChange(of: mode, initial: true) { _, mode in
             if mode == .day || mode == .week { dayLevel = mode }
+            // the card is the month's
+            if mode != .month { cardShown = false }
         }
         #if DEBUG
         // `-calendarStartsAt day|week|month|year`: the UI tests' first level, as if picked (not the argument domain's
@@ -313,6 +328,17 @@ struct TodoCalendarView: View {
         #endif
         .sheet(item: $adding) { slot in
             TodoQuickAddSheet(slot: slot)
+        }
+        .sheet(isPresented: $cardShown, onDismiss: cardGone) {
+            dayCard
+        }
+        .onChange(of: newToDo) {
+            if cardShown { cardAdding = TodoCalendarSlot(day: card.day, time: nil) } else { adding = TodoCalendarSlot(day: anchor, time: nil) }
+        }
+        // another assistant made current: the to-dos are its now, and one being written was the one before's
+        .onChange(of: AppModel.shared.assistantSwitches) {
+            adding = nil
+            cardShown = false
         }
         .sheet(item: $shownEvent) { event in
             CalendarEventSheet(event: event)
@@ -445,14 +471,64 @@ struct TodoCalendarView: View {
             }
             .padding(.top, Theme.Space.s)
         case .month:
+            // a phone's Stacked and Compact open a day's card (#21698); an iPad's month opens its day level
             TodoCalendarMonth(anchor: anchor, entries: entries, wide: wide, style: monthStyle, refocus: todayTaps,
                               open: openEntry, pickDay: { day, place in
-                                  if monthStyle == .list { go(to: day) } else { zoomIn(dayLevel, day, from: place) }
-                              }, shown: { monthInSight = $0 }, tick: tickEntry, moves: moves)
+                                  if monthStyle == .list { go(to: day) } else if wide { zoomIn(dayLevel, day, from: place) } else {
+                                      showCard(CalendarDayPick(day: day, place: place))
+                                  }
+                              }, shown: { monthInSight = $0 }, tick: tickEntry, moves: moves,
+                              picked: cardShown ? card.day : nil,
+                              pickLine: wide ? nil : { day, e in
+                                  showCard(CalendarDayPick(day: day, focus: e.id,
+                                                           place: zoom.place(of: day, inMonthStyle: monthStyle, calendar: calendar)))
+                              },
+                              cover: cardShown && cardDetent == .medium ? cardTop : nil)
                 .padding(.top, Theme.Space.s)
         case .year:
             TodoCalendarYear(anchor: anchor, entries: entries, refocus: todayTaps) { month, place in zoomIn(.month, month, from: place) }
         }
+    }
+
+    // MARK: A day's card (#21698)
+
+    /// The card of a day of a phone's month: half the screen, the months above it still scrolled and tapped (another
+    /// day changes what it lists), dragged up to the whole screen, down to close.
+    private var dayCard: some View {
+        TodoCalendarDayCard(
+            day: card.day, entries: TodoCalendar.on(card.day, entries, calendar: calendar), todos: todos, focus: card.focus,
+            tick: tickEntry, reschedules: moves != nil,
+            showDay: {
+                let picked = card
+                cardShown = false
+                zoomIn(dayLevel, picked.day, from: picked.place)
+            },
+            close: { cardShown = false },
+            onOpenAgent: { key in
+                cardAgent = key
+                cardShown = false
+            },
+            detent: $cardDetent, adding: $cardAdding,
+            top: { y in if cardTop == nil, cardDetent == .medium { cardTop = y } })
+        .presentationDetents([.medium, .large], selection: $cardDetent)
+        .presentationDragIndicator(.visible)
+        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+        .presentationContentInteraction(.resizes)
+    }
+
+    /// A day tapped in a phone's month, or one of its lines: its card, open already or rising.
+    private func showCard(_ pick: CalendarDayPick) {
+        card = pick
+        cardShown = true
+    }
+
+    /// The card has gone: at half height again next time, measured again; an Agent opened in it opens now.
+    private func cardGone() {
+        cardDetent = .medium
+        cardTop = nil
+        guard let key = cardAgent else { return }
+        cardAgent = nil
+        openTodoAgentChat(key, in: AppModel.shared, push: nil)
     }
 
     private func openEntry(_ entry: CalendarEntry) {

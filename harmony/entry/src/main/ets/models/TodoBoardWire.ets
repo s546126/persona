@@ -68,6 +68,8 @@ export interface TodoBoardEntry {
   folded_count?: number;
   child_summary?: TodoChildSummary;
   parent_title?: string;
+  /** The visible open parent in the same direction, supplied by the Task Workspace tree query. */
+  part_of?: TodoID;
 }
 
 /**

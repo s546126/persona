@@ -18,6 +18,10 @@ import (
 //     Antigravity's thought_level), set to the level picked when the model takes it, else to the nearest level it
 //     takes below it, else the lowest above it (proto.EffortWords' order). A model that lists no such option, or
 //     one T3 Code does not describe, starts without it, at T3 Code's default.
+//   - A start that picks no effort runs at T3 Code's: a thread on the provider and model of T3 Code's default model
+//     for its project (t3codeDefault) starts with that default's options, the thinking option among them, as T3 Code
+//     starts a thread that names no model; one on another model at that model's own default. A picked effort replaces
+//     only the thinking option of the default's options.
 //   - The permission mode is T3 Code's runtime mode of the same reach (t3codeModes, the reverse of t3codeMode), passed
 //     as the thread's mode. A provider that does not run it runs the broadest mode it has below it, and the session
 //     shows the mode the thread runs in; one with none below it is refused, never started in a broader mode. A start
@@ -44,8 +48,9 @@ var t3codeModes = map[string][2]string{
 var t3codeRuntimeModes = []string{"approval-required", "auto-accept-edits", "auto", "full-access"}
 
 // t3codeStart is what a new thread starts with: the provider and model passed to T3 Code (sel, its options holding the
-// effort; nil: the project's default model), the provider and model it runs with as far as the bridge knows, the
-// effort level set (one of proto.EffortWords) and the runtime and interaction modes passed ("": T3 Code's default).
+// effort; nil: T3 Code's default model), the provider and model it runs with as far as the bridge knows, its effort
+// level as far as the bridge knows (one of proto.EffortWords; "": the model's own default) and the runtime and
+// interaction modes passed ("": T3 Code's default).
 type t3codeStart struct {
 	sel                          *t3codeModelSelection
 	instance, model              string
@@ -56,7 +61,8 @@ type t3codeStart struct {
 // startFor is what a new thread in project p starts with for what its start asked (modelFor, then the effort and the
 // mode). A permission mode T3 Code would run only broader is refused (an rpc.Error), as is one it does not know.
 func (b *t3codeBridge) startFor(ctx context.Context, p t3codeProject, asked t3codeAsked) (t3codeStart, error) {
-	sel, prov, err := b.modelFor(ctx, p, asked)
+	def := b.t3codeDefault(p)
+	sel, prov, err := b.modelFor(ctx, asked, def)
 	if err != nil {
 		return t3codeStart{}, err
 	}
@@ -64,19 +70,26 @@ func (b *t3codeBridge) startFor(ctx context.Context, p t3codeProject, asked t3co
 	switch {
 	case sel != nil:
 		st.instance, st.model = sel.InstanceID, sel.Model
-	case p.DefaultModelSelection != nil:
-		st.instance, st.model = p.DefaultModelSelection.instance(), strings.TrimSpace(p.DefaultModelSelection.Model)
+		if def.runs(sel.InstanceID, sel.Model) {
+			// As T3 Code starts a thread that names no model: with its default's options, not the model's own defaults.
+			sel.Options = slices.Clone(def.Options)
+			st.effort = t3codeEffortIn(sel.Options)
+		}
+	case def != nil:
+		st.instance, st.model = def.instance(), strings.TrimSpace(def.Model)
+		st.effort = t3codeEffortIn(def.Options)
 	}
 	if asked.effort != "" {
+		set := false
 		if sel != nil && prov != nil {
 			if m, ok := b.listedModel(ctx, *prov, sel.Model); ok {
 				if id, level, ok := t3codeEffortOption(m, asked.effort); ok {
-					sel.Options = append(sel.Options, t3codeOption{ID: id, Value: level})
-					st.effort = level
+					sel.Options = t3codeWithOption(sel.Options, id, level)
+					st.effort, set = level, true
 				}
 			}
 		}
-		if st.effort == "" && b.logf != nil {
+		if !set && b.logf != nil {
 			b.logf("t3code bridge: %s/%s takes no thinking effort T3 Code lists; starting it at its default, not %q",
 				st.instance, st.model, asked.effort)
 		}
@@ -91,6 +104,26 @@ func (b *t3codeBridge) startFor(ctx context.Context, p t3codeProject, asked t3co
 		}
 	}
 	return st, nil
+}
+
+// t3codeEffortIn is the thinking effort model options set: the level of their thinking option (t3codeEffortOptions)
+// when it is one of proto.EffortWords, else "".
+func t3codeEffortIn(opts []t3codeOption) string {
+	for _, o := range opts {
+		if level, _ := o.Value.(string); slices.Contains(t3codeEffortOptions, o.ID) && slices.Contains(proto.EffortWords, level) {
+			return level
+		}
+	}
+	return ""
+}
+
+// t3codeWithOption is opts with option id set to value: in its place when opts has it, else added.
+func t3codeWithOption(opts []t3codeOption, id string, value any) []t3codeOption {
+	if i := slices.IndexFunc(opts, func(o t3codeOption) bool { return o.ID == id }); i >= 0 {
+		opts[i].Value = value
+		return opts
+	}
+	return append(opts, t3codeOption{ID: id, Value: value})
 }
 
 // t3codeEffortOption is the thinking option of model m and the level of it a start that asked for effort runs with:

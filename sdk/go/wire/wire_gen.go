@@ -362,6 +362,7 @@ type Contributes struct {
 	AgentFilters        []AgentFilterItem        `json:"agent_filters,omitempty"`
 	Tunnels             []TunnelItem             `json:"tunnels,omitempty"`
 	RoutineFacts        []RoutineFactsItem       `json:"routine_facts,omitempty"`
+	InboxScopes         []InboxScopeItem         `json:"inbox_scopes,omitempty"`
 	ErrorReports        []ErrorReportsItem       `json:"error_reports,omitempty"`
 	AuthRelay           []AuthRelayItem          `json:"auth_relay,omitempty"`
 	SecretProviders     []SecretProviderItem     `json:"secret_providers,omitempty"`
@@ -383,7 +384,7 @@ func (v *Contributes) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	declared := map[string]json.RawMessage{}
-	for _, key := range []string{"connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"} {
+	for _, key := range []string{"connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"} {
 		if value, ok := extra[key]; ok {
 			declared[key] = value
 			delete(extra, key)
@@ -415,7 +416,7 @@ func (v Contributes) MarshalJSON() ([]byte, error) {
 	}
 	for key, value := range v.AdditionalProperties {
 		switch key {
-		case "connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging":
+		case "connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging":
 			continue
 		}
 		fields[key] = value
@@ -894,6 +895,19 @@ func (v RoutineContributionID) String() string { return string(v) }
 type RoutineFactsItem struct {
 	ID    RoutineContributionID `json:"id"`
 	Title string                `json:"title"`
+}
+
+// InboxScopeContributionID: identifies one Inbox scope provider within its extension.
+type InboxScopeContributionID string
+
+// String returns the ID as it is on the wire.
+func (v InboxScopeContributionID) String() string { return string(v) }
+
+// InboxScopeItem: A provider of Inbox scopes (inbox_scope.list, inbox_scope.channels): named sets of connector
+// channels the user can narrow the Inbox to. Requires an RPC runtime.
+type InboxScopeItem struct {
+	ID   InboxScopeContributionID `json:"id"`
+	Name string                   `json:"name"`
 }
 
 // ErrorReportsItem: it is given the error and crash reports of the hub and the user's devices
@@ -5023,9 +5037,58 @@ type ConnectorInboxThing struct {
 	Group *ConnectorThingGroup `json:"group,omitempty"`
 	ID    string               `json:"id,omitempty"`
 	// An event's own state, kept and handed back by the hub as it is.
-	Meta         json.RawMessage        `json:"meta,omitempty"`
-	Parent       *ConnectorThingParent  `json:"parent,omitempty"`
-	OwnerPromise *ConnectorOwnerPromise `json:"owner_promise,omitempty"`
+	Meta          json.RawMessage         `json:"meta,omitempty"`
+	Parent        *ConnectorThingParent   `json:"parent,omitempty"`
+	OwnerPromise  *ConnectorOwnerPromise  `json:"owner_promise,omitempty"`
+	OwnerResponse *ConnectorOwnerResponse `json:"owner_response,omitempty"`
+	Channel       *ConnectorThingChannel  `json:"channel,omitempty"`
+}
+
+// ConnectorChannelID: A connector's own id of one of its conversations: stable for it, compared only with ids of the
+// same connector.
+type ConnectorChannelID string
+
+// String returns the ID as it is on the wire.
+func (v ConnectorChannelID) String() string { return string(v) }
+
+// ConnectorChannelKind: what a channel is. A kind the hub does not know is kept as other.
+// A value this side does not know keeps its raw string and is not Valid.
+type ConnectorChannelKind string
+
+const (
+	ConnectorChannelKindDirect   ConnectorChannelKind = "direct"
+	ConnectorChannelKindGroup    ConnectorChannelKind = "group"
+	ConnectorChannelKindTopic    ConnectorChannelKind = "topic"
+	ConnectorChannelKindMail     ConnectorChannelKind = "mail"
+	ConnectorChannelKindWebhook  ConnectorChannelKind = "webhook"
+	ConnectorChannelKindSchedule ConnectorChannelKind = "schedule"
+	ConnectorChannelKindRepo     ConnectorChannelKind = "repo"
+	ConnectorChannelKindDoc      ConnectorChannelKind = "doc"
+	ConnectorChannelKindOther    ConnectorChannelKind = "other"
+)
+
+// ConnectorChannelKinds are the values of ConnectorChannelKind, in order.
+var ConnectorChannelKinds = []ConnectorChannelKind{ConnectorChannelKindDirect, ConnectorChannelKindGroup, ConnectorChannelKindTopic, ConnectorChannelKindMail, ConnectorChannelKindWebhook, ConnectorChannelKindSchedule, ConnectorChannelKindRepo, ConnectorChannelKindDoc, ConnectorChannelKindOther}
+
+// Valid reports whether v is one of ConnectorChannelKinds.
+func (v ConnectorChannelKind) Valid() bool {
+	switch v {
+	case ConnectorChannelKindDirect, ConnectorChannelKindGroup, ConnectorChannelKindTopic, ConnectorChannelKindMail, ConnectorChannelKindWebhook, ConnectorChannelKindSchedule, ConnectorChannelKindRepo, ConnectorChannelKindDoc, ConnectorChannelKindOther:
+		return true
+	}
+	return false
+}
+
+// ConnectorThingChannel: the conversation of the connector a thing came from (a chat, a mailbox, a webhook), when one
+// connector fronts several. The item keeps and lists it: the apps may group by it and an Inbox scope names it by id
+// (docs "Channels and scopes"). One that does not hold (an id past 128 bytes, a name past 80 characters) is left out;
+// the thing is still taken.
+type ConnectorThingChannel struct {
+	// Stable for the conversation within this connector.
+	ID   ConnectorChannelID   `json:"id"`
+	Kind ConnectorChannelKind `json:"kind"`
+	// What people read; the apps show the id without one.
+	Name string `json:"name,omitempty"`
 }
 
 // ConnectorOwnerPromise: A follow-up the owner promised in a reply in a selected Lark group's topic, on a thing of
@@ -5043,6 +5106,46 @@ type ConnectorOwnerPromise struct {
 	// The reply is not an explicit promise: the Inbox triage model decides, from the request (needs request_id and the
 	// thing's context), whether it is one.
 	Model bool `json:"model,omitempty"`
+}
+
+// ConnectorOwnerResponse: what the owner did in the source after the thread's newest incoming messages, as evidence
+// (docs/assistant/inbox.md "Handled elsewhere"): a reply (with done replied) or a reaction (on an ordinary thing, no
+// done). The hub asks the Inbox triage model what it means for an open Needs you item instead of filing it on the
+// report; a hub that does not know the field ignores it.
+type ConnectorOwnerResponse struct {
+	Kind ConnectorOwnerResponseKind `json:"kind"`
+	// The owner's reply text, for a reply; the hub keeps the first 1000 characters.
+	Text string `json:"text,omitempty"`
+	// The reaction type, for a reaction (for example OK).
+	Reaction string `json:"reaction,omitempty"`
+	// The message the reply answers or the reaction is on, when known.
+	On string `json:"on,omitempty"`
+	// When the owner responded, when known.
+	At time.Time `json:"at,omitzero"`
+	// A stable mark of this response: the hub records it once it files the item, so moving the item back is never undone
+	// by the same response.
+	Position string `json:"position"`
+}
+
+// ConnectorOwnerResponseKind: what the owner did: reply (wrote in the thread) or reaction (reacted to a message).
+// A value this side does not know keeps its raw string and is not Valid.
+type ConnectorOwnerResponseKind string
+
+const (
+	ConnectorOwnerResponseKindReply    ConnectorOwnerResponseKind = "reply"
+	ConnectorOwnerResponseKindReaction ConnectorOwnerResponseKind = "reaction"
+)
+
+// ConnectorOwnerResponseKinds are the values of ConnectorOwnerResponseKind, in order.
+var ConnectorOwnerResponseKinds = []ConnectorOwnerResponseKind{ConnectorOwnerResponseKindReply, ConnectorOwnerResponseKindReaction}
+
+// Valid reports whether v is one of ConnectorOwnerResponseKinds.
+func (v ConnectorOwnerResponseKind) Valid() bool {
+	switch v {
+	case ConnectorOwnerResponseKindReply, ConnectorOwnerResponseKindReaction:
+		return true
+	}
+	return false
 }
 
 // ConnectorLarkChatID: A Lark group chat's ID.
@@ -9791,6 +9894,72 @@ type RoutineFactsResult struct {
 	Sections []RoutineReportSection `json:"sections,omitempty"`
 }
 
+// InboxScopeLocalID: A provider's own id of one of its scopes.
+type InboxScopeLocalID string
+
+// String returns the ID as it is on the wire.
+func (v InboxScopeLocalID) String() string { return string(v) }
+
+// InboxScopeMachineID: the id of the computer an Agent session runs on.
+type InboxScopeMachineID string
+
+// String returns the ID as it is on the wire.
+func (v InboxScopeMachineID) String() string { return string(v) }
+
+// InboxScopeSessionID: an Agent session's id on its computer.
+type InboxScopeSessionID string
+
+// String returns the ID as it is on the wire.
+func (v InboxScopeSessionID) String() string { return string(v) }
+
+// InboxScopeChannelID: A connector's own id of one of its conversations, as its Inbox things carry it.
+type InboxScopeChannelID string
+
+// String returns the ID as it is on the wire.
+func (v InboxScopeChannelID) String() string { return string(v) }
+
+type InboxScopeListParams struct {
+	Contribution InboxScopeContributionID `json:"contribution"`
+}
+
+// InboxScopeSession: the Agent session a scope stands for, so an app that has the session selected can choose its
+// scope.
+type InboxScopeSession struct {
+	MachineID InboxScopeMachineID `json:"machine_id"`
+	SessionID InboxScopeSessionID `json:"session_id"`
+}
+
+type InboxScope struct {
+	// The provider's own id of the scope, without a slash.
+	ID      InboxScopeLocalID  `json:"id"`
+	Name    string             `json:"name"`
+	Session *InboxScopeSession `json:"session,omitempty"`
+}
+
+// InboxScopeListResult: the scopes the provider offers now. An empty object when it has none.
+type InboxScopeListResult struct {
+	Scopes []InboxScope `json:"scopes,omitempty"`
+}
+
+type InboxScopeChannelsParams struct {
+	Contribution InboxScopeContributionID `json:"contribution"`
+	Scope        InboxScopeLocalID        `json:"scope"`
+}
+
+// InboxScopeChannel: items of one connector the scope covers: one channel of it (the id its things carry), or all of
+// it without an id.
+type InboxScopeChannel struct {
+	// The connector's id, as the Inbox item's source.
+	Source string `json:"source"`
+	// The channel's id. Omitted: every item of the source.
+	ID InboxScopeChannelID `json:"id,omitempty"`
+}
+
+// InboxScopeChannelsResult: what the scope covers now. An unknown scope is the error not_found.
+type InboxScopeChannelsResult struct {
+	Channels []InboxScopeChannel `json:"channels,omitempty"`
+}
+
 // requiredJSONComponent preserves required fields only inside stream payloads.
 type requiredJSONComponent Component
 
@@ -10424,6 +10593,7 @@ var newDef = map[string]func() any{
 	"MemorySourceItem":               func() any { return new(MemorySourceItem) },
 	"RepositoryLinkLabel":            func() any { return new(RepositoryLinkLabel) },
 	"RoutineFactsItem":               func() any { return new(RoutineFactsItem) },
+	"InboxScopeItem":                 func() any { return new(InboxScopeItem) },
 	"ErrorReportsItem":               func() any { return new(ErrorReportsItem) },
 	"TunnelItem":                     func() any { return new(TunnelItem) },
 	"AgentFilterItem":                func() any { return new(AgentFilterItem) },
@@ -10689,7 +10859,9 @@ var newDef = map[string]func() any{
 	"ConnectorMedia":                 func() any { return new(ConnectorMedia) },
 	"ConnectorCollectResult":         func() any { return new(ConnectorCollectResult) },
 	"ConnectorInboxThing":            func() any { return new(ConnectorInboxThing) },
+	"ConnectorThingChannel":          func() any { return new(ConnectorThingChannel) },
 	"ConnectorOwnerPromise":          func() any { return new(ConnectorOwnerPromise) },
+	"ConnectorOwnerResponse":         func() any { return new(ConnectorOwnerResponse) },
 	"ConnectorTag":                   func() any { return new(ConnectorTag) },
 	"ConnectorThingExtra":            func() any { return new(ConnectorThingExtra) },
 	"ConnectorThingGroup":            func() any { return new(ConnectorThingGroup) },
@@ -11026,6 +11198,13 @@ var newDef = map[string]func() any{
 	"RoutineFactsParams":             func() any { return new(RoutineFactsParams) },
 	"RoutineReportSection":           func() any { return new(RoutineReportSection) },
 	"RoutineFactsResult":             func() any { return new(RoutineFactsResult) },
+	"InboxScopeListParams":           func() any { return new(InboxScopeListParams) },
+	"InboxScopeSession":              func() any { return new(InboxScopeSession) },
+	"InboxScope":                     func() any { return new(InboxScope) },
+	"InboxScopeListResult":           func() any { return new(InboxScopeListResult) },
+	"InboxScopeChannelsParams":       func() any { return new(InboxScopeChannelsParams) },
+	"InboxScopeChannel":              func() any { return new(InboxScopeChannel) },
+	"InboxScopeChannelsResult":       func() any { return new(InboxScopeChannelsResult) },
 }
 
 // Call is one call or event of an extension point's protocol (the schemas' x-methods and x-events): who
@@ -11166,4 +11345,6 @@ var Calls = map[string]Call{
 	"code_intel.hover":                {Name: "code_intel.hover", From: "hub", Params: "CodeIntelPositionParams", Result: "CodeIntelHoverResult"},
 	"code_intel.symbols":              {Name: "code_intel.symbols", From: "hub", Params: "CodeIntelFileParams", Result: "CodeIntelSymbolsResult"},
 	"routine_facts.collect":           {Name: "routine_facts.collect", From: "hub", Params: "RoutineFactsParams", Result: "RoutineFactsResult"},
+	"inbox_scope.list":                {Name: "inbox_scope.list", From: "hub", Params: "InboxScopeListParams", Result: "InboxScopeListResult"},
+	"inbox_scope.channels":            {Name: "inbox_scope.channels", From: "hub", Params: "InboxScopeChannelsParams", Result: "InboxScopeChannelsResult"},
 }

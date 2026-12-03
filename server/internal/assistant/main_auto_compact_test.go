@@ -279,7 +279,7 @@ func TestMainAutoCompactFallbackStepsBytesAndCompactionBoundary(t *testing.T) {
 
 	t.Run("stale frozen tokens fall back to step count while fresh tokens stay authoritative", func(t *testing.T) {
 		mainID := "agy-55555555-2222-3333-4444-555555555555"
-		s, f, _, _ := newMainAutoCompactTestFixture(t, mainID)
+		s, f, _, advance := newMainAutoCompactTestFixture(t, mainID)
 		var compacts atomic.Int32
 		f.answerNode(DeviceAssistantCompact, func(string, json.RawMessage) (any, error) {
 			compacts.Add(1)
@@ -300,10 +300,17 @@ func TestMainAutoCompactFallbackStepsBytesAndCompactionBoundary(t *testing.T) {
 			t.Fatalf("fresh below-threshold tokens falsely triggered fallback: %d", compacts.Load())
 		}
 
-		// Now tokens stay frozen at 120k while 170 real transcript steps accumulate -> stale fallback triggers.
+		// A request sample predating accepted input proves staleness; Rev alone does not.
+		row.SetContextSampleTime(time.Date(2026, 11, 24, 11, 59, 0, 0, time.UTC))
+		s.noteMainAutoCompactInput("server", mainID)
+		advance(6 * time.Second)
 		row.Rev = 350
 		f.setSessions("server", row)
 		f.setItems(makeMainAutoCompactStepItems(181, 350, time.Time{})...)
+		read, ok := s.readMainSession(ctx, "server", mainID)
+		if !ok || !read.ContextSampleTime().Equal(row.ContextSampleTime()) {
+			t.Fatalf("sample readback: ok=%v got=%v want=%v", ok, read.ContextSampleTime(), row.ContextSampleTime())
+		}
 		s.noteMainAutoCompactTurnEnded(ctx, "server", mainID)
 		s.mainAutoCompactTurnSettled(ctx, "server", mainID)
 		if compacts.Load() != 1 {
@@ -969,7 +976,7 @@ func TestMainAutoCompactByteSizedRevDoesNotFalseTrigger(t *testing.T) {
 			t.Fatalf("frozen tokens with 2 new items and byte-sized Rev (4096->6500) false-triggered: %d", compacts.Load())
 		}
 
-		// Once 165 genuine post-freeze items accumulate while tokens stay frozen at 90k -> triggers.
+		// Even 165 more items do not prove a request sample stale without request-time evidence.
 		postFreeze := makeMainAutoCompactStepItems(171, 335, t0.Add(5*time.Minute))
 		f.setItems(postFreeze...)
 		f.setSessions("server", proto.Session{
@@ -978,8 +985,8 @@ func TestMainAutoCompactByteSizedRevDoesNotFalseTrigger(t *testing.T) {
 		})
 		s.noteMainAutoCompactTurnEnded(ctx, "server", mainID)
 		s.mainAutoCompactTurnSettled(ctx, "server", mainID)
-		if compacts.Load() != 1 {
-			t.Fatalf("compacts = %d, want 1 after 165 genuine post-freeze steps", compacts.Load())
+		if compacts.Load() != 0 {
+			t.Fatalf("compacts = %d, valid context must suppress post-freeze step fallback", compacts.Load())
 		}
 	})
 
@@ -1291,5 +1298,110 @@ func TestMainAutoCompactTokensSettingToolAndAPI(t *testing.T) {
 	}
 	if r := put(`{"main_auto_compact_tokens":0}`); r.Code != http.StatusOK || s.mainAutoCompactTokens(ctx) != 0 || s.settings(ctx).MainAutoCompactTokens != nil {
 		t.Fatalf("PUT 0 did not restore default: code=%d got=%d saved=%v", r.Code, s.mainAutoCompactTokens(ctx), s.settings(ctx).MainAutoCompactTokens)
+	}
+}
+
+func TestMainAutoCompactReliableContextSuppressesEveryFallback(t *testing.T) {
+	for _, tokens := range []int32{197618, 259906} {
+		t.Run(fmt.Sprint(tokens), func(t *testing.T) {
+			ctx := context.Background()
+			id := "claude-reliable-context"
+			s, f, _, _ := newMainAutoCompactTestFixture(t, id)
+			var compacts atomic.Int32
+			f.answerNode(DeviceAssistantCompact, func(string, json.RawMessage) (any, error) {
+				compacts.Add(1)
+				return map[string]any{"ok": true}, nil
+			})
+			row := proto.Session{SessionID: id, Assistant: true, Agent: "claude", Status: proto.StatusDone, Rev: 10, ContextTokens: tokens, ContextWindow: 1000000}
+			row.SetOutputTokens(1000)
+			s.SessionsChanged(ctx, DeviceSessions{MachineID: "server", Sessions: []proto.Session{row}})
+			row.Rev = 9000000
+			row.SetOutputTokens(146948)
+			items := makeMainAutoCompactStepItems(1, 170, time.Time{})
+			items[0].FullSize = 900 * 1024
+			f.setItems(items...)
+			f.setSessions("server", row)
+			s.noteMainAutoCompactTurnEnded(ctx, "server", id)
+			s.mainAutoCompactTurnSettled(ctx, "server", id)
+			if compacts.Load() != 0 {
+				t.Fatalf("valid context %d triggered compaction via fallback", tokens)
+			}
+		})
+	}
+}
+
+func TestMainAutoCompactRequestSampleFreshness(t *testing.T) {
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	st := &mainAutoCompactState{tokensValidSinceBaseline: true, lastTokenChangeRev: 10, lastInputAt: now, seenCompactionAt: now.Add(-time.Minute)}
+	row := proto.Session{Rev: 100, ContextTokens: 200000, ContextWindow: 1000000}
+	for _, tc := range []struct {
+		name  string
+		at    time.Time
+		stale bool
+	}{
+		{"older peer without sampling evidence", time.Time{}, false},
+		{"request after input", now.Add(time.Second), false},
+		{"request before input", now.Add(-time.Second), true},
+		{"request before compaction", now.Add(-2 * time.Minute), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row.SetContextSampleTime(tc.at)
+			reason, probe, stale := evaluateMainCompactLoad(Settings{}, st, row)
+			if reason != "" || probe != tc.stale || stale != tc.stale {
+				t.Fatalf("got %q probe=%v stale=%v", reason, probe, stale)
+			}
+		})
+	}
+}
+
+func TestMainAutoCompactFreshContextAfterProbeSuppressesFallback(t *testing.T) {
+	ctx := context.Background()
+	id := "claude-refreshed-after-probe"
+	s, f, _, _ := newMainAutoCompactTestFixture(t, id)
+	var compacts atomic.Int32
+	f.answerNode(DeviceAssistantCompact, func(string, json.RawMessage) (any, error) {
+		compacts.Add(1)
+		return map[string]any{"ok": true}, nil
+	})
+	row := proto.Session{SessionID: id, Assistant: true, Agent: "claude", Status: proto.StatusDone, Rev: 10, ContextWindow: 1000000}
+	s.SessionsChanged(ctx, DeviceSessions{MachineID: "server", Sessions: []proto.Session{row}})
+	row.Rev = 20
+	row.SetOutputTokens(145948)
+	f.setSessions("server", row)
+	f.answerNode(DeviceSessionItems, func(string, json.RawMessage) (any, error) {
+		row.ContextTokens = 197618
+		row.SetContextSampleTime(time.Date(2026, 11, 24, 12, 0, 1, 0, time.UTC))
+		// fakeHub holds its mutex while answering a node call.
+		f.sessions["server"] = []proto.Session{row}
+		return map[string]any{"items": makeMainAutoCompactStepItems(1, 170, time.Time{})}, nil
+	})
+	s.noteMainAutoCompactTurnEnded(ctx, "server", id)
+	s.mainAutoCompactTurnSettled(ctx, "server", id)
+	if compacts.Load() != 0 {
+		t.Fatalf("fresh below-threshold context after probe compacted %d times", compacts.Load())
+	}
+}
+
+func TestMainAutoCompactRPCPreservesAutomaticOrigin(t *testing.T) {
+	ctx := context.Background()
+	id := "claude-automatic-origin"
+	s, f, _, _ := newMainAutoCompactTestFixture(t, id)
+	var called bool
+	f.answerNode(DeviceAssistantCompact, func(_ string, raw json.RawMessage) (any, error) {
+		var args map[string]any
+		if err := json.Unmarshal(raw, &args); err != nil {
+			t.Fatal(err)
+		}
+		if args["compact_origin"] != "auto" {
+			t.Errorf("origin = %v, want auto", args["compact_origin"])
+		}
+		called = true
+		return map[string]any{"ok": true}, nil
+	})
+	f.setSessions("server", proto.Session{SessionID: id, Assistant: true, Agent: "claude", Status: proto.StatusDone, Rev: 10, ContextTokens: 350000, ContextWindow: 1000000})
+	s.noteMainAutoCompactTurnEnded(ctx, "server", id)
+	s.mainAutoCompactTurnSettled(ctx, "server", id)
+	if !called {
+		t.Fatal("automatic compaction not called")
 	}
 }

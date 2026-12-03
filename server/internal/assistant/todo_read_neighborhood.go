@@ -43,6 +43,18 @@ func (b *todoBook) indexTodoLocked(t *Todo, add bool) {
 	}
 }
 
+// todoNeighborIDsLocked selects the row, its known parent and its immediate children.
+func (b *todoBook) todoNeighborIDsLocked(t *Todo) map[string]bool {
+	ids := map[string]bool{t.ID: true}
+	for child := range b.childrenByTodo[t.ID] {
+		ids[child] = true
+	}
+	if t.PartOf != "" && b.todos[t.PartOf] != nil {
+		ids[t.PartOf] = true
+	}
+	return ids
+}
+
 func todoRelatedKeys(t *Todo) []string {
 	return projection.RelatedKeys(projection.Facts{Title: t.Title, PlanID: t.PlanID, PRURL: t.PRURL})
 }

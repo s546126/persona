@@ -96,10 +96,20 @@ func referenceManagerRegistry(scenario string) upgrade.Registry {
 	return registry
 }
 
+func referenceManagerCompatibility(track db.MigrationTrack) db.CompatibilityPolicy {
+	p := db.CurrentCompatibility(track)
+	p.Read = db.GenerationRange{Min: 2, Max: 2}
+	p.Write = p.Read
+	return p
+}
+
 func runReferenceManager(ctx context.Context, dir, scenario string, candidate bool) error {
 	target := referenceManagerTarget(candidate)
 	build := developmentBuild(&DevelopmentImage{Target: target})
 	standaloneRegistry = func() upgrade.Registry { return referenceManagerRegistry(scenario) }
+	if candidate && scenario != "candidate_window_refused" {
+		standaloneCompatibility = referenceManagerCompatibility
+	}
 	return RunDevelopment(ctx, dir, build, os.Stderr, func(ctx context.Context) error {
 		raw, err := os.ReadFile(filepath.Join(dir, "manager.json"))
 		if err != nil {
@@ -120,8 +130,7 @@ func runReferenceManager(ctx context.Context, dir, scenario string, candidate bo
 		policy := db.CurrentCompatibility(db.ManagerMigrationTrack())
 		sql := `SELECT string_agg(label, ',' ORDER BY id) FROM reference_entries`
 		if candidate {
-			policy.Write = db.GenerationRange{Min: 2, Max: 2}
-			policy.Read = policy.Write
+			policy = referenceManagerCompatibility(db.ManagerMigrationTrack())
 			sql = `SELECT string_agg(d.label, ',' ORDER BY e.id) FROM reference_entries e JOIN reference_details d USING (id)`
 		}
 		if err := db.RequireMigrationCompatibility(ctx, cfg.DatabaseURL, policy); err != nil {
@@ -195,7 +204,7 @@ func TestReferenceStandaloneManagerSplitTableRecovery(t *testing.T) {
 	if err := errors.Join(err, f.Close()); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"complete", "precommit_backup_failure", "post_commit_startup_failure", "commit_unknown"} {
+	for _, name := range []string{"complete", "precommit_backup_failure", "candidate_window_refused", "post_commit_startup_failure", "commit_unknown"} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(managerDrill, name)
 			t.Setenv("GORACE", "atexit_sleep_ms=0")
@@ -257,7 +266,7 @@ func TestReferenceStandaloneManagerSplitTableRecovery(t *testing.T) {
 				if err := run(t.Context()); !errors.Is(err, upgrade.ErrInstallState) {
 					t.Fatalf("damaged compatible worker restored an incompatible program: %v", err)
 				}
-			case "precommit_backup_failure":
+			case "precommit_backup_failure", "candidate_window_refused":
 				if err := run(t.Context()); err != nil {
 					t.Fatal(err)
 				}
@@ -266,7 +275,10 @@ func TestReferenceStandaloneManagerSplitTableRecovery(t *testing.T) {
 					t.Fatalf("pre-commit failure did not resolve rollback: %v, %v", status.Phase(), err)
 				}
 				if tried, err := DevelopmentTried(dir, candidate.Target); tried || err != nil {
-					t.Fatalf("failed pg_dump blacklisted the candidate: tried=%t err=%v", tried, err)
+					t.Fatalf("pre-commit failure blacklisted the candidate: tried=%t err=%v", tried, err)
+				}
+				if name == "candidate_window_refused" {
+					break // the previous Manager is serving on the original database
 				}
 				t.Setenv("PATH", workingPath)
 				if err := update.Save(filepath.Join(dir, "fixture-offer.json"), candidate); err != nil {
@@ -412,7 +424,7 @@ func restoreReferenceManager(t *testing.T, base, dir string, state upgrade.Insta
 	t.Helper()
 	root, _, _ := status.Intent().RecoveryMaterial()
 	var manifest struct {
-		Programs  []string           `json:"previous_programs"`
+		Programs  []struct{ Path, Target string }
 		Files     []backup.FileEntry `json:"files"`
 		Databases []struct {
 			Part    string `json:"part"`
@@ -425,7 +437,7 @@ func restoreReferenceManager(t *testing.T, base, dir string, state upgrade.Insta
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(b, &manifest); err != nil || len(manifest.Programs) != 1 || manifest.Programs[0] != previous ||
+	if err := json.Unmarshal(b, &manifest); err != nil || len(manifest.Programs) != 1 || manifest.Programs[0].Target != previous ||
 		len(manifest.Databases) != 1 || manifest.Databases[0].Part != "manager" || !strings.Contains(manifest.Databases[0].Restore, "pg_restore") {
 		t.Fatalf("invalid standalone recovery manifest: %v", err)
 	}
@@ -469,10 +481,22 @@ func restoreReferenceManager(t *testing.T, base, dir string, state upgrade.Insta
 	if restored, err := os.ReadFile(key); err != nil || string(restored) != "reference key" {
 		t.Fatalf("manifest did not restore the previous key: %v", err)
 	}
+	program := filepath.Join(root, manifest.Programs[0].Path)
+	before, err := hashFile(previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(previous, []byte("later build"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := update.Restore(previous, program); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := hashFile(previous); err != nil || after != before {
+		t.Fatalf("snapshot did not restore the previous worker: %v", err)
+	}
 	evidence := t.TempDir()
-	for _, name := range []string{"attempt.json", "recovery.json"} {
-		if err := os.Rename(filepath.Join(filepath.Dir(state.DiagnosticPath()), name), filepath.Join(evidence, name)); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Rename(state.DiagnosticPath(), filepath.Join(evidence, "attempt.json")); err != nil {
+		t.Fatal(err)
 	}
 }

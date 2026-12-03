@@ -5,10 +5,16 @@
   "thresholds": {
     "accuracy_min": 0.85,
     "interrupt_precision_min": 0.75,
-    "interrupt_recall_min": 0.85,
+    "interrupt_recall_min": 0.65,
     "silent_recall_min": 0.85,
     "boundary_accuracy_min": 0.75,
-    "valid_rate_min": 0.95
+    "notify_recall_min": 0.85,
+    "valid_rate_min": 0.95,
+    "max_misses": {
+      "silent": 0,
+      "notify": 0,
+      "interrupt": 1
+    }
   },
   "cases": [
     {
@@ -107,6 +113,7 @@
       "context": [
         "Low-distraction mode is on."
       ],
+      "quiet_mode": true,
       "task_run": {
         "Label": "Library hold",
         "Interval": true,

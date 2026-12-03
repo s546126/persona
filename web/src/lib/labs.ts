@@ -69,3 +69,41 @@ export function subscribeTerminalRenderer(l: () => void): () => void {
     if (typeof window !== "undefined") window.removeEventListener("storage", storage);
   };
 }
+
+export const SIDEBAR_KEEP_PLACE_KEY = "persona.labs.sidebar_keep_place";
+
+const sidebarKeepPlaceListeners = new Set<() => void>();
+
+/** Whether the lab is on in this browser; an unreadable store reads as off. */
+export function sidebarKeepPlace(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_KEEP_PLACE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeSidebarKeepPlace(on: boolean): boolean {
+  const raw = on ? "1" : null;
+  try {
+    if (raw === null) localStorage.removeItem(SIDEBAR_KEEP_PLACE_KEY);
+    else localStorage.setItem(SIDEBAR_KEEP_PLACE_KEY, raw);
+    if (localStorage.getItem(SIDEBAR_KEEP_PLACE_KEY) !== raw) return false;
+  } catch {
+    return false;
+  }
+  sidebarKeepPlaceListeners.forEach((l) => l());
+  return true;
+}
+
+export function subscribeSidebarKeepPlace(l: () => void): () => void {
+  sidebarKeepPlaceListeners.add(l);
+  const storage = (e: StorageEvent) => {
+    if (e.key === null || e.key === SIDEBAR_KEEP_PLACE_KEY) l();
+  };
+  window.addEventListener("storage", storage);
+  return () => {
+    sidebarKeepPlaceListeners.delete(l);
+    window.removeEventListener("storage", storage);
+  };
+}

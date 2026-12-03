@@ -278,6 +278,11 @@ func (s *Service) deletionRows(ctx context.Context, machine string, list []proto
 }
 
 func (s *Service) deleteConversation(ctx context.Context, machine, id string) error {
+	if s.isLeader(ctx, id) {
+		if err := s.repairDirectionLeaders(ctx); err != nil {
+			return err
+		}
+	}
 	// Writes still out on a node for it come back first, with no lock held (conversation_inflight.go).
 	s.conversationsOut.drain(ctx, id, conversationDeleteDrain)
 	// Main replacement and sending cannot race the eligibility check and commit.
@@ -346,11 +351,25 @@ func (s *Service) deleteConversation(ctx context.Context, machine, id string) er
 	if responsible {
 		return &rpc.Error{Code: "conversation_busy", Message: i18n.T(s.lang(ctx), "assistant-conversation_delete.tasks_active")}
 	}
+	row := deletedConversation{Machine: machine, ID: id, Space: spaceOf(c), At: time.Now().UTC()}
+	if err := s.commitConversationDeletion(ctx, row); err != nil {
+		return err
+	}
+	return s.finishDeletedConversation(ctx, machine, id)
+}
+
+// A pin racing with deletion must either protect this chat or see its tombstone.
+func (s *Service) commitConversationDeletion(ctx context.Context, row deletedConversation) error {
+	s.prefs.change.Lock()
+	defer s.prefs.change.Unlock()
+	machine, id := row.Machine, row.ID
+	if s.isLeader(ctx, id) {
+		return &rpc.Error{Code: "conversation_protected", Message: i18n.T(s.lang(ctx), "assistant-conversation_delete.lead_protected")}
+	}
 	st := s.store()
 	if st == nil {
 		return errors.New("no database")
 	}
-	row := deletedConversation{Machine: machine, ID: id, Space: spaceOf(c), At: time.Now().UTC()}
 	if durable, ok := st.(durableConversationDeletions); ok {
 		raw, err := json.Marshal(row)
 		if err != nil {
@@ -368,7 +387,7 @@ func (s *Service) deleteConversation(ctx context.Context, machine, id string) er
 			}
 			s.pageChanged(page, pageContent)
 		}
-		return s.finishDeletedConversation(ctx, machine, id)
+		return nil
 	}
 	b := &s.deletedConversations
 	b.mu.Lock()
@@ -387,7 +406,7 @@ func (s *Service) deleteConversation(ctx context.Context, machine, id string) er
 	}
 	b.rows, b.loaded, b.loadedAt = next, true, b.clock()
 	b.mu.Unlock()
-	return s.finishDeletedConversation(ctx, machine, id)
+	return nil
 }
 
 func (s *Service) conversationDeleteRoutes() {

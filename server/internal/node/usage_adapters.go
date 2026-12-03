@@ -102,7 +102,11 @@ func (codexUsage) startDir(path string) string { return headCwd(path) }
 func (c codexUsage) paths(n *Node, since time.Time) []string {
 	var out []string
 	seen, homes := map[string]bool{}, map[string]bool{}
-	for _, home := range c.homes(n) {
+	homeDirs := c.homes(n)
+	if c.name == tokenuse.Codex && n.codices != nil {
+		homeDirs = n.readableUsageCodexHomes(homeDirs)
+	}
+	for _, home := range homeDirs {
 		key := home
 		if real, err := filepath.EvalSymlinks(home); err == nil {
 			key = real // a registered home that is another's under a link: read once
@@ -198,20 +202,21 @@ func (n *Node) agyUsageRoots() []string {
 	n.agyRoots.mu.Lock()
 	extra := append([]string(nil), n.agyRoots.extra...)
 	n.agyRoots.mu.Unlock()
+	deadline := time.Now().Add(n.dirProbes.listBudget())
 	var out []string
 	seen := map[string]bool{}
 	for _, root := range append([]string{def}, extra...) {
 		if root == "" {
 			continue
 		}
-		key := root
-		if real, err := filepath.EvalSymlinks(root); err == nil {
-			key = real
-		}
-		if seen[key] {
+		real, ok := n.dirReadable(root, deadline)
+		if !ok {
 			continue
 		}
-		seen[key] = true
+		if seen[real] {
+			continue
+		}
+		seen[real] = true
 		out = append(out, root)
 	}
 	return out

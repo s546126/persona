@@ -149,6 +149,190 @@ final class TodoCalendarTests: XCTestCase {
         }
     }
 
+    /// A day of a phone's month opens its card (#21698): today's to-dos listed whole, today marked, the months still
+    /// tapped above it (another day lists that day instead); dragged up it fills the screen; a to-do's ring there ticks
+    /// it with Undo; a to-do's line in a day opens the card with it marked; a row opens the to-do in the card, whose Back
+    /// comes back to the day; Show Day opens the day level. Compact's days open it the same way.
+    @MainActor func testMonthDayOpensItsCard() throws {
+        guard let hub = ProcessInfo.processInfo.environment["PERSONA_MOCK_HUB"] else {
+            throw XCTSkip("needs scripts/mock/mock_hub.py (PERSONA_MOCK_HUB)")
+        }
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("a phone's month") }
+        guard ProcessInfo.processInfo.environment["PERSONA_BEFORE"] == nil else { throw XCTSkip("not in the app before #21698") }
+        continueAfterFailure = false
+        let cal = Calendar.current
+        try resetReview(hub, to: cal.date(bySettingHour: 10, minute: 0, second: 0, of: .now)!)
+        try send(hub, "PATCH", "/api/v1/todos/todo_review", ["done": false])
+        start(hub, ["-calendarStartsAt", "month"])
+        let calendarSwitch = app.buttons["日历"]
+        XCTAssertTrue(calendarSwitch.waitForExistence(timeout: 60))
+        if !calendarSwitch.isSelected { calendarSwitch.tap() }
+        let today = monthDay(.now)
+        XCTAssertTrue(today.waitForExistence(timeout: 15))
+
+        // today's card from its date (its middle is a to-do's line): its four to-dos whole, none marked, today marked
+        today.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        let review = cardEntry("检查 PR #42")
+        XCTAssertTrue(review.waitForExistence(timeout: 10), "no card:\n\(app.debugDescription)")
+        for title in ["排查 /orders 接口变慢", "天气 App 发 1.3 版", "博客迁移到 Astro"] {
+            XCTAssertTrue(cardEntry(title).exists, "\(title) not in the card")
+        }
+        XCTAssertTrue(today.isSelected, "today not marked")
+        XCTAssertFalse(review.isSelected, "a to-do marked though the day was tapped")
+        let showDay = app.buttons["todo.calendar.showDay"]
+        XCTAssertTrue(showDay.exists)
+        XCTAssertGreaterThan(showDay.frame.minY, app.frame.height * 0.3, "the card is not half the screen: \(showDay.frame)")
+        sleep(1)
+        shot("card-stacked")
+
+        // its ring ticks the to-do, with Undo in the toast over the card
+        let tick = app.buttons.matching(NSPredicate(format: "identifier == 'todo.calendar.tick' AND label == %@", "检查 PR #42")).firstMatch
+        XCTAssertTrue(tick.waitForExistence(timeout: 5))
+        tick.tap()
+        XCTAssertTrue(wait { try self.isDone(hub, "todo_review") }, "not done on the hub")
+        let undo = app.buttons["toast-action"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 10))
+        XCTAssertTrue(undo.isHittable, "Undo under the card")
+        undo.tap()
+        XCTAssertTrue(wait { try !self.isDone(hub, "todo_review") }, "Undo didn't open it again")
+
+        // another day in sight above the card lists that day instead: the day after tomorrow's to-do, else yesterday's
+        let candidates = [(cal.date(byAdding: .day, value: 2, to: .now)!, "给 NAS 配自动备份"),
+                          (cal.date(byAdding: .day, value: -1, to: .now)!, "照片同步脚本支持 HEIC")]
+        if let other = candidates.first(where: { monthDay($0.0).exists && monthDay($0.0).frame.maxY < showDay.frame.minY - 20 }) {
+            let (day, title) = other
+            monthDay(day).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+            XCTAssertTrue(cardEntry(title).waitForExistence(timeout: 10), "the card didn't change to \(title)'s day")
+            XCTAssertFalse(review.exists, "today's to-dos still listed")
+            XCTAssertTrue(monthDay(day).isSelected, "the day picked is not marked")
+            XCTAssertFalse(today.isSelected, "today still marked")
+            sleep(1)
+            shot("card-other-day")
+            today.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+            XCTAssertTrue(review.waitForExistence(timeout: 10))
+        } else {
+            XCTFail("no other day with a to-do above the card")
+        }
+
+        // dragged up, the whole screen
+        let grab = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: (showDay.frame.midY - app.frame.minY) / app.frame.height))
+        grab.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)), withVelocity: .fast,
+                   thenHoldForDuration: 0.1)
+        XCTAssertTrue(wait { showDay.frame.minY < self.app.frame.height * 0.2 }, "not the whole screen: \(showDay.frame)")
+        sleep(1)
+        shot("card-full")
+
+        // a row opens its to-do in the card; Back comes back to the day
+        review.tap()
+        XCTAssertTrue(app.switches["todo.plan.due"].waitForExistence(timeout: 15), "the to-do didn't open")
+        shot("card-todo")
+        let bar = try XCTUnwrap(app.navigationBars.allElementsBoundByIndex.last)
+        bar.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(review.waitForExistence(timeout: 10), "Back didn't come back to the day")
+
+        // closed, then a to-do's line in today: the card with that one marked (today's first line is 10:00's)
+        app.buttons["sheet-close"].firstMatch.tap()
+        XCTAssertTrue(review.waitForNonExistence(timeout: 10), "the card stayed")
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: today.frame.midX - app.frame.minX, dy: today.frame.minY + Self.monthFirstLine - app.frame.minY)).tap()
+        XCTAssertTrue(review.waitForExistence(timeout: 10), "the line opened no card")
+        XCTAssertTrue(review.isSelected, "the line tapped is not marked in the card")
+        sleep(1)
+        shot("card-line")
+
+        // Show Day opens the day level (a day or a few, the one last used)
+        showDay.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["todo.calendar.strip"].waitForExistence(timeout: 10), "no day level")
+        XCTAssertFalse(review.exists, "the card stayed")
+
+        // Compact's days open it too
+        app.terminate()
+        start(hub, ["-calendarStartsAt", "month", "-calendarMonthStyle", "compact"])
+        XCTAssertTrue(calendarSwitch.waitForExistence(timeout: 60))
+        if !calendarSwitch.isSelected { calendarSwitch.tap() }
+        XCTAssertTrue(today.waitForExistence(timeout: 15))
+        today.tap()
+        XCTAssertTrue(review.waitForExistence(timeout: 10), "Compact's day opened no card")
+        sleep(1)
+        shot("card-compact")
+    }
+
+    /// With a day's card up (#21698), a swipe from the screen's left edge above it still goes back: the card's own
+    /// drag and the months under it never take that touch.
+    @MainActor func testLeftEdgeSwipeGoesBackWithTheCardUp() throws {
+        guard let hub = ProcessInfo.processInfo.environment["PERSONA_MOCK_HUB"] else {
+            throw XCTSkip("needs scripts/mock/mock_hub.py (PERSONA_MOCK_HUB)")
+        }
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("a phone's pushed page") }
+        guard ProcessInfo.processInfo.environment["PERSONA_BEFORE"] == nil else { throw XCTSkip("not in the app before #21698") }
+        continueAfterFailure = false
+        start(hub, ["-calendarStartsAt", "month"])
+        let calendarSwitch = app.buttons["日历"]
+        XCTAssertTrue(calendarSwitch.waitForExistence(timeout: 60))
+        if !calendarSwitch.isSelected { calendarSwitch.tap() }
+        let today = monthDay(.now)
+        XCTAssertTrue(today.waitForExistence(timeout: 15))
+        today.tap()
+        XCTAssertTrue(app.buttons["todo.calendar.showDay"].waitForExistence(timeout: 10), "no card")
+        sleep(1)
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.3))
+        from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.3)),
+                   withVelocity: .slow, thenHoldForDuration: 0.05)
+        XCTAssertTrue(calendarSwitch.waitForNonExistence(timeout: 10), "the to-dos page is still up after the edge swipe")
+        XCTAssertFalse(app.buttons["todo.calendar.showDay"].exists, "the card stayed over the page it was opened from")
+    }
+
+    /// A day's card at the largest text size (#21698): the interface stops at xxxLarge, where the month draws dots; the
+    /// card lists the day's to-dos, their titles whole.
+    @MainActor func testTheCardAtTheLargestTextSize() throws {
+        guard let hub = ProcessInfo.processInfo.environment["PERSONA_MOCK_HUB"] else {
+            throw XCTSkip("needs scripts/mock/mock_hub.py (PERSONA_MOCK_HUB)")
+        }
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("a phone's month") }
+        guard ProcessInfo.processInfo.environment["PERSONA_BEFORE"] == nil else { throw XCTSkip("not in the app before #21698") }
+        continueAfterFailure = false
+        start(hub, ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL", "-calendarStartsAt", "month"])
+        let calendarSwitch = app.buttons["日历"]
+        XCTAssertTrue(calendarSwitch.waitForExistence(timeout: 60))
+        if !calendarSwitch.isSelected { calendarSwitch.tap() }
+        let today = monthDay(.now)
+        XCTAssertTrue(today.waitForExistence(timeout: 15))
+        today.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        let review = cardEntry("检查 PR #42")
+        XCTAssertTrue(review.waitForExistence(timeout: 10), "no card")
+        XCTAssertTrue(app.buttons["todo.calendar.showDay"].exists)
+        sleep(1)
+        shot("card-large")
+    }
+
+    /// The page's "+" with a day's card up (#21698): New To-Do comes up, due on the card's day, and the card is back
+    /// once it is closed.
+    @MainActor func testNewToDoWithTheCardUp() throws {
+        guard let hub = ProcessInfo.processInfo.environment["PERSONA_MOCK_HUB"] else {
+            throw XCTSkip("needs scripts/mock/mock_hub.py (PERSONA_MOCK_HUB)")
+        }
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("a phone's month") }
+        guard ProcessInfo.processInfo.environment["PERSONA_BEFORE"] == nil else { throw XCTSkip("not in the app before #21698") }
+        continueAfterFailure = false
+        start(hub, ["-calendarStartsAt", "month"])
+        let calendarSwitch = app.buttons["日历"]
+        XCTAssertTrue(calendarSwitch.waitForExistence(timeout: 60))
+        if !calendarSwitch.isSelected { calendarSwitch.tap() }
+        let today = monthDay(.now)
+        XCTAssertTrue(today.waitForExistence(timeout: 15))
+        today.tap()
+        XCTAssertTrue(app.buttons["todo.calendar.showDay"].waitForExistence(timeout: 10), "no card")
+        sleep(1)
+        app.buttons["新建待办"].firstMatch.tap()
+        let title = app.textFields["todo.calendar.newTitle"]
+        XCTAssertTrue(title.waitForExistence(timeout: 10), "New To-Do didn't come up over the card")
+        shot("card-new")
+        // New To-Do's ✕, the last presented (the card's has the same identifier)
+        try XCTUnwrap(app.buttons.matching(identifier: "sheet-close").allElementsBoundByIndex.last).tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["todo.calendar.showDay"].exists, "the card went with New To-Do")
+    }
+
     /// Moving a to-do (#2045): held and dragged on the day's axis two hours later, onto the All Day row, to the next
     /// day's column of the week and to the next day of the month; each saved at once with a toast whose Undo puts it
     /// back. The mock hub's 「检查 PR #42」 is due today at 10:00. PERSONA_BEFORE (the app built from main, for the
@@ -691,11 +875,19 @@ final class TodoCalendarTests: XCTestCase {
         }
     }
 
-    /// Today in the month opens its day level (as a day of the month is tapped).
+    /// Today in the month opens its day level: on an iPad at a tap, on a phone through its card's Show Day (#21698).
     @MainActor private func openToday() {
         let today = monthDay(.now)
         XCTAssertTrue(today.waitForExistence(timeout: 10), "no today in the month")
         today.tap()
+        let showDay = app.buttons["todo.calendar.showDay"]
+        if UIDevice.current.userInterfaceIdiom == .phone, showDay.waitForExistence(timeout: 5) { showDay.tap() }
+    }
+
+    /// A row of the day's card (#21698), by its title.
+    @MainActor private func cardEntry(_ title: String) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'todo.calendar.dayCardEntry' AND label BEGINSWITH %@", title + ",")).firstMatch
     }
 
     /// A day of the months, by its label (the app's Simplified Chinese date).

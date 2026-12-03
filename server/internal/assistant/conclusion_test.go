@@ -30,7 +30,21 @@ func conclusionService(t *testing.T, onlyConclusions bool) (s *Service, f *fakeH
 // conclusionServiceOn is conclusionService with st as its database (nil: none).
 func conclusionServiceOn(t *testing.T, st Store, onlyConclusions bool) (s *Service, f *fakeHub, todo Todo, posts, notes func() []string) {
 	t.Helper()
-	s, f, todo = newSupervisedServiceOn(t, st)
+	return conclusionServiceWithHub(t, st, onlyConclusions, nil)
+}
+
+// conclusionServiceWithHub is conclusionServiceOn with wrap installing a Hub wrapper around f before New starts any
+// background work.
+func conclusionServiceWithHub(t *testing.T, st Store, onlyConclusions bool, wrap func(*fakeHub) Hub) (s *Service, f *fakeHub, todo Todo, posts, notes func() []string) {
+	t.Helper()
+	f = newFakeHub()
+	f.sessions["box"] = nil
+	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	var opts Options
+	if wrap != nil {
+		opts.Hub = wrap(f)
+	}
+	s, todo = newSupervisedServiceOnHub(t, f, st, opts)
 	s.reports.mu.Lock()
 	s.reports.delay = testReportDelay
 	s.reports.mu.Unlock()

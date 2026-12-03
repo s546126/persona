@@ -57,5 +57,7 @@
   "tone_adapt_invalid_request": "语气转换参数无效。",
   "tone_adapt_same_identity": "源身份和目标发送身份不能相同。",
   "tone_adapt_unavailable": "语气转换暂时不可用，请检查模型配置或稍后重试。",
-  "tone_adapt_invariant_failed": "未能安全完成语气转换（检测到链接、@提及、代码或数字时间可能发生变化），已保留原文。"
+  "tone_adapt_invariant_failed": "未能安全完成语气转换（检测到链接、@提及、代码或数字时间可能发生变化），已保留原文。",
+  "drafted_hours_ago_one": "这是 {count} 小时前起草的",
+  "drafted_hours_ago_other": "这是 {count} 小时前起草的"
 }

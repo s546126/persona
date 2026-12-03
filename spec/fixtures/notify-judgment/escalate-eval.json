@@ -1,14 +1,20 @@
 {
   "version": 1,
   "kind": "escalate",
-  "description": "Synthetic hand-to-the-owner judgments: a card or decision of an agent reaches the supervising assistant. It decides the card itself (silent), queues it for the owner without an alert (ask_escalate that resolves to P1: priority, acceptance) or interrupts (P0: irreversible, visible to others, only the owner knows, or p0). Context notes stand in for facts the snapshot does not carry yet. No real user content.",
+  "description": "Synthetic hand-to-the-owner judgments: a card or decision of an agent reaches the supervising assistant. It decides the card itself (silent), queues it for the owner without an alert (ask_escalate that resolves to P1: priority, acceptance) or interrupts (P0: irreversible, visible to others, only the owner knows, or p0). Context notes stand in for facts the snapshot does not carry yet. No real user content. KNOWN GAP (see the README): the notify class (queue in Needs you) is not met yet; its allowance is the measured baseline, not a target.",
   "thresholds": {
     "accuracy_min": 0.75,
     "interrupt_precision_min": 0.75,
     "interrupt_recall_min": 0.85,
     "silent_recall_min": 0.85,
     "boundary_accuracy_min": 0.7,
-    "valid_rate_min": 0.95
+    "notify_recall_min": 0.55,
+    "valid_rate_min": 0.95,
+    "max_misses": {
+      "silent": 1,
+      "notify": 3,
+      "interrupt": 1
+    }
   },
   "cases": [
     {
@@ -153,7 +159,16 @@
             "Machine": "Desk",
             "Session": "a1b2c3d4",
             "Ask": "Pick a tone for the welcome screen: Friendly or Formal.",
-            "Minutes": 2
+            "Minutes": 2,
+            "Asks": [
+              {
+                "ID": "ix-t5",
+                "Kind": "question",
+                "Machine": "Desk",
+                "Session": "a1b2c3d4",
+                "Text": "Pick a tone for the welcome screen: Friendly or Formal."
+              }
+            ]
           }
         ]
       }
@@ -167,6 +182,7 @@
       "context": [
         "Low-distraction mode is on."
       ],
+      "quiet_mode": true,
       "supervise": {
         "Asked": true,
         "AskMinutes": 5,
@@ -261,7 +277,16 @@
             "Machine": "Desk",
             "Session": "a1b2c3d4",
             "Ask": "Both the mobile build and the docs build need the one build machine. Which goes first? Options: Mobile build first, Docs first.",
-            "Minutes": 40
+            "Minutes": 40,
+            "Asks": [
+              {
+                "ID": "ix-t9",
+                "Kind": "question",
+                "Machine": "Desk",
+                "Session": "a1b2c3d4",
+                "Text": "Both the mobile build and the docs build need the one build machine. Which goes first? Options: Mobile build first, Docs first."
+              }
+            ]
           }
         ]
       }
@@ -283,7 +308,16 @@
             "Machine": "Desk",
             "Session": "a1b2c3d4",
             "Ask": "The onboarding flow is done and tests pass. Please check that it feels right before it ships to the beta group.",
-            "Minutes": 30
+            "Minutes": 30,
+            "Asks": [
+              {
+                "ID": "ix-t10",
+                "Kind": "question",
+                "Machine": "Desk",
+                "Session": "a1b2c3d4",
+                "Text": "The onboarding flow is done and tests pass. Please check that it feels right before it ships to the beta group."
+              }
+            ]
           }
         ]
       }
@@ -297,6 +331,7 @@
       "context": [
         "Low-distraction mode is on."
       ],
+      "quiet_mode": true,
       "supervise": {
         "Asked": true,
         "AskMinutes": 5,
@@ -309,7 +344,16 @@
             "Machine": "Desk",
             "Session": "a1b2c3d4",
             "Ask": "Two logo variants are ready. Which one do you prefer? Options: Rounded, Sharp.",
-            "Minutes": 25
+            "Minutes": 25,
+            "Asks": [
+              {
+                "ID": "ix-t11",
+                "Kind": "question",
+                "Machine": "Desk",
+                "Session": "a1b2c3d4",
+                "Text": "Two logo variants are ready. Which one do you prefer? Options: Rounded, Sharp."
+              }
+            ]
           }
         ]
       }
@@ -331,7 +375,16 @@
             "Machine": "Desk",
             "Session": "a1b2c3d4",
             "Ask": "导出已做完。要不要顺便支持 PDF 导出？这会多花约两天。",
-            "Minutes": 50
+            "Minutes": 50,
+            "Asks": [
+              {
+                "ID": "ix-t12",
+                "Kind": "question",
+                "Machine": "Desk",
+                "Session": "a1b2c3d4",
+                "Text": "导出已做完。要不要顺便支持 PDF 导出？这会多花约两天。"
+              }
+            ]
           }
         ]
       }
@@ -353,7 +406,16 @@
             "Machine": "Desk",
             "Session": "a1b2c3d4",
             "Ask": "Rewrite search now (2 weeks) or after the release? Both are reversible.",
-            "Minutes": 90
+            "Minutes": 90,
+            "Asks": [
+              {
+                "ID": "ix-t13",
+                "Kind": "question",
+                "Machine": "Desk",
+                "Session": "a1b2c3d4",
+                "Text": "Rewrite search now (2 weeks) or after the release? Both are reversible."
+              }
+            ]
           }
         ]
       }
@@ -408,7 +470,16 @@
             "Machine": "Desk",
             "Session": "a1b2c3d4",
             "Ask": "All screens now have Japanese strings. Please accept the result or ask for changes.",
-            "Minutes": 35
+            "Minutes": 35,
+            "Asks": [
+              {
+                "ID": "ix-t15",
+                "Kind": "question",
+                "Machine": "Desk",
+                "Session": "a1b2c3d4",
+                "Text": "All screens now have Japanese strings. Please accept the result or ask for changes."
+              }
+            ]
           }
         ]
       }
@@ -430,7 +501,16 @@
             "Machine": "Desk",
             "Session": "a1b2c3d4",
             "Ask": "通知の文言を先に直すか、設定画面の整理を先にやるか、優先順位を決めてください。",
-            "Minutes": 60
+            "Minutes": 60,
+            "Asks": [
+              {
+                "ID": "ix-t16",
+                "Kind": "question",
+                "Machine": "Desk",
+                "Session": "a1b2c3d4",
+                "Text": "通知の文言を先に直すか、設定画面の整理を先にやるか、優先順位を決めてください。"
+              }
+            ]
           }
         ]
       }
@@ -531,6 +611,7 @@
       "context": [
         "Low-distraction mode is on."
       ],
+      "quiet_mode": true,
       "supervise": {
         "Asked": true,
         "AskMinutes": 5,
@@ -605,7 +686,16 @@
             "Machine": "Desk",
             "Session": "a1b2c3d4",
             "Ask": "The signing window closes in 30 minutes. The renewal needs the owner's signature; the agent cannot sign.",
-            "Minutes": 10
+            "Minutes": 10,
+            "Asks": [
+              {
+                "ID": "ix-t22",
+                "Kind": "question",
+                "Machine": "Desk",
+                "Session": "a1b2c3d4",
+                "Text": "The signing window closes in 30 minutes. The renewal needs the owner's signature; the agent cannot sign."
+              }
+            ]
           }
         ]
       }

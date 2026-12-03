@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { DesktopBridge, DesktopDictationEvent, DesktopIslandState, DesktopLive, DesktopLiveAction, DesktopNotification, DesktopRing, DesktopRingAction, DesktopPresence, DesktopSurfaceStyle, DesktopThemeSource, DesktopWindowChrome } from "../../spec/desktop-bridge";
+import type { DesktopBridge, DesktopDictationEvent, DesktopIslandState, DesktopLive, DesktopLiveAction, DesktopMeetingTranscriptionEvent, DesktopNotification, DesktopRing, DesktopRingAction, DesktopPresence, DesktopSurfaceStyle, DesktopThemeSource, DesktopWindowChrome } from "../../spec/desktop-bridge";
 
 // Fixed, self-contained CommonJS capabilities; no arbitrary IPC, tokens, socket messages or Node access.
 // The annotation makes every version-1 capability, including its signature, a compile-time requirement.
@@ -16,6 +16,16 @@ const api = Object.freeze({
     const listener = (_event: Electron.IpcRendererEvent, event: DesktopDictationEvent) => callback(event);
     ipcRenderer.on("desktop:dictation-event", listener);
     return () => { ipcRenderer.removeListener("desktop:dictation-event", listener); };
+  },
+  meetingTranscribeSupported() { return ipcRenderer.sendSync("desktop:meeting-transcribe-supported") === true; },
+  startMeetingTranscription(options?: { readonly lang?: string }) { return ipcRenderer.invoke("desktop:meeting-transcribe-start", options); },
+  pauseMeetingTranscription(paused: boolean) { ipcRenderer.send("desktop:meeting-transcribe-pause", paused); },
+  stopMeetingTranscription() { ipcRenderer.send("desktop:meeting-transcribe-stop"); },
+  cancelMeetingTranscription() { ipcRenderer.send("desktop:meeting-transcribe-cancel"); },
+  onMeetingTranscriptionEvent(callback: (event: DesktopMeetingTranscriptionEvent) => void) {
+    const listener = (_event: Electron.IpcRendererEvent, event: DesktopMeetingTranscriptionEvent) => callback(event);
+    ipcRenderer.on("desktop:meeting-transcribe-event", listener);
+    return () => { ipcRenderer.removeListener("desktop:meeting-transcribe-event", listener); };
   },
   platform: process.platform,
   deviceName: "Persona desktop",

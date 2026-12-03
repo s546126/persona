@@ -175,6 +175,18 @@ func (s *Service) openClearConfirmation(ctx context.Context, p assistantwire.Dir
 	return &proof.Proof, nil
 }
 
+func directionClearTurnAtRest(status assistantwire.DirectionClearTurnStatus) bool {
+	switch status {
+	case assistantwire.DirectionClearTurnIdle,
+		assistantwire.DirectionClearTurnDone,
+		assistantwire.DirectionClearTurnInterrupted,
+		assistantwire.DirectionClearTurnOffline:
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Service) clearHasInteraction(machine, id, physicalMachine, physicalSession string) bool {
 	for _, ix := range s.pendingInteractions() {
 		if ix.MachineID == machine && ix.SessionID == id || s.physicalSameMachine(ix.MachineID, physicalMachine) && ix.SessionID == physicalSession {
@@ -266,17 +278,23 @@ func (s *Service) clearDirection(ctx context.Context, id string, p assistantwire
 		if state.Reason != "" {
 			return clearRefusal(ctx, out, string(state.Reason)), nil
 		}
-	} else if state.Status == assistantwire.DirectionClearTurnWorking || s.conversationSwitchBusy(rootMachine, id, row) {
+	} else if state.Status == assistantwire.DirectionClearTurnWorking {
 		if state.TurnID == "" || state.ExpiresAt.IsZero() || state.Reason != "" {
-			return clearRefusal(ctx, out, cmp.Or(string(state.Reason), clearTurnUnverified)), nil
+			return clearRefusal(ctx, out, clearStoredCode(cmp.Or(string(state.Reason), clearTurnUnverified))), nil
 		}
 		out.ConfirmationToken, err = s.issueClearConfirmation(ctx, p, id, machine, session, state)
 		if err != nil {
 			return out, err
 		}
 		return clearRefusal(ctx, out, clearConfirmationRequired), nil
-	} else if state.Status != assistantwire.DirectionClearTurnIdle && row.Status != proto.StatusIdle && row.Status != proto.StatusDone && row.Status != proto.StatusInterrupted {
-		return clearRefusal(ctx, out, clearTurnUnverified), nil
+	} else if !directionClearTurnAtRest(state.Status) {
+		return clearRefusal(ctx, out, clearStoredCode(cmp.Or(string(state.Reason), clearTurnUnverified))), nil
+	} else if state.Reason != "" && state.Reason != assistantwire.SegmentTurnUnverified && state.Reason != assistantwire.SegmentTurnChanged {
+		return clearRefusal(ctx, out, clearStoredCode(string(state.Reason))), nil
+	} else if backgroundRunning(row) {
+		return clearRefusal(ctx, out, string(assistantwire.SegmentBackground)), nil
+	} else if row.Starting || len(row.Queued) > 0 || (row.Compaction != nil && row.Compaction.State == proto.CompactionRunning) {
+		return clearRefusal(ctx, out, assistantwire.CodeConversationBusy), nil
 	}
 	exec := conversationExecutionNow(machine, row, c)
 	target := logicalSwitchRequest{OperationID: operation, ExpectedEpoch: p.ExpectedEpoch, MachineID: machine, Launcher: exec.Launcher,

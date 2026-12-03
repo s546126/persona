@@ -36,7 +36,8 @@ func (s *Service) SecretFillReady(ctx context.Context, machine string) error {
 	return nil
 }
 
-// ApproveSecretFill has filling items (scheme://vault/item) into a page of site on machine approved: by Always rules
+// ApproveSecretFill has filling items (scheme://vault/item) into a page of site (or an app, site app://<bundle id>,
+// card.App its name) on machine approved: by Always rules
 // that cover every item, in a turn the user sent themselves, else on the hand-off card in conversation session on
 // convMachine. approvedBy is "rule" or "device:<id>"; "" when it was not approved, with the tool's answer saying why.
 func (s *Service) ApproveSecretFill(ctx context.Context, convMachine, session, machine, site string, items []string,
@@ -55,15 +56,19 @@ func (s *Service) ApproveSecretFill(ctx context.Context, convMachine, session, m
 		return "rule", "", nil
 	}
 	l := s.lang(ctx)
-	host := strings.TrimPrefix(site, "https://")
+	// a page's card names its site's host; an app's (computer_run, site app://<bundle id>) the app's name
+	words := i18n.Args{"count": len(card.Variables), "site": strings.TrimPrefix(site, "https://"), "app": card.App, "machine": card.MachineName}
+	title, summary, always := "assistant-secret_fill.title", "assistant-secret_fill.summary", "assistant-secret_fill.always"
+	if card.App != "" {
+		title, summary, always = "assistant-secret_fill.title_app", "assistant-secret_fill.summary_app", "assistant-secret_fill.always_app"
+	}
 	raw, _ := json.Marshal(card)
 	now := time.Now().UTC()
 	expires := now.Add(ownerCardMaxWait)
 	ix := proto.Interaction{ID: "ix_" + randomHex(6), MachineID: convMachine, SessionID: session, SessionTitle: "Persona",
-		Kind: proto.IxPermission, ToolName: proto.SecretHandoffTool, ToolInput: raw, ToolTitle: i18n.T(l, "assistant-secret_fill.title"),
-		Summary:     i18n.T(l, "assistant-secret_fill.summary", i18n.Args{"count": len(card.Variables), "site": host, "machine": card.MachineName}),
-		AlwaysLabel: i18n.T(l, "assistant-secret_fill.always", i18n.Args{"site": host, "machine": card.MachineName}),
-		CreatedAt:   now, ExpiresAt: expires, SeenTTLSeconds: secondsCeil(handoffCardWait)}
+		Kind: proto.IxPermission, ToolName: proto.SecretHandoffTool, ToolInput: raw, ToolTitle: i18n.T(l, title),
+		Summary: i18n.T(l, summary, words), AlwaysLabel: i18n.T(l, always, words),
+		CreatedAt: now, ExpiresAt: expires, SeenTTLSeconds: secondsCeil(handoffCardWait)}
 	r, err := s.ask(withCard(ctx, cardSecretForm), ix)
 	claim, vouched := s.takeHandoffClaim(ix.ID)
 	push, pushed := s.takeHandoffPush(ix.ID)

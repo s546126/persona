@@ -1,0 +1,299 @@
+package assistant
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	w "github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+type externalWatchStore interface {
+	CreateExternalWatch(context.Context, w.ExternalWatchID, w.ExternalWatchInput, time.Time) (w.ExternalWatch, error)
+	ExternalWatch(context.Context, w.ExternalWatchID) (w.ExternalWatch, bool, error)
+	ListExternalWatches(context.Context, string, w.ExternalWatchStatus) ([]w.ExternalWatch, error)
+	SetExternalWatchStatus(context.Context, w.ExternalWatchID, w.ExternalWatchStatus, time.Time) (w.ExternalWatch, error)
+	DeleteExternalWatch(context.Context, w.ExternalWatchID) error
+}
+
+type externalWatchWakeMark struct {
+	machine string
+	watchID w.ExternalWatchID
+	at      time.Time
+}
+
+func (s *Service) noteExternalWatchWake(machine, session string, watchID w.ExternalWatchID, at time.Time) {
+	if session == "" || watchID == "" {
+		return
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	s.inbox.watchWakes.Store(session, externalWatchWakeMark{
+		machine: machine,
+		watchID: watchID,
+		at:      at.UTC(),
+	})
+}
+
+func (s *Service) clearExternalWatchWake(session string) {
+	if session == "" {
+		return
+	}
+	s.inbox.watchWakes.Delete(session)
+}
+
+func (s *Service) activeExternalWatchWake(machine, session string, now time.Time) (w.ExternalWatchID, bool) {
+	if session == "" {
+		return "", false
+	}
+	raw, ok := s.inbox.watchWakes.Load(session)
+	if !ok {
+		return "", false
+	}
+	mark := raw.(externalWatchWakeMark)
+	if machine != "" && mark.machine != "" && mark.machine != machine {
+		return "", false
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	if delta := now.Sub(mark.at); delta < -reportLead || delta > runWatchTimeout {
+		return "", false
+	}
+	return mark.watchID, true
+}
+
+// ownerSubscribedExternalWatch reports whether (machine, session) is currently executing an
+// owner-created external watch wake (either a dedicated conversation started with OriginTask
+// pointing to a watch rule, or an active same-chat watch wake before the owner's next message).
+func (s *Service) ownerSubscribedExternalWatch(ctx context.Context, machine, session string, now time.Time) bool {
+	if session == "" {
+		return false
+	}
+	store, ok := s.store().(externalWatchStore)
+	if !ok {
+		return false
+	}
+	if origins, ok := s.conversationOrigins(); ok {
+		if o, found := origins[session]; found && o.origin == OriginTask && o.ref != "" && (machine == "" || o.machine == "" || o.machine == machine) {
+			if _, exists, err := store.ExternalWatch(ctx, w.ExternalWatchID(o.ref)); err == nil && exists {
+				return true
+			}
+		}
+	}
+	watchID, ok := s.activeExternalWatchWake(machine, session, now)
+	if !ok {
+		return false
+	}
+	_, exists, err := store.ExternalWatch(ctx, watchID)
+	return err == nil && exists
+}
+
+func (s *Service) deliverExternalWatches(ctx context.Context, store externalInboxStore, now time.Time, work w.ExternalInboxWork, watches []w.ExternalWatch) error {
+	var failures []error
+	for _, watch := range watches {
+		claimedWatch, claimed, err := store.ClaimExternalWatchHit(ctx, watch.ID, work.Key, now)
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		if !claimed {
+			continue
+		}
+		var deliverErr error
+		switch claimedWatch.OnMatch {
+		case w.ExternalWatchActionNotify:
+			deliverErr = s.deliverExternalWatchNotify(ctx, claimedWatch, work, now)
+		case w.ExternalWatchActionWake:
+			deliverErr = s.deliverExternalWatchWake(ctx, claimedWatch, work, now)
+		}
+		if deliverErr != nil {
+			failures = append(failures, deliverErr)
+			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			releaseErr := store.ReleaseExternalWatchHit(releaseCtx, claimedWatch.ID, work.Key, now)
+			cancel()
+			if releaseErr != nil {
+				failures = append(failures, releaseErr)
+			}
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (s *Service) deliverExternalWatchNotify(ctx context.Context, watch w.ExternalWatch, work w.ExternalInboxWork, now time.Time) error {
+	l := s.lang(ctx)
+	source := externalWatchSourceLabel(l, work.Ref)
+	sender := externalWatchSender(work.Senders)
+	title := externalWatchNotifyTitle(watch.Title, work.Title, source)
+	body := externalWatchNotifyBody(l, sender, work.Title, work.Summary, work.URL)
+
+	machineID := string(watch.MachineID)
+	sessionID := string(watch.SessionID)
+	if watch.Space != "" && s.exitPolicy(ctx, title+"\n"+body, sessionID, watch.Space).Redact {
+		title, body = s.redactedNotice(ctx, l, watch.Space)
+	}
+
+	notifID := "ntf_watch_" + namedClientID(string(watch.ID) + "\n" + work.Key)[:16]
+	notif := Notification{
+		ID:         notifID,
+		Subtitle:   source,
+		Title:      title,
+		Body:       body,
+		DeviceID:   machineID,
+		SessionID:  sessionID,
+		Level:      w.LevelP1,
+		RelatedKey: "external-watch:" + string(watch.ID) + ":" + work.Key,
+		Track:      watch.Space,
+	}
+	res, err := s.pushResult(withCard(ctx, cardExternalWatch), notif)
+	if err != nil {
+		return err
+	}
+	s.recordNotification(ctx, notificationEntry{
+		id:         notifID,
+		kind:       w.NotificationKindNotifyUser,
+		source:     cardExternalWatch,
+		title:      title,
+		body:       body,
+		at:         now,
+		machineID:  machineID,
+		sessionID:  sessionID,
+		space:      watch.Space,
+		held:       res.Held,
+		heldReason: res.Reason,
+	})
+	return nil
+}
+
+func (s *Service) deliverExternalWatchWake(ctx context.Context, watch w.ExternalWatch, work w.ExternalInboxWork, now time.Time) error {
+	l := s.lang(ctx)
+	source := externalWatchSourceLabel(l, work.Ref)
+	sender := externalWatchSender(work.Senders)
+	body := prompts.RenderExternalWatchWake(prompts.ExternalWatchWake{
+		Language:    answerLanguage(s.hello(ctx).Locale),
+		Event:       work.Key,
+		WatchTitle:  watch.Title,
+		Instruction: watch.Instruction,
+		Source:      source,
+		Sender:      sender,
+		Title:       work.Title,
+		Summary:     work.Summary,
+		URL:         work.URL,
+	})
+	msgSource := &proto.MessageSource{
+		Kind:  proto.SourceFollowup,
+		Title: firstNonEmpty(watch.Title, work.Title, source),
+	}
+	machine := string(watch.MachineID)
+	if machine == "" {
+		machine = s.settings(ctx).MachineID
+	}
+	if !watch.NewConversation && watch.SessionID != "" {
+		params := map[string]any{
+			"session_id":    string(watch.SessionID),
+			"text":          prompts.MessageSourceText(body, msgSource),
+			"resume_only":   true,
+			"client_msg_id": namedClientID("external watch wake\n" + string(watch.ID) + "\n" + work.Key),
+		}
+		s.noteExternalWatchWake(machine, string(watch.SessionID), watch.ID, now)
+		err := s.call(ctx, machine, DeviceAssistantSend, params, nil)
+		if err == nil {
+			return nil
+		}
+		if !taskSourceDefinitelyUnsent(err, string(watch.SessionID)) {
+			// Ambiguous delivery after the hit was durably claimed: do not risk opening a duplicate conversation.
+			s.logf("inbox: external watch %s wake into %s uncertain: %v", watch.ID, short(string(watch.SessionID)), err)
+			return nil
+		}
+		s.clearExternalWatchWake(string(watch.SessionID))
+		s.logf("inbox: external watch %s originating chat %s unavailable (%v); opening a new conversation", watch.ID, short(string(watch.SessionID)), err)
+	}
+	sess, err := s.startConversation(ctx, startParams{
+		Text:      body,
+		Source:    msgSource,
+		Origin:    OriginTask,
+		OriginRef: string(watch.ID),
+		MachineID: machine,
+		Space:     watch.Space,
+	})
+	if err != nil {
+		if sess.SessionID != "" || startResultUnknown(err) || sendUnknown(err) {
+			// Ambiguous start after the hit was durably claimed: the node may already have created
+			// the conversation, so keep the hit claimed rather than risking a duplicate wake.
+			s.logf("inbox: external watch %s new conversation start uncertain: %v", watch.ID, err)
+			return nil
+		}
+		return err
+	}
+	if sess.SessionID != "" {
+		if label := firstNonEmpty(watch.Title, work.Title); label != "" {
+			s.titleFixed(sess.MachineID, sess.SessionID, now, titleTask, label)
+		}
+	}
+	return nil
+}
+
+func externalWatchSourceLabel(l i18n.Lang, ref w.ExternalRef) string {
+	var provider string
+	switch ref.Provider {
+	case "mail":
+		provider = i18n.T(l, "assistant-external_watches.source_mail")
+	case "lark":
+		provider = i18n.T(l, "assistant-external_watches.source_lark")
+	case "github":
+		provider = i18n.T(l, "assistant-external_watches.source_github")
+	case "subscription":
+		provider = i18n.T(l, "assistant-external_watches.source_subscription")
+	default:
+		provider = string(ref.Provider)
+	}
+	parts := []string{provider}
+	for _, part := range []string{string(ref.Channel), string(ref.Container.ID)} {
+		if part != "" {
+			parts = append(parts, clip(oneLine(part), 64))
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+func externalWatchSender(senders []string) string {
+	for _, s := range senders {
+		if trimmed := strings.TrimSpace(s); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func externalWatchNotifyTitle(watchTitle, eventTitle, fallback string) string {
+	wt, et := strings.TrimSpace(watchTitle), strings.TrimSpace(eventTitle)
+	switch {
+	case wt != "" && et != "" && !strings.EqualFold(wt, et):
+		return clipRunesTo(wt+" · "+et, maxNotificationTitleRunes)
+	case et != "":
+		return clipRunesTo(et, maxNotificationTitleRunes)
+	case wt != "":
+		return clipRunesTo(wt, maxNotificationTitleRunes)
+	default:
+		return clipRunesTo(fallback, maxNotificationTitleRunes)
+	}
+}
+
+func externalWatchNotifyBody(l i18n.Lang, sender, title, summary, link string) string {
+	var lines []string
+	if sender != "" {
+		lines = append(lines, i18n.T(l, "assistant-external_watches.from", i18n.Args{"sender": sender}))
+	}
+	if sum := strings.TrimSpace(summary); sum != "" && !strings.EqualFold(sum, strings.TrimSpace(title)) {
+		lines = append(lines, clipRunesTo(sum, 320))
+	}
+	if u := strings.TrimSpace(link); u != "" {
+		lines = append(lines, u)
+	}
+	return clipRunesTo(strings.Join(lines, "\n"), maxNotificationBodyRunes)
+}

@@ -452,7 +452,7 @@ func (s *Service) cardsUp(ctx context.Context) map[string]proto.Interaction {
 // and report their sessions over the next seconds, a node that restarted too before it has read the transcripts —
 // unless the session stays missing from its machine's list (cardSessionGone).
 func (s *Service) cardBack(v *workView, e db.SessionWork, now time.Time) (*proto.Interaction, bool) {
-	if now.After(e.TurnAt.Add(workCardTTL)) || len(e.Work.Questions) == 0 {
+	if e.Work.By == conversationReplyBy || now.After(e.TurnAt.Add(workCardTTL)) || len(e.Work.Questions) == 0 {
 		return nil, false
 	}
 	c, why := s.workGuard(v, e, true)
@@ -466,10 +466,6 @@ func (s *Service) cardBack(v *workView, e db.SessionWork, now time.Time) (*proto
 	case "task done":
 		return nil, false
 	case "moved on":
-		if e.Work.By == conversationReplyBy {
-			ix := workCard(e.MachineID, c, e.Work, e.InteractionID)
-			return &ix, true
-		}
 		if wentOn(c, e) {
 			return nil, false
 		}
@@ -532,7 +528,7 @@ func (s *Service) cardTick(ctx context.Context, v *workView, k [2]string, now ti
 	if out {
 		c, why := s.workGuard(v, e, true)
 		gone = s.cardSessionGone(e, why, now)
-		drop = now.After(e.TurnAt.Add(workCardTTL)) || why == "task done" || why == "moved on" && e.Work.By != conversationReplyBy && wentOn(c, e) || gone
+		drop = now.After(e.TurnAt.Add(workCardTTL)) || why == "task done" || why == "moved on" && wentOn(c, e) || gone
 	} else {
 		ix, keep := s.cardBack(v, e, now)
 		if ix != nil {

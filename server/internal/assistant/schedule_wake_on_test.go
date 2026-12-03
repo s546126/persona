@@ -315,7 +315,9 @@ func TestAWokenRunWaitingAgainSkipsTheReplyThatWokeIt(t *testing.T) {
 	}
 
 	h.recordRun(ScheduleRun{Kind: "followup", RefID: "fu_1", Status: runOK, MachineID: "server", SessionID: "run-2"})
-	if _, err := h.toolScheduleFollowup(t.Context(), "server", "run-2", followupArgs(t, map[string]any{"at": "1h", "title": "Sam's answer", "prompt": "p"})); err != nil {
+	if _, err := withConsentApproved(t, h, func() (string, error) {
+		return h.toolScheduleFollowup(t.Context(), "server", "run-2", followupArgs(t, map[string]any{"at": "1h", "title": "Sam's answer", "prompt": "p"}))
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if task, _ := taskByID(h, "fu_1"); task.WakeOn != nil || task.Repeat != repeatInterval {

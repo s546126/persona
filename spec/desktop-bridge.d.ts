@@ -114,12 +114,37 @@ export type DesktopDictationEvent =
   | { readonly type: "done"; readonly text: string }
   | { readonly type: "error"; readonly code: DesktopDictationErrorCode; readonly message?: string };
 
+/** On-device meeting transcription error codes emitted by the macOS native helper. */
+export type DesktopMeetingTranscriptionErrorCode =
+  | "not-allowed"
+  | "speech-denied"
+  | "audio-capture"
+  | "model-unavailable"
+  | "unavailable"
+  | "failed";
+
+/** Streaming events from the macOS on-device meeting transcription helper (seconds relative to recording start). */
+export type DesktopMeetingTranscriptionEvent =
+  | { readonly type: "ready" }
+  | { readonly type: "level"; readonly rms: number }
+  | { readonly type: "interim"; readonly start: number; readonly end: number; readonly text: string }
+  | { readonly type: "line"; readonly start: number; readonly end: number; readonly text: string }
+  | { readonly type: "error"; readonly code: DesktopMeetingTranscriptionErrorCode; readonly message?: string }
+  | { readonly type: "ended" };
+
 export interface DesktopBridge {
   dictationSupported?(): boolean;
   startDictation?(options?: { readonly lang?: string }): Promise<{ readonly ok: boolean; readonly error?: DesktopDictationErrorCode }>;
   stopDictation?(): void;
   cancelDictation?(): void;
   onDictationEvent?(callback: (event: DesktopDictationEvent) => void): () => void;
+  /** On-device meeting transcription helper on macOS; absent in older shells and non-macOS builds. */
+  meetingTranscribeSupported?(): boolean;
+  startMeetingTranscription?(options?: { readonly lang?: string }): Promise<{ readonly ok: boolean; readonly error?: DesktopMeetingTranscriptionErrorCode }>;
+  pauseMeetingTranscription?(paused: boolean): void;
+  stopMeetingTranscription?(): void;
+  cancelMeetingTranscription?(): void;
+  onMeetingTranscriptionEvent?(callback: (event: DesktopMeetingTranscriptionEvent) => void): () => void;
   readonly version: 1;
   readonly platform: string;
   readonly deviceName: string;

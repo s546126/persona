@@ -9,7 +9,8 @@ import { withChildSessions } from "../../lib/child-cards";
 import { agentStatus, isNestedSubagentStep, nestedSubagentStatus, nestingKey, subagentFor, withNestedSubagents } from "../../lib/tasks";
 import { turnImages } from "../../lib/turn-images";
 import { estimateTurnToolViews } from "../../lib/turn-tool-view-estimate";
-import { exchangeSteps, segmentIdentity, isLoopTick, isOwnMessage, toolChip, type Context, type Segment, type UserMessage } from "../../lib/turns";
+import { exchangeSteps, parseUserText, segmentIdentity, isLoopTick, isOwnMessage, toolChip, type Context, type Segment, type UserMessage } from "../../lib/turns";
+import { withoutCutMark } from "../../lib/tool-detail";
 import { usageKey } from "../../lib/turn-usage";
 import type { Item } from "../../lib/types";
 import { ENGINE_SWITCH_KIND } from "../../lib/engine-switch";
@@ -182,20 +183,44 @@ export function UserBubble({ msg, mid, sid, pending, sendState, dimmed, gutterSt
   // the message an extension opened the conversation with (#3758)
   const { opening } = useChatContext();
   const openedBy = opening && opening.id === msg.id ? opening : undefined;
+  const botmuxDecoded = Boolean(msg.botmux) && useBotmuxMode() !== "all";
+  const rawTexts = useMemo(() => msg.rawInput?.filter((item) => item.kind === "text") ?? [], [msg.rawInput]);
+  const cutInput = !pending && !starting && !sendState && !botmuxDecoded ? rawTexts.find((item) => item.full_size) : undefined;
+  const full = useFullText(cutInput, mid, sid);
+  const loadedParsed = useMemo(() => {
+    if (!full.loaded || !cutInput) return null;
+    const combined = rawTexts.length <= 1
+      ? full.text
+      : rawTexts.map((item) => (item.id === cutInput.id ? full.text : item.text ?? "")).join("\n");
+    return parseUserText(combined);
+  }, [full.loaded, full.text, cutInput, rawTexts]);
+  const displayText = loadedParsed ? loadedParsed.text : full.more ? withoutCutMark(msg.text) : msg.text;
+  const displayContexts = loadedParsed
+    ? loadedParsed.contexts
+    : full.more
+      ? msg.contexts.map((c) => ({ ...c, text: withoutCutMark(c.text) }))
+      : msg.contexts;
+  const displayTrailer = loadedParsed ? loadedParsed.inlineTrailer : msg.inlineTrailer;
+  const loadFullText = cutInput && mid && sid ? async () => {
+    const raw = await full.getText();
+    return rawTexts.length <= 1
+      ? parseUserText(raw).text
+      : rawTexts.map((it) => parseUserText(it.id === cutInput.id ? raw : it.text ?? "").text).filter(Boolean).join("\n");
+  } : undefined;
   // forwards (#3899) are cards at the top of the bubble (several at once, #3838: ForwardCards); the other contexts fold in
   // the row above it
-  const forwards = msg.contexts.filter((c) => c.kind === "forward");
-  const contexts = forwards.length ? msg.contexts.filter((c) => c.kind !== "forward") : msg.contexts;
-  const fromCard = useContext(CardConversation) ? cardReply(msg.text) : undefined;
-  const whole = fromCard?.text ?? msg.text;
+  const forwards = displayContexts.filter((c) => c.kind === "forward");
+  const contexts = forwards.length ? displayContexts.filter((c) => c.kind !== "forward") : displayContexts;
+  const fromCard = useContext(CardConversation) ? cardReply(displayText) : undefined;
+  const whole = fromCard?.text ?? displayText;
   const split = useMemo(() => splitQuotes(whole), [whole]);
   const text = split ? split.rest : whole;
   const render = (inline?: InlineBubbleContent) => {
     const remaining = inline?.remaining ?? contexts;
-    const bubble = <BubbleText text={text} quotes={split?.quotes} forwards={forwards} blocks={msg.contexts} fromCard={fromCard?.view}
+    const bubble = <BubbleText text={text} quotes={split?.quotes} forwards={forwards} blocks={displayContexts} fromCard={fromCard?.view}
       ts={pending || starting ? undefined : msg.ts} mid={mid} sid={sid} own={own} dimmed={Boolean(dimmed && !starting)}
       gutterState={starting ? undefined : gutterState} gutterProcessing={feedback === "processing"} inline={inline} />;
-    const imageOnlyRewind = !editNode && !msg.text && forwards.length === 0 && msg.images.length > 0 && !pending && !starting && !onDelete && Boolean(chat?.rewind?.editInPlace) && !chat?.viewingHistory;
+    const imageOnlyRewind = !editNode && !displayText && forwards.length === 0 && msg.images.length > 0 && !pending && !starting && !onDelete && Boolean(chat?.rewind?.editInPlace) && !chat?.viewingHistory;
     const imageStrip = msg.images.length > 0 && <MessagePictures items={msg.images} mid={mid} sid={sid} />;
     return (
       <div className="ml-auto flex max-w-[min(100%,488px)] min-w-0 flex-col items-end gap-1.5 pl-[12%]" style={pending ? { animation: `fade-up 300ms ${EASE} both` } : undefined} data-user-bubble data-source-fingerprint={msg.rawInput?.[0]?.source_fingerprint} data-send-state={sendState} data-items={pending || starting || sendState ? undefined : [msg.id, ...msg.images.map((i) => i.id)].join(" ")}>
@@ -207,15 +232,16 @@ export function UserBubble({ msg, mid, sid, pending, sendState, dimmed, gutterSt
         {msg.photos && <AttachedPhotos paths={msg.photos} mid={mid} sid={sid} />}
         {remaining.length > 0 && <ContextGroup contexts={remaining} />}
         {msg.files && <LazyFileCards files={msg.files} mid={mid} />}
-        {editNode ?? ((msg.text || forwards.length > 0) && (
-          <MessageActions text={msg.text} editText={msg.inlineTrailer
-            ? `${msg.contexts.map((c) => contextXML({ ...c, kind: c.kind as ContextRef["kind"], title: c.title ?? "", url: c.url ?? "" })).join("\n")}\n\n${msg.text}${msg.inlineTrailer}`
-            : skillEditText(msg.contexts, msg.text)} isUser ts={msg.ts} side messageId={onDelete ? undefined : msg.id} userMessage={onDelete ? undefined : msg} onDelete={onDelete}
+        {editNode ?? ((displayText || forwards.length > 0) && (
+          <MessageActions text={displayText} loadFull={loadFullText} editText={displayTrailer
+            ? `${displayContexts.map((c) => contextXML({ ...c, kind: c.kind as ContextRef["kind"], title: c.title ?? "", url: c.url ?? "" })).join("\n")}\n\n${displayText}${displayTrailer}`
+            : skillEditText(displayContexts, displayText)} isUser ts={msg.ts} side messageId={onDelete ? undefined : msg.id} userMessage={onDelete ? undefined : msg} onDelete={onDelete}
             starSource={!onDelete && !sendState ? { mid, sid, item: msg.id, fingerprint: msg.rawInput?.[0]?.source_fingerprint, userInputs: msg.rawInput } : undefined}
             images={msg.images} photos={msg.photos} disabled={Boolean(starting || pending)} className="max-w-full">
             {bubble}
           </MessageActions>
         ))}
+        {full.more}
         {(switcher || pinned) && (
           <div className="flex items-center justify-end gap-2">
             {switcher}
@@ -231,8 +257,8 @@ export function UserBubble({ msg, mid, sid, pending, sendState, dimmed, gutterSt
   };
   // parseUserText keeps the wire trailer separate from display text. Its offsets count back from the end,
   // so a leading quote can stay a separate card without shifting the anchors in the prose.
-  return msg.inlineTrailer && contexts.length && text ? (
-    <Suspense fallback={render()}><InlineUserBubble body={text + msg.inlineTrailer} contexts={contexts}
+  return displayTrailer && contexts.length && text ? (
+    <Suspense fallback={render()}><InlineUserBubble body={text + displayTrailer} contexts={contexts}
       mid={mid} cwd={getSession(mid, sid)?.cwd} render={render} /></Suspense>
   ) : render();
 }
@@ -367,6 +393,7 @@ export const Answer = memo(function Answer({ item, streaming, mid, sid, fade, st
   return (
     <MessageActions text={text} ts={item?.ts} itemId={item?.id} bar={bar} usage={bar ? usage : undefined} usageMs={bar ? usageMs : undefined} ttftMs={bar ? ttftMs : undefined}
       starSource={!live && mid && sid && item?.id ? { mid, sid, item: item.id, seq: item.seq, fingerprint: item.source_fingerprint } : undefined}
+      textLang={item?.text_lang}
       translationSource={item?.full_size ? {
         key: JSON.stringify([mid, sid, item.id, item.text, item.full_size, item.source_fingerprint, Boolean(stripCloseout)]),
         load: async () => {
@@ -591,7 +618,7 @@ export const SegmentView = memo(function SegmentView({
           : seg.user.injected ? <InjectedHint msg={seg.user} mid={mid} sid={sid} />
           : seg.user.botmux ? <Suspense fallback={null}><BotmuxPart msg={seg.user} mid={mid} sid={sid} bubble={(m) => <UserBubble msg={m} mid={mid} sid={sid} />} /></Suspense>
           : seg.user.parts ? <MergedBubble msg={seg.user} mid={mid} sid={sid} />
-          : seg.user.from ? <PeerMessage msg={seg.user} />
+          : seg.user.from ? <PeerMessage msg={seg.user} mid={mid} sid={sid} />
           : isLoopTick(seg.user) ? <LoopTick msg={seg.user} />
           : <UserBubble msg={seg.user} mid={mid} sid={sid} />)}
       {/* the reply below came from another model than the one before it (cindy: after the message that started it) */}

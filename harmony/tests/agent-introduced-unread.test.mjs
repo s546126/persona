@@ -24,6 +24,9 @@ registerHooks({
     return next(url, ctx);
   },
 });
+const { AgentViewCore } = await import('../entry/src/main/ets/models/AgentViews.ets');
+const { hostAgentViews } = await import('./agent-view-core.mjs');
+AgentViewCore.fallback = hostAgentViews;
 const { AgentWorkspace } = await import('../entry/src/main/ets/models/AgentWorkspace.ets');
 const { ResourceRow } = await import('../entry/src/main/ets/models/Wire.ets');
 const row = (id, state, extra = {}) => ResourceRow.from({ session_id: id, machine_id: 'm1', manager: 'work', title: id, cwd: '/repo', repo_root: '/repo', pane_id: 'herdr:' + id, worktree: '/repo', branch: 'main', status: state === 'unread' ? 'done' : state, state, updated_at: '2026-12-01T10:00:00Z', ...extra }, 'session');

@@ -99,9 +99,9 @@ internal object ExtensionColumns {
     /** The section has a head beyond its plain title: an icon or a link. */
     fun head(section: ExtensionViewSection): Boolean = !section.icon.isNullOrBlank() || hasLink(section)
 
-    /** A link that can be pressed: words and an action (or a page it pushes). */
+    /** A link that can be pressed: words and an action (or a page it pushes or opens). */
     fun hasLink(section: ExtensionViewSection): Boolean =
-        section.link?.let { it.title.isNotBlank() && (it.action.id.isNotEmpty() || it.action.push != null) } == true
+        section.link?.let { it.title.isNotBlank() && it.action.hasTarget() } == true
 
     /** Its rows go side by side where there is room ([perLine]): a run of them is one block of lines. */
     fun sideBySide(section: ExtensionViewSection): Boolean = (section.columns ?: 1) > 1

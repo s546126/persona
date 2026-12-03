@@ -3,18 +3,35 @@ package assistant
 import (
 	"context"
 	"errors"
+	"path"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-const cardWakeKeep = 24 * time.Hour
+const (
+	cardWakeKeep               = 24 * time.Hour
+	cardWakeContextRunes       = 300
+	cardWakeTitleQuestionRunes = 120
+
+	cardWakeReasonNone       = 0
+	cardWakeReasonNoReply    = 1
+	cardWakeReasonReadOnly   = 2
+	cardWakeReasonReplyError = 3
+)
+
+type cardWakeOutcome struct {
+	handled bool
+	reason  int
+}
 
 // cardWake keeps the input the hub sent, keyed by its transcript delivery ID.
 // The queue owns transport retries. This record owns the single follow-up after
@@ -227,6 +244,190 @@ func cardAnswerAttempted(items []proto.Item) bool {
 	return false
 }
 
+// classifyCardAnswerTurn decides whether the turn started by an owner's card
+// answer has already settled it. Either a potentially state-changing tool call
+// (replaying it risks repeating a side effect) or a substantive written
+// assistant reply after the last tool call settles the answer.
+//
+// When unsettled, the returned reason explains why in user-facing escalation
+// copy: a failed/cut-off/refused reply, read-only tools with no written reply,
+// or no reply at all (empty output, placeholders, thinking/narration only).
+func classifyCardAnswerTurn(items []proto.Item) cardWakeOutcome {
+	if cardAnswerAttempted(items) {
+		return cardWakeOutcome{handled: true}
+	}
+	hasReadOnlyTool := false
+	for _, item := range items {
+		if item.Kind == proto.KindToolUse {
+			hasReadOnlyTool = true
+			break
+		}
+	}
+	for i := len(items) - 1; i >= 0; i-- {
+		it := items[i]
+		if it.Kind == proto.KindToolUse || it.Kind == proto.KindToolResult {
+			break
+		}
+		if it.Role != "assistant" || it.Narration || it.CodexHeartbeatQuiet {
+			continue
+		}
+		if it.Kind == proto.KindThinking && it.FullSize == 0 && channel.Placeholder(it.Text) {
+			break
+		}
+		if it.Kind != proto.KindText {
+			continue
+		}
+		if it.IsError || it.ModelRefusal != nil {
+			return cardWakeOutcome{reason: cardWakeReasonReplyError}
+		}
+		text := strings.TrimSpace(it.Text)
+		if text == "" {
+			continue
+		}
+		if assistantwire.CutOff(text) {
+			return cardWakeOutcome{reason: cardWakeReasonReplyError}
+		}
+		if it.FullSize == 0 && channel.Placeholder(text) {
+			break
+		}
+		return cardWakeOutcome{handled: true}
+	}
+	if hasReadOnlyTool {
+		return cardWakeOutcome{reason: cardWakeReasonReadOnly}
+	}
+	return cardWakeOutcome{reason: cardWakeReasonNoReply}
+}
+
+func askAnswerSummary(ix proto.Interaction, r proto.Resolution) (question, answer string) {
+	question = clip(oneLine(questionLine(ix)), cardWakeContextRunes)
+	var pairs []prompts.AskTodoChoice
+	for _, q := range ix.Questions {
+		if ans, ok := r.Answers[q.Question]; ok {
+			pairs = append(pairs, prompts.AskTodoChoice{
+				Question: strings.TrimSpace(q.Question),
+				Choice:   strings.TrimSpace(ans),
+			})
+		}
+	}
+	if len(pairs) == 0 {
+		return question, ""
+	}
+	if len(ix.Questions) == 1 && len(pairs) == 1 {
+		return question, clip(oneLine(pairs[0].Choice), cardWakeContextRunes)
+	}
+	parts := make([]string, 0, len(pairs))
+	for _, p := range pairs {
+		parts = append(parts, p.Question+" → "+p.Choice)
+	}
+	return question, clip(oneLine(strings.Join(parts, " / ")), cardWakeContextRunes)
+}
+
+func cardWakeQA(msg relayMsg) (question, answer string) {
+	question = strings.TrimSpace(msg.CardQuestion)
+	answer = strings.TrimSpace(msg.CardAnswer)
+	if question != "" && answer != "" {
+		return question, answer
+	}
+	pairs := prompts.ParseAskLaterAnswers(msg.Text)
+	if len(pairs) == 0 {
+		return question, answer
+	}
+	if question == "" {
+		qs := make([]string, 0, len(pairs))
+		for _, p := range pairs {
+			if p.Question != "" {
+				qs = append(qs, p.Question)
+			}
+		}
+		question = clip(oneLine(strings.Join(qs, " / ")), cardWakeContextRunes)
+	}
+	if answer == "" {
+		if len(pairs) == 1 {
+			answer = clip(oneLine(pairs[0].Choice), cardWakeContextRunes)
+		} else {
+			parts := make([]string, 0, len(pairs))
+			for _, p := range pairs {
+				parts = append(parts, p.Question+" → "+p.Choice)
+			}
+			answer = clip(oneLine(strings.Join(parts, " / ")), cardWakeContextRunes)
+		}
+	}
+	return question, answer
+}
+
+func usableChatTitle(c proto.Session) string {
+	t := strings.TrimSpace(transcript.Title(c.Title))
+	if t == "" || t == "Claude Code" {
+		return ""
+	}
+	if c.Cwd != "" && t == path.Base(c.Cwd) {
+		return ""
+	}
+	return t
+}
+
+func (s *Service) cardWakeChatName(ctx context.Context, lang i18n.Lang, machine string, sess proto.Session, wake cardWake) string {
+	if s.isMain(ctx, wake.To) {
+		return i18n.T(lang, "assistant-pages.reserved_main_chat")
+	}
+	if wake.To == sess.SessionID {
+		if t := usableChatTitle(sess); t != "" {
+			return t
+		}
+	}
+	if dec, ok := s.decoratedSession(machine, wake.To); ok {
+		if t := usableChatTitle(dec); t != "" {
+			return t
+		}
+	}
+	if titles, ok := s.conversationTitles(); ok {
+		if t := strings.TrimSpace(titles[wake.To].title); t != "" && t != "Claude Code" {
+			return t
+		}
+	}
+	if c, ok := s.session(ctx, machine, wake.To); ok {
+		if t := usableChatTitle(c); t != "" {
+			return t
+		}
+	}
+	return i18n.T(lang, "assistant-ask_todo.followup_chat_unnamed")
+}
+
+func (s *Service) cardWakeFollowupCopy(ctx context.Context, lang i18n.Lang, machine string, sess proto.Session, wake cardWake, reason int) (title, details string) {
+	question, answer := cardWakeQA(wake.Msg)
+	if question != "" {
+		title = i18n.T(lang, "assistant-ask_todo.followup_title_question", i18n.Args{
+			"question": i18n.Verbatim(clip(oneLine(question), cardWakeTitleQuestionRunes)),
+		})
+	} else {
+		title = i18n.T(lang, "assistant-ask_todo.followup_title")
+	}
+	chat := s.cardWakeChatName(ctx, lang, machine, sess, wake)
+	lines := []string{
+		i18n.T(lang, "assistant-ask_todo.followup_chat", i18n.Args{"chat": i18n.Verbatim(chat)}),
+	}
+	if question != "" {
+		lines = append(lines, i18n.T(lang, "assistant-ask_todo.followup_question", i18n.Args{"question": i18n.Verbatim(question)}))
+	}
+	if answer != "" {
+		lines = append(lines, i18n.T(lang, "assistant-ask_todo.followup_answer", i18n.Args{"answer": i18n.Verbatim(answer)}))
+	}
+	var reasonText string
+	switch reason {
+	case cardWakeReasonReadOnly:
+		reasonText = i18n.T(lang, "assistant-ask_todo.followup_reason_read_only")
+	case cardWakeReasonReplyError:
+		reasonText = i18n.T(lang, "assistant-ask_todo.followup_reason_reply_error")
+	default:
+		reasonText = i18n.T(lang, "assistant-ask_todo.followup_reason_no_reply")
+	}
+	action := []string{reasonText, i18n.T(lang, "assistant-ask_todo.followup_details")}
+	if link := sessionLink(s.webBase(ctx), machine, wake.To, true); link != "" {
+		action = append(action, link)
+	}
+	return title, strings.Join(lines, "\n") + "\n\n" + strings.Join(action, "\n")
+}
+
 func (s *Service) recoverCardWakes(ctx context.Context, machine string, sess proto.Session) {
 	if missingReplyStopped(sess) || sess.Status == proto.StatusWorking || sess.Starting ||
 		sess.TurnError != "" && sess.TurnErrorKind != proto.TurnErrorNoOutput || backgroundRunning(sess) || len(sess.Queued) > 0 {
@@ -277,9 +478,18 @@ func (s *Service) recoverCardWakes(ctx context.Context, machine string, sess pro
 			continue
 		}
 		msg := wake.Msg
-		if channel.Stopped(turn) != "" || msg.Owner && cardAnswerAttempted(turn) {
+		if channel.Stopped(turn) != "" {
 			s.finishCardWake(ctx, id, wake, nil)
 			continue
+		}
+		var unhandledReason int
+		if msg.Owner {
+			outcome := classifyCardAnswerTurn(turn)
+			if outcome.handled {
+				s.finishCardWake(ctx, id, wake, nil)
+				continue
+			}
+			unhandledReason = outcome.reason
 		}
 		var todo string
 		if !msg.Owner {
@@ -302,6 +512,7 @@ func (s *Service) recoverCardWakes(ctx context.Context, machine string, sess pro
 			}
 			retry := relayMsg{From: msg.From, FromTitle: msg.FromTitle, Tool: msg.Tool,
 				At: msg.At, Owner: msg.Owner, Internal: msg.Internal, Card: msg.Card,
+				CardQuestion: msg.CardQuestion, CardAnswer: msg.CardAnswer,
 				OnceID: retryID, CardRetried: true, CardRouted: msg.CardRouted, Text: prompts.RenderCardWakeRetry(prompts.CardWakeRetry{
 					Language: s.lang(ctx).Name(), Original: msg.Text, OwnerAnswer: msg.Owner, TodoID: todo,
 				})}
@@ -312,7 +523,7 @@ func (s *Service) recoverCardWakes(ctx context.Context, machine string, sess pro
 			}
 			continue
 		}
-		if s.escalateCardWake(ctx, machine, wake) && s.finishCardWake(ctx, id, wake, nil) {
+		if s.escalateCardWakeWithContext(ctx, machine, sess, wake, unhandledReason) && s.finishCardWake(ctx, id, wake, nil) {
 			s.logf("card wake %s in %s: escalated after the retry ended without action", id, short(to))
 		}
 	}
@@ -354,19 +565,21 @@ func (s *Service) finishCardWake(ctx context.Context, id string, wake cardWake, 
 }
 
 func (s *Service) escalateCardWake(ctx context.Context, machine string, wake cardWake) bool {
+	return s.escalateCardWakeWithContext(ctx, machine, proto.Session{}, wake, cardWakeReasonNoReply)
+}
+
+func (s *Service) escalateCardWakeWithContext(ctx context.Context, machine string, sess proto.Session, wake cardWake, reason int) bool {
 	msg := wake.Msg
 	if msg.Owner {
 		// The original question is already answered. Surface a distinct review
 		// item using the existing question-to-do path, without another authorization.
 		lang := s.lang(ctx)
-		details := i18n.T(lang, "assistant-ask_todo.followup_details", i18n.Args{
-			"link": sessionLink(s.webBase(ctx), machine, wake.To, true),
-		})
+		title, details := s.cardWakeFollowupCopy(ctx, lang, machine, sess, wake, reason)
 		ix := proto.Interaction{
 			ID: "ix_followup_" + msg.From, MachineID: machine, SessionID: wake.To, CreatedAt: msg.At,
 			Kind: proto.IxQuestion,
 			Questions: []proto.Question{{
-				Question: i18n.T(lang, "assistant-ask_todo.followup_title"),
+				Question: title,
 				Options: []proto.QuestionOption{{
 					Label:       i18n.T(lang, "assistant-ask_todo.followup_reviewed"),
 					Description: details,

@@ -275,7 +275,8 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	// An inbox agent's result is the draft in the inbox; a turn asked for through the bot is answered there; a quiet
 	// task's is told in the main conversation (taskTurnEnded, #1731).
 	// The turn is over all the same: its start and its report mark are not the next turn's (#4133).
-	if !ok || s.isInboxAgent(id) || s.channelAnsweredPush(id) || s.quietSession(machine, id) {
+	// A side chat's answer is read in the panel it was asked in, beside its conversation: never pushed (aside.go).
+	if !ok || s.isInboxAgent(id) || s.channelAnsweredPush(id) || s.quietSession(machine, id) || s.isAside(context.Background(), id) {
 		// Background work still running: the turn its reports start is this one's end (as settle holds it).
 		if !ok || sess.Status != proto.StatusWorking && !backgroundRunning(sess) {
 			if start, dropped := s.turnsBook().drop(machine+"/"+id, gen); dropped {
@@ -398,10 +399,12 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 			text += strings.Join(missing, "\n")
 		}
 	}
-	s.deliver(Notification{Kind: assistantwire.NotifyDone, DeviceID: machine, Subtitle: place, SessionID: id, Title: head,
+	notifID := "ntf_" + randomHex(8)
+	s.deliver(Notification{ID: notifID, Kind: assistantwire.NotifyDone, DeviceID: machine, Subtitle: place, SessionID: id, Title: head,
 		Body: text, TookMS: took.Milliseconds(), LongMS: long.Milliseconds()})
 	if s.taskSessionRep(machine, id) {
 		entry := notificationEntry{
+			id:        notifID,
 			kind:      assistantwire.NotificationKindRoutinePush,
 			source:    "routine_done",
 			title:     head,
@@ -646,9 +649,18 @@ func (s *Service) notifyInteractionWithEscalation(ix proto.Interaction, machine 
 		p.pushed = true
 	}
 	s.fleet.mu.Unlock()
+	src := s.inputCardSourceWithWhy(ix, escalated, whyOwner) // a level, key, whyOwner or persisted escalation: ask_route rang it (card_layers.go)
+	if level == "" {
+		level = cardPushLevel(ix)
+		if ix.ToolName != cardAskUser {
+			// The owner-turn source is Service ask state, not part of proto.Interaction. Keep such six-class cards P0.
+			if cat := cardCategoryOf(src); cat >= cardCatDirection && cat <= cardCatInPerson {
+				level = assistantwire.LevelP0
+			}
+		}
+	}
 	n := Notification{Kind: assistantwire.NotifyInput, DeviceID: ix.MachineID, Subtitle: machine, SessionID: ix.SessionID,
 		Interaction: &ix, Level: level, RelatedKey: key}
-	src := s.inputCardSourceWithWhy(ix, escalated, whyOwner) // a level, key, whyOwner or persisted escalation: ask_route rang it (card_layers.go)
 	if !covered || s.devs == nil {
 		s.deliverCard(src, n)
 		return
@@ -675,6 +687,7 @@ func (s *Service) deliverCard(source string, n Notification) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		s.capTrackPush(ctx, &n) // a track's push_cap (track_attention.go); never a card's
+		n.GateClass = cardGateClass(source, n)
 		res, err := s.hub.NotifyRequest(ctx, NotifyRequest{Notification: n})
 		if n.Interaction != nil && n.Interaction.ToolName == proto.SecretHandoffTool {
 			s.noteHandoffPush(n.Interaction.ID, res, err) // what an expired hand-off says (secret_handoff.go)

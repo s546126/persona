@@ -68,6 +68,7 @@ func (s *Service) recoverTaskStarts(ctx context.Context, before time.Time) error
 			s.tasks.mu.Unlock()
 		}
 	}
+	queuePlans, queueErr := s.readQueueCandidatePlans(ctx)
 	reason := i18n.T(s.lang(ctx), "assistant-tasks.start_interrupted")
 	var failures []error
 	for _, p := range plans {
@@ -107,6 +108,11 @@ func (s *Service) recoverTaskStarts(ctx context.Context, before time.Time) error
 				s.taskReport(todo, reportFailed, pt.Machine, [2]string{}, reason, nil)
 			}
 		}
+	}
+	if queueErr != nil {
+		failures = append(failures, queueErr)
+	} else {
+		s.recoverAdmissionQueueClaimsIn(ctx, queuePlans, before)
 	}
 	return errors.Join(failures...)
 }

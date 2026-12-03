@@ -2572,8 +2572,8 @@ A repeatable-read transaction can take its snapshot while waiting in `pg_advisor
 
 A watchdog can read a pre-commit attempt just as the candidate is about to commit. The two paths take the same
 install journal lock and persist either the rollback claim or `may_commit` before acting. A subsequent process
-can resume the winning transition by attempt ID. Keep the local recovery checklist beside the journal so the
-operator still has the backup and program locations if the journal cannot be read.
+can resume the winning transition by attempt ID. Record the local recovery instructions in the same atomic write
+as the rollback fence. Inspection can then report the last durable phase without touching the journal.
 
 ## Notification choices must bind to complete, current options (#5113)
 
@@ -3300,6 +3300,12 @@ wrapped network errors, which carry addresses, stream query parameters and certi
   (`docker rm --force`) after the client exits or is killed; then check with `docker container inspect` that it is gone.
 - `backup verify` passing says nothing about tasks, approvals or outboxes: the drill's `--checks verify-only` passes a
   restore whose approval was resolved afterwards, which the read-only acceptance fails.
+
+## Keep a controlled cutover backup with its programs (#21497)
+
+An ordinary update can replace a completed cutover's `.prev` files. Archive the predecessor executables and their
+restore targets alongside the database dumps, and verify recovery after a real same-generation update. A Manager
+snapshot also records an absent package selection so recovery clears a selection written by the newer launcher.
 
 ## A new screenshot is not an old resolved exchange (#9124)
 

@@ -367,6 +367,43 @@ describe("the working chat's outgoing queue", () => {
     expect(host.querySelector('[data-user-bubble]')).toBeNull();
   });
 
+  it.each(["codex_app_server", "codex_history"])("uses a queued receipt for %s and restores the native queue after remount", async (source_kind) => {
+    const text = "Native follow-up";
+    await open({ ...working, agent: "codex", source_kind, capabilities: { send: true, queue_edit: false, queue_send_now: false } });
+    const sent = sendFromBox({ text, images: [] });
+    await flush();
+    expect(rows()).toHaveLength(0); // No guessed queue support for older turn/steer peers.
+    await finish(0, sent, json({ ok: true, queued: true }));
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].textContent).toContain(text);
+    expect(host.querySelector('[data-user-bubble]')).toBeNull();
+    await open({ ...captured.session!, state: "needs_you", status: "blocked" });
+    expect(rows()).toHaveLength(1); // Queue acceptance does not become delivery when the current turn blocks.
+    await pushQueue([text]);
+    expect(rows()).toHaveLength(1);
+    act(() => root.unmount());
+    root = createRoot(host);
+    await open(captured.session!);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].textContent).toContain(text);
+    expect(rows()[0].querySelector('[data-queue-edit]')).toBeNull();
+    transcript.items = [{ id: "native-delivered", seq: 1, role: "user", kind: "text", text, client_msg_id: bodies[0].client_msg_id, ts: new Date().toISOString() }];
+    await pushQueue([]);
+    expect(rows()).toHaveLength(0);
+    expect(host.querySelector('[data-user-bubble]')?.textContent).toContain(text);
+    expect(bodies).toHaveLength(1);
+    transcript.items = [];
+  });
+
+  it("does not label a Codex steer receipt as queued", async () => {
+    await open({ ...working, agent: "codex", source_kind: "codex_app_server", capabilities: { send: true } });
+    const sent = sendFromBox({ text: "Steered follow-up", images: [] });
+    await flush();
+    await finish(0, sent, json({ ok: true }));
+    expect(rows()).toHaveLength(0);
+    expect(host.querySelector('[data-user-bubble]')).not.toBeNull();
+  });
+
   it("reveals a new send past the queue's fold and keeps it visible after confirmation", async () => {
     const queued = ["First", "Second", "Third", "Fourth", "Fifth"];
     await open({ ...working, queued });
@@ -1392,15 +1429,18 @@ describe("sending in order, and with no row yet", () => {
     }
   });
 
-  it("holds a runtime's box to its full row once that row says it takes no messages", async () => {
+  it("offers continuation when the runtime's full row says it takes no messages", async () => {
     const full = { machine_id: "hub", session_id: "c1", title: "Runtime chat", cwd: "/code", status: "idle", state: "idle", source_kind: "antigravity", capabilities: { read: true } } as Session;
     captured.session = full;
     captured.features = [SESSIONS_LOOKUP_FEATURE];
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => Promise.resolve(json(String(input).includes("/sessions?") ? { sessions: [full], remove: [], has_more: false, revision: "r", total: 1 } : {}))));
     try {
       act(() => root.render(<ChatView mid="hub" sid="c1" />));
-      await flush();
-      expect(captured.composer).toMatchObject({ disabled: true });
+      await vi.waitFor(async () => {
+        await flush();
+        const footer = host.querySelector("[data-readonly-agent-line]");
+        expect([...footer?.querySelectorAll("button") ?? []].map((button) => button.textContent)).toEqual([t("chat-readonly-agent.start_new")]);
+      });
     } finally {
       captured.features = [];
     }

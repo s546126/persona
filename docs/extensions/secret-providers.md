@@ -211,6 +211,59 @@ restrictions shut the direct and accidental paths, not a sandbox. A site that ma
 compromised gets the value, as with any password manager; a one-time code goes stale on a slow page or a clock a whole
 period off (retry). Codes split over one box per digit are not filled.
 
+## Filling an app
+
+`computer_run` fills a sign-in form in an app on a user's Mac (Cua Driver's `run_steps`) the same way, and the assistant
+never holds the values either (#20352). Code: `server/internal/extmgr/computer_secrets.go` (the manager),
+`server/internal/assistant/secret_fill.go` (the card), `server/internal/node/computer_fill.go` (the node).
+
+```json
+{"machine": "studio", "app": "Example Sign In", "steps": [
+  {"type_text": {"role": "textfield", "name": "Username", "secret": "op://Personal/Example Login/username"}},
+  {"set_value": {"role": "textfield", "name": "Password", "secret": "op://Personal/Example Login/password"}},
+  {"type_text": {"role": "textfield", "name": "Code", "secret": "op://Personal/Example Login/one-time password", "otp": true}},
+  {"click": {"role": "button", "name": "Sign In"}}]}
+```
+
+- **References** are the `secret` of `type_text` and `set_value` steps, at most 8 a call, with `otp` as in the browser. A
+  script cannot take them (refused when it holds one as a string literal).
+- **Checked before the card**, each failing the tool with nothing read: the call gives steps and `app` (not `pid` or
+  `window_id`), on a Mac that runs Cua Driver (not LCU); the app is one Cua Driver lists (its bundle id is what the card
+  and the rules name), not a browser (a page is filled with `browser_run`, which checks the page's site) and not a
+  terminal, a password manager or System Settings (the apps always asked about, `askedEveryTime`); the gate and the node
+  as for the browser, the node announcing `computer_secret_fill_v1`; each provider describes its item anew. An app has no
+  website to match: the card names the app and the user decides.
+- **The card** is the hand-off card with `app` and `app_id` (its name and bundle id; `agent` is the app's name for apps
+  from before): "<Mac> fills N secrets into the app <name>". **Always** keeps one rule per item, app (`app://<bundle id>`)
+  and computer, under the same conditions as a site's. An approved card stands for the app approval the call would
+  otherwise ask.
+- **Delivered** as a browser fill's (`secret.stage` with `fill`, purpose `fill` with the id `app://<bundle id>`), right
+  after the Mac is looked at again (an app that must never be operated in front) and the conversation's Cua Driver session
+  is read once, so a session that lapsed while the card waited starts again before the one-use ticket goes out. The call
+  carries the ticket, the app and the references with their kinds (`computer.call`'s `secrets`).
+- **On the node** the steps are held to the approved app before any value is touched: the batch's `app` is its bundle
+  id; no step, check or the batch names another app, window, process, element token or a point on the screen (a later
+  step inherits an earlier step's window); steps are clicks, `type_text`, `set_value` and `press_key` without modifiers
+  (no hotkeys, drags or pointer moves); `wait_for` and `expect` never check `value` or `value_contains`. Steps that fill
+  name a text field's role (`textfield`). Each value goes into its step only in the input Cua Driver reads on stdin, never
+  an argument or a log.
+- **A password only into a password field**: Cua Driver's role filter does not tell a password field from another text
+  field (it matches `AXSecureTextField` to any `AXTextField`), so the node proves the field first. The steps before a
+  password run, then a probe character is typed into the password step's target and the window read back: a field that
+  shows it, or does not say it holds secure text (`value_description`), has the probe deleted and the call stops, the
+  password never sent. Otherwise the probe is deleted, the password goes into that very element (its token from the
+  read, not looked up again) and the field is read once more; a field that shows the password is emptied and the call
+  stops. Nothing after a stop runs, so a sign-in is not submitted. A code or other text goes into a text field as it is.
+- **Hidden in what comes back**: the result, Cua Driver's errors and the conversation's computer results for 30 minutes
+  after have the values (and the codes) replaced with `***`, in JSON's escaped form too.
+
+**What it does not stop.** Cua Driver acts through macOS accessibility, so the app and anything else that reads the
+accessibility tree can read a text field (a user name); a password field does not show its value. The probe character
+shows for a moment in a field that turns out not to be a password field before it is deleted. A password field that does
+not tell accessibility it holds secure text (custom-drawn, some web views) is refused, never filled. A screenshot shows a
+text field as it is. An app that is not what its name and bundle id say gets the value: the user approves the app on the
+card. Cua Driver's own records of a call (its history and recordings, when turned on) may keep the text it typed.
+
 ## Always rules
 
 **Always for this launcher on this computer** on a hand-off card keeps one rule per variable: reference × launcher × computer, for

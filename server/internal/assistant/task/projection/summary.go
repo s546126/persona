@@ -1,33 +1,41 @@
-// Package projection adapts the canonical to-do view to the flat Core Task read model.
+// Package projection adapts shared task facts and execution views to the flat Core Task read model.
 //
 //persona:layer library
 package projection
 
 import (
-	"time"
-
+	todoview "github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
-// Summary maps the shared execution and supervision projection to the Core wire vocabulary.
-func Summary(manager assistantwire.TaskManagerID, id assistantwire.TaskID, title assistantwire.TaskTitle, updated time.Time,
-	view assistantwire.TodoSummary, section string, wait *assistantwire.TodoWait, gate bool, coreGateWait *assistantwire.CoreTaskWait,
+// Summary projects a task from its own ledger facts and execution view.
+func Summary(manager assistantwire.TaskManagerID, facts *todoview.Facts, view assistantwire.TodoSummary,
+	wait *assistantwire.TodoWait, gate bool,
 ) assistantwire.TaskSummary {
-	phase := phaseOf(view, section)
-	if coreGateWait != nil {
-		phase = assistantwire.CoreTaskPhaseWaiting
-	} else {
-		coreGateWait = waitOf(wait, gate)
+	task := assistantwire.TaskSummary{
+		ID: assistantwire.TaskID(facts.ID), Manager: manager, Title: assistantwire.TaskTitle(facts.Title),
+		UpdatedAt: facts.UpdatedAt.UTC(), Phase: phaseOf(facts, view),
 	}
-	return assistantwire.TaskSummary{
-		ID: id, Manager: manager, Title: title, UpdatedAt: updated.UTC(),
-		Phase: phase, Wait: coreGateWait,
+	if task.Phase == assistantwire.CoreTaskPhaseWaiting {
+		task.Wait = waitOf(wait, gate)
 	}
+	return task
 }
 
-func phaseOf(view assistantwire.TodoSummary, section string) assistantwire.CoreTaskPhase {
-	if section == string(assistantwire.TodoBoardSectionKeyPendingReview) {
-		return assistantwire.CoreTaskPhasePendingReview
+func phaseOf(facts *todoview.Facts, view assistantwire.TodoSummary) assistantwire.CoreTaskPhase {
+	if (facts.DoneAt != nil && facts.StartError == "") || view.Phase == assistantwire.TodoPhaseDone {
+		if facts.CancelledAt != nil || view.Reason == assistantwire.TodoReasonCanceled {
+			return assistantwire.CoreTaskPhaseCancelled
+		}
+		return assistantwire.CoreTaskPhaseDone
+	}
+	if facts.Supervision != nil {
+		switch facts.Supervision.State {
+		case "pending_review":
+			return assistantwire.CoreTaskPhaseWorking
+		case "user_check":
+			return assistantwire.CoreTaskPhasePendingReview
+		}
 	}
 	switch view.Phase {
 	case assistantwire.TodoPhaseNeedsYou:
@@ -36,13 +44,6 @@ func phaseOf(view assistantwire.TodoSummary, section string) assistantwire.CoreT
 		return assistantwire.CoreTaskPhaseWorking
 	case assistantwire.TodoPhaseWaiting:
 		return assistantwire.CoreTaskPhaseWaiting
-	case assistantwire.TodoPhaseReady:
-		return assistantwire.CoreTaskPhasePendingReview
-	case assistantwire.TodoPhaseDone:
-		if view.Reason == assistantwire.TodoReasonCanceled {
-			return assistantwire.CoreTaskPhaseCancelled
-		}
-		return assistantwire.CoreTaskPhaseDone
 	default:
 		return assistantwire.CoreTaskPhaseIdle
 	}
@@ -68,16 +69,14 @@ func waitOf(wait *assistantwire.TodoWait, gate bool) *assistantwire.CoreTaskWait
 }
 
 // Count adds one visible row to the flat Core list's filter totals.
-// TaskListCounts.NeedsYou counts rows in the needs_you phase, including decisions
-// that can wait when they have that phase. Navigation badges and /api/v1/todos use
-// TodoCounts.NeedsYou (todos_needs_you) for immediate, non-quiet attention.
+// TaskListCounts.NeedsYou counts every row that belongs to the Core needs_you filter.
 func Count(c *assistantwire.TaskListCounts, phase assistantwire.CoreTaskPhase) {
 	if assistantwire.TaskListFilterClosed.Matches(phase) {
 		c.Closed++
 		return
 	}
 	c.Open++
-	if phase == assistantwire.CoreTaskPhaseNeedsYou {
+	if assistantwire.TaskListFilterNeedsYou.Matches(phase) {
 		c.NeedsYou++
 	}
 }

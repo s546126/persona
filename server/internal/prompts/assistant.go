@@ -411,6 +411,10 @@ type Snapshot struct {
 	FollowingEnabled bool                // Inbox is enabled and available; false leaves the whole section out
 	Following        []SnapshotFollowing // open inbox matters being followed, earliest check first (at most five)
 	FollowingTotal   int                 // all of them
+	// Notified: what the assistant recently told the user (notify_user and routine pushes), oldest first, only the
+	// title: so it does not tell the same thing again in other words (assistant/notified_snapshot.go).
+	Notified      []SnapshotNotified
+	NotifiedTotal int // all of them in the window (Notified is the newest few)
 	// Asked: the assistant's ask_user questions nobody answered in time, now to-dos waiting for the user's call (#1617),
 	// oldest first.
 	Asked []SnapshotAsked
@@ -434,7 +438,7 @@ type Snapshot struct {
 // and count with where to see the rows (a tool, or the App for Inbox follow-ups), never as empty: the node sends only
 // what changed, so a section that went missing would read as gone, and one rendered without its items as "none".
 type SnapshotOmit struct {
-	Waiting, Routines, Following, Followups, Asked, KB, Unaccepted, OpenTodos, Tasks, Approvals bool
+	Notified, Waiting, Routines, Following, Followups, Asked, KB, Unaccepted, OpenTodos, Tasks, Approvals bool
 }
 
 // SnapshotCut is the line a snapshot cut short ends with (assistant/snapshot_cut).
@@ -962,8 +966,10 @@ func RenderInboxToAgent(d InboxToAgent) string { return render("assistant/inbox_
 // what kind of thing it waits on, until when (local), how many times in a row it was parked with no agent turn in
 // between, and how many more times it can be.
 type SuperviseParked struct {
-	Reason, WaitingOn, Until string
-	Count, Left              int
+	// Fingerprinted counts unchanged readings across turns; ReminderOnly has no hard parking cap.
+	Fingerprinted, ReminderOnly bool
+	Reason, WaitingOn, Until    string
+	Count, Left                 int
 	// Resent: a parked_due told again because no task_review followed the earlier reminder; 1 is the first resend.
 	Resent int
 }
@@ -1108,6 +1114,9 @@ type RuntimeGate struct {
 }
 
 func RenderRuntimeInstructions(r RuntimeInstructions) string {
+	if r.Dir == "" && len(r.Gates) == 0 {
+		return ""
+	}
 	return render("assistant/runtime_instructions", r)
 }
 

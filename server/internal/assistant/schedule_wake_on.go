@@ -58,7 +58,7 @@ var wakeOnSources = []string{"larkx", cliwire.ConnectorID}
 
 var (
 	errWakeOnRepeats = errors.New("wake_on is for a one-off follow-up (at), not for every / cron: for a standing watch on a chat, " +
-		"bind it as an external source (external_sources_write)")
+		"create a watch rule (watch_source) or bind it as an external source (external_sources_write)")
 	errWakeOnUnsupported = errors.New("this hub's extension manager cannot read chats yet, so wake_on is not available: " +
 		"schedule the follow-up without it")
 )

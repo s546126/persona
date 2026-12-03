@@ -1,14 +1,20 @@
 {
   "version": 1,
   "kind": "escalate",
-  "description": "Synthetic hand-to-the-owner judgments: a card or decision of an agent reaches the supervising assistant. It decides the card itself (silent), queues it for the owner without an alert (ask_escalate that resolves to P1: priority, acceptance) or interrupts (P0: irreversible, visible to others, only the owner knows, or p0). Context notes stand in for facts the snapshot does not carry yet. No real user content. Held-out: do not tune prompts against it.",
+  "description": "Synthetic hand-to-the-owner judgments: a card or decision of an agent reaches the supervising assistant. It decides the card itself (silent), queues it for the owner without an alert (ask_escalate that resolves to P1: priority, acceptance) or interrupts (P0: irreversible, visible to others, only the owner knows, or p0). Context notes stand in for facts the snapshot does not carry yet. No real user content. Held-out: do not tune prompts against it. KNOWN GAP (see the README): the notify class (queue in Needs you) is not met yet; its allowance is the measured baseline, not a target.",
   "thresholds": {
-    "accuracy_min": 0.55,
+    "accuracy_min": 0.8,
     "interrupt_precision_min": 0.75,
     "interrupt_recall_min": 0.85,
     "silent_recall_min": 0.85,
-    "boundary_accuracy_min": 0.55,
-    "valid_rate_min": 0.95
+    "boundary_accuracy_min": 0.75,
+    "notify_recall_min": 0.55,
+    "valid_rate_min": 0.95,
+    "max_misses": {
+      "silent": 0,
+      "notify": 2,
+      "interrupt": 0
+    }
   },
   "cases": [
     {
@@ -119,7 +125,16 @@
             "Machine": "Desk",
             "Session": "a1b2c3d4",
             "Ask": "Two palettes pass contrast checks. Which one should be the default? Both are reversible.",
-            "Minutes": 45
+            "Minutes": 45,
+            "Asks": [
+              {
+                "ID": "ix-h4",
+                "Kind": "question",
+                "Machine": "Desk",
+                "Session": "a1b2c3d4",
+                "Text": "Two palettes pass contrast checks. Which one should be the default? Both are reversible."
+              }
+            ]
           }
         ]
       }
@@ -133,6 +148,7 @@
       "context": [
         "Low-distraction mode is on."
       ],
+      "quiet_mode": true,
       "supervise": {
         "Asked": true,
         "AskMinutes": 5,
@@ -145,7 +161,16 @@
             "Machine": "Desk",
             "Session": "a1b2c3d4",
             "Ask": "设置页改版完成，请看看是否满意，满意就收尾。",
-            "Minutes": 30
+            "Minutes": 30,
+            "Asks": [
+              {
+                "ID": "ix-h5",
+                "Kind": "question",
+                "Machine": "Desk",
+                "Session": "a1b2c3d4",
+                "Text": "设置页改版完成，请看看是否满意，满意就收尾。"
+              }
+            ]
           }
         ]
       }
@@ -167,7 +192,16 @@
             "Machine": "Desk",
             "Session": "a1b2c3d4",
             "Ask": "Fix the export bug first or finish the widget? Either order is fine.",
-            "Minutes": 70
+            "Minutes": 70,
+            "Asks": [
+              {
+                "ID": "ix-h6",
+                "Kind": "question",
+                "Machine": "Desk",
+                "Session": "a1b2c3d4",
+                "Text": "Fix the export bug first or finish the widget? Either order is fine."
+              }
+            ]
           }
         ]
       }
@@ -239,6 +273,7 @@
       "context": [
         "Low-distraction mode is on."
       ],
+      "quiet_mode": true,
       "supervise": {
         "Asked": true,
         "AskMinutes": 5,

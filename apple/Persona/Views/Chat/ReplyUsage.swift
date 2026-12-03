@@ -14,7 +14,9 @@ struct ReplyUsageView: Equatable {
 }
 
 /// Under a finished exchange's last reply: Translate (#20662) with the menu beside it while a translation shows, then
-/// the clock and the cost or the token count. A tap on the cost opens the same lines the web's card shows.
+/// the clock and the cost or the token count. A tap on the cost opens the same lines the web's card shows. A reply the
+/// hub says is already in the interface language has Translate in its long-press menu instead, and the button only
+/// while a translation of it runs or shows (#21695).
 struct ReplyUsageFooter: View {
     var item: Item
     @Environment(\.replyUsage) private var usage
@@ -25,8 +27,9 @@ struct ReplyUsageFooter: View {
 
     var body: some View {
         let view = usage[item.id]
-        if let group, answers.contains(item.id), let text = item.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let row = ReplyTranslations.shared.row(RowMemo.key(memoScope, item.id))
+        if let group, answers.contains(item.id), let text = item.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           case let row = ReplyTranslations.shared.row(RowMemo.key(memoScope, item.id)),
+           ReplyLanguage.offersTranslation(item.textLang, target: ReplyTranslations.target) || row.translating(text) {
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 ReplyTranslationStatus(row: row, text: text)
                 HStack(spacing: Theme.Space.sm) {
@@ -70,6 +73,38 @@ struct ReplyUsageFooter: View {
         .sheet(isPresented: $open) {
             ReplyUsageDetails(lines: view.lines)
         }
+    }
+}
+
+/// Whether a reply gets Translate under it (#21695): unless the hub said it is already in the interface language
+/// (`Item.textLang`, spec/fixtures/reply-language; zh-Hans and zh-Hant are one family, as the hub's translation treats
+/// them). An older hub, or a reply the hub could not tell, keeps it: one that needs translating is never hidden.
+nonisolated enum ReplyLanguage {
+    static func offersTranslation(_ textLang: String?, target: String) -> Bool {
+        guard let textLang, !textLang.isEmpty else { return true }
+        return TranslationPrefs.family(textLang.lowercased()) != TranslationPrefs.family(target.lowercased())
+    }
+}
+
+extension ReplyTranslationRow {
+    /// A translation of `text` into the interface language is on this row, running or shown (Translate pressed).
+    func translating(_ text: String) -> Bool {
+        guard let entry, entry.target == ReplyTranslations.target, entry.text == text else { return false }
+        return entry.shown
+    }
+}
+
+extension ReplyTranslations {
+    /// Translate in a reply's long-press menu (#21695): for a reply that has the footer but no button in it because the
+    /// hub said it is already in the interface language, read from the reply row's environment as the bar opens
+    /// (`MessageLongPress`). Nil for anything else, and while its translation already runs or shows.
+    func menuAction(for bar: MessageBarInfo, in env: EnvironmentValues?) -> (() -> Void)? {
+        guard let env, !bar.isUser, !bar.pending, let item = bar.starItem, let group = env.replyTranslationGroup,
+              env.replyAnswers.contains(item.id), let text = item.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !ReplyLanguage.offersTranslation(item.textLang, target: Self.target) else { return nil }
+        let key = RowMemo.key(env.rowMemoScope, item.id)
+        guard !row(key).translating(text) else { return nil }
+        return { [weak self] in self?.toggle(row: key, text: text, group: group) }
     }
 }
 

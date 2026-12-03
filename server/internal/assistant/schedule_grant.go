@@ -294,6 +294,10 @@ func (s *Service) endRound(machine, session, task string) {
 		delete(s.sched.clean, session)
 	}
 	k := roundKey(machine, session)
+	if s.sched.endedRounds == nil {
+		s.sched.endedRounds = map[string]time.Time{}
+	}
+	s.sched.endedRounds[k] = time.Now().UTC()
 	list := slices.DeleteFunc(s.sched.rounds[k], func(r schedRound) bool { return r.task == task })
 	if len(list) == 0 {
 		delete(s.sched.rounds, k)

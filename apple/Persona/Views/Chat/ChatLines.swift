@@ -902,6 +902,39 @@ extension ChatLines {
         items.lazy.compactMap(\.ts).first(where: \.isMeaningful)
     }
 
+    struct FeedWindow: Equatable {
+        var holdUnanchored: Bool
+        var earliest: Date?
+    }
+
+    /// Whether to hold unanchored assistant feed cards and what timestamp cutoff clips historical cards.
+    /// Mirrors Web `holdUnanchoredFeed` (`web/src/views/chat/ChatView.tsx`) and `loadedFrom` (`web/src/lib/feed.ts`):
+    /// while a cold conversation has not loaded its first page yet, or while a non-destructive reload or partial window
+    /// lacks a meaningful timestamp anchor, historical feed cards stay withheld instead of flooding ahead of `GET /items`.
+    /// Once `loadedOnce` is true for a genuinely empty complete conversation (`!hasMore`), feed cards render normally.
+    static func feedWindow<S: Collection>(
+        assistant: Bool,
+        viewingBranchHistory: Bool,
+        loadedOnce: Bool,
+        hasMore: Bool,
+        reloadingHistory: Bool,
+        items: S
+    ) -> FeedWindow where S.Element == Item {
+        guard assistant, !viewingBranchHistory else {
+            return FeedWindow(holdUnanchored: false, earliest: nil)
+        }
+        if !loadedOnce && items.isEmpty {
+            return FeedWindow(holdUnanchored: true, earliest: nil)
+        }
+        guard hasMore || reloadingHistory else {
+            return FeedWindow(holdUnanchored: false, earliest: nil)
+        }
+        guard let anchor = loadedFrom(items) else {
+            return FeedWindow(holdUnanchored: true, earliest: nil)
+        }
+        return FeedWindow(holdUnanchored: false, earliest: hasMore ? anchor : nil)
+    }
+
     /// The lines with what the hub added to an assistant conversation (docs/assistant/unified-entry.md) among them: an item
     /// goes at the end of the exchange it happened in — before the first message sent after it — so a plan card or a
     /// receipt follows the answer of its turn instead of splitting it; what came after the last message goes last.

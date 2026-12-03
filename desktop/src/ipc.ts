@@ -1,5 +1,6 @@
 import { app, ipcMain, Notification } from "electron";
 import { DesktopDictation, dictationHelperPath } from "./dictation.js";
+import { DesktopMeetingTranscription, meetingTranscriptionHelperPath } from "./meeting-transcription.js";
 import { setBadge } from "./badge.js";
 import type { BrowserWindow } from "electron";
 import { inHub } from "./urls.js";
@@ -83,16 +84,17 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
     return event.sender === window.webContents && event.senderFrame === event.sender.mainFrame && !!hub && inHub(hub, event.senderFrame.url);
   };
   const dictation = new DesktopDictation(event => { if (!window.isDestroyed()) window.webContents.send("desktop:dictation-event", event); }, dictationHelperPath(app.getAppPath()));
-  // A document that goes (navigated away, crashed, closed) takes its dictation and its calls and recordings with it.
-  const cleanupDictation = () => { dictation.cancel(); deps.live.clear(); deps.ring.stopAll(); };
+  const meetingTranscription = new DesktopMeetingTranscription(event => { if (!window.isDestroyed()) window.webContents.send("desktop:meeting-transcribe-event", event); }, meetingTranscriptionHelperPath(app.getAppPath()));
+  // A document that goes (navigated away, crashed, closed) takes its dictation, meeting transcription, calls and recordings with it.
+  const cleanupDictation = () => { dictation.cancel(); meetingTranscription.cancel(); deps.live.clear(); deps.ring.stopAll(); };
   const onNavigation = (_event: Electron.Event, _url: string, isInPlace: boolean, isMainFrame: boolean) => { if (isMainFrame && !isInPlace) cleanupDictation(); };
   window.webContents.on("did-start-navigation", onNavigation);
   window.webContents.on("render-process-gone", cleanupDictation);
   window.on("closed", cleanupDictation);
   const onQuit = (event: Electron.Event) => { if (!event.defaultPrevented) cleanupDictation(); }; // kept on: nothing ends
   app.on("before-quit", onQuit);
-  const names = ["desktop:dictation-supported", "desktop:dictation-stop", "desktop:dictation-cancel", "desktop:notification-permission", "desktop:badge", "desktop:notify", "desktop:notifications-clear", "desktop:notification-close", "desktop:presence", "desktop:open-local-settings", "desktop:island-state", "desktop:page-started", "desktop:notification-listening", "desktop:window-chrome", "desktop:surface-style", "desktop:theme-source", "desktop:live", "desktop:ring", "desktop:ring-stop"];
-  const handlers = ["desktop:dictation-start", "desktop:login-get", "desktop:login-set", "desktop:island-get", "desktop:island-set"];
+  const names = ["desktop:dictation-supported", "desktop:dictation-stop", "desktop:dictation-cancel", "desktop:meeting-transcribe-supported", "desktop:meeting-transcribe-pause", "desktop:meeting-transcribe-stop", "desktop:meeting-transcribe-cancel", "desktop:notification-permission", "desktop:badge", "desktop:notify", "desktop:notifications-clear", "desktop:notification-close", "desktop:presence", "desktop:open-local-settings", "desktop:island-state", "desktop:page-started", "desktop:notification-listening", "desktop:window-chrome", "desktop:surface-style", "desktop:theme-source", "desktop:live", "desktop:ring", "desktop:ring-stop"];
+  const handlers = ["desktop:dictation-start", "desktop:meeting-transcribe-start", "desktop:login-get", "desktop:login-set", "desktop:island-get", "desktop:island-set"];
   const releaseOwnership = ipcOwner.install();
   for (const name of names) ipcMain.removeAllListeners(name);
   for (const name of handlers) ipcMain.removeHandler(name);
@@ -106,6 +108,15 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
     if (!authorized(event)) return { ok: false, error: "unavailable" };
     const lang = options && typeof options === "object" && "lang" in options && typeof options.lang === "string" ? options.lang : undefined;
     return dictation.start(lang) ? { ok: true } : { ok: false, error: "unavailable" };
+  });
+  listen("desktop:meeting-transcribe-supported", event => { event.returnValue = authorized(event) && meetingTranscription.supported(); });
+  listen("desktop:meeting-transcribe-pause", (event, paused: unknown) => { if (authorized(event) && typeof paused === "boolean") meetingTranscription.pause(paused); });
+  listen("desktop:meeting-transcribe-stop", event => { if (authorized(event)) meetingTranscription.stop(); });
+  listen("desktop:meeting-transcribe-cancel", event => { if (authorized(event)) meetingTranscription.cancel(); });
+  ipcMain.handle("desktop:meeting-transcribe-start", (event, options: unknown) => {
+    if (!authorized(event)) return { ok: false, error: "unavailable" };
+    const lang = options && typeof options === "object" && "lang" in options && typeof options.lang === "string" ? options.lang : undefined;
+    return meetingTranscription.start(lang) ? { ok: true } : { ok: false, error: "unavailable" };
   });
   listen("desktop:notification-permission", (event: Electron.IpcMainEvent) => {
     event.returnValue = authorized(event) && Notification.isSupported() ? "granted" : "denied";

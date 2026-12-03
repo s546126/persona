@@ -114,7 +114,7 @@ func TestAGYQuotaCooldownWakesAtBoundaryInsteadOfNextGeneralTick(t *testing.T) {
 		c.CheckedAt = now.Add(-agyQuotaCooldownInitial + 20*time.Second)
 		h.ModelCooldowns["model:carbon"] = c
 	})
-	if wait := s.healthRoundDelay(now); wait != 20*time.Second {
+	if wait := s.healthRoundDelay(now, defaultHealthInterval); wait != 20*time.Second {
 		t.Fatalf("wake delay %s, want cooldown boundary in 20s", wait)
 	}
 }

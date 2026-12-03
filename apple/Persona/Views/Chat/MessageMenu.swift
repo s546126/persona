@@ -346,6 +346,7 @@ private struct MessageLongPress<P: View>: ViewModifier {
         #if os(iOS)
         bar.starredAction = place.environment?.starredChat?.action(for: bar)
         #endif
+        bar.translate = ReplyTranslations.shared.menuAction(for: bar, in: place.environment)
         let f = place.frames
         let press = CGPoint(x: menu.anchor.x - f.row.minX, y: menu.anchor.y - f.row.minY)
         // Drawn over the page, outside the chat, in the environment it had in the chat (`MessageLift.environment`).
@@ -503,6 +504,8 @@ struct MessageActionBar: View {
     var delete: MessageBarDelete?
     var itemWidth: CGFloat = Self.item
     var starredAction: StarredMenuAction? = nil
+    /// Translate, after Forward / Share: a reply already in the interface language has no button for it under it (#21695).
+    var translate: (() -> Void)? = nil
 
     static let height: CGFloat = 62
     static let item: CGFloat = 58
@@ -617,6 +620,12 @@ struct MessageActionBar: View {
         } else {
             all.append(Item(title: String(localized: "Share"), symbol: Theme.Icon.share) {
                 menu.sharing = menu.shareMessage(text: text, isUser: isUser, date: date)
+            })
+        }
+        if let translate {
+            all.append(Item(title: String(localized: "Translate [Reply]"), symbol: Theme.Icon.translate) {
+                Haptics.tap()
+                translate()
             })
         }
         if let edit = Self.editAction(id: id, isUser: isUser, menu: menu, pending: pending) {

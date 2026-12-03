@@ -67,6 +67,7 @@ func runCutoverFixture() (int, bool) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	hubCutoverRegistry = referenceSplitRegistry
+	hubCutoverCompatibility = referenceSplitCompatibility
 	assistantCommand = func(ctx context.Context) (*exec.Cmd, error) {
 		program, err := os.Executable()
 		if err != nil {
@@ -80,7 +81,7 @@ func runCutoverFixture() (int, bool) {
 	case "hub":
 		switch os.Args[2] {
 		case "preflight":
-			err = installupgrade.ServeHubPreflightWithRegistry(ctx, os.Stdin, os.Stdout, build.Number, referenceSplitRegistry())
+			err = installupgrade.ServeHubPreflightWithRegistry(ctx, os.Stdin, os.Stdout, build.Number, referenceSplitRegistry(), referenceSplitCompatibility)
 		case "run":
 			err = Serve(ctx, build)
 		case "slot":
@@ -99,7 +100,7 @@ func runCutoverFixture() (int, bool) {
 		}
 		state := installState(filepath.Dir(os.Args[2]))
 		err = update.Watch(ctx, &http.Client{Timeout: time.Second}, p, os.Args[2], time.Now().Add(30*time.Second),
-			100*time.Millisecond, func() error {
+			100*time.Millisecond, func() error { return state.CheckRollback(p.ControlledAttempt) }, func() error {
 				return state.RollbackPrograms(p.ControlledAttempt, func() error { return update.RestoreAll(p) })
 			},
 			func() error { return errors.New("the candidate failed to confirm in the reference drill") })
@@ -167,6 +168,15 @@ func referenceSplitRegistry() installupgrade.Registry {
 	return registry
 }
 
+func referenceSplitCompatibility(track db.MigrationTrack) db.CompatibilityPolicy {
+	p := db.CurrentCompatibility(track)
+	p.Read.Max, p.Write.Max = 2, 2
+	if track == db.ManagerMigrationTrack() {
+		p.Read.Min, p.Write.Min = 2, 2
+	}
+	return p
+}
+
 func runReferenceManager(ctx context.Context, stop context.CancelFunc, build update.Build) error {
 	stdin := bufio.NewReader(os.Stdin)
 	token, err := stdin.ReadString('\n')
@@ -187,8 +197,7 @@ func runReferenceManager(ctx context.Context, stop context.CancelFunc, build upd
 	compatibility := db.CurrentCompatibility(db.ManagerMigrationTrack())
 	table := "upgrade_drill_entries"
 	if build.Version == "v2.0.0" {
-		compatibility.Read = db.GenerationRange{Min: 2, Max: 2}
-		compatibility.Write = compatibility.Read
+		compatibility = referenceSplitCompatibility(db.ManagerMigrationTrack())
 		table = "upgrade_drill_bodies"
 	}
 	d, err := db.Open(ctx, target.URL, db.ManagerSet, db.WithMigrationCompatibility(compatibility))
@@ -534,7 +543,11 @@ func readDrillManifest(t *testing.T, root string) (drillManifest, string) {
 	for _, file := range m.Files {
 		path := filepath.Join(destination, file.Path)
 		info, err := os.Stat(path)
-		if err != nil || info.Mode().Perm() != 0o600 {
+		mode := os.FileMode(0o600)
+		if strings.HasPrefix(file.Path, "programs/") {
+			mode = 0o700
+		}
+		if err != nil || info.Mode().Perm() != mode || file.Mode != uint32(mode) {
 			t.Fatalf("backup material permissions: %s: %v %v", file.Path, info, err)
 		}
 		data, err := os.ReadFile(path)
@@ -595,13 +608,13 @@ func restoreDrill(t *testing.T, base, root, target, destination string, m drillM
 			}
 		}
 	}
-	if len(m.Previous) != 1 || m.Previous[0] != target+".prev" {
+	if len(m.Previous) != 1 || filepath.Dir(m.Previous[0]) != filepath.Join(destination, "programs") {
 		t.Fatalf("unexpected previous program paths: %v", m.Previous)
 	}
 	if err := update.Restore(target, m.Previous[0]); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"controlled-upgrade/attempt.json", "controlled-upgrade/recovery.json", "update/pending.json"} {
+	for _, name := range []string{"controlled-upgrade/attempt.json", "update/pending.json"} {
 		if err := os.Rename(filepath.Join(root, name), filepath.Join(destination, filepath.Base(name))); err != nil {
 			t.Fatal(err)
 		}

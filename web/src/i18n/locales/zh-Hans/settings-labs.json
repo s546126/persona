@@ -122,5 +122,10 @@
   "manager_restart_err_not_supervised": "该外部助手未由系统守护进程托管，无法自动重启，请在其所在机器手动重启。",
   "manager_restart_err_restart_unsupported": "旧版助手暂不支持远程重启，请升级后重试或手动重启。",
   "manager_restart_err_quiesced": "系统正在维护或备份暂停中，请稍后再试。",
-  "manager_restart_err_offline": "当前助手已离线，暂时无法重启。"
+  "manager_restart_err_offline": "当前助手已离线，暂时无法重启。",
+  "area_sidebar": "侧边栏",
+  "sidebar_keep_place_title": "打开待办下的 Agent 时保持侧边栏位置",
+  "sidebar_keep_place_hint": "在侧边栏的待办分组里打开 Agent 时，侧边栏不再滚动到「Agents」列表里的同一个 Agent，你可以留在原来的待办位置。从「Agents」列表打开的行为不变。",
+  "sidebar_keep_place_activation": "立即生效，作用于你下一次从待办分组里打开的 Agent。",
+  "sidebar_keep_place_rollback": "关闭后恢复滚动到「Agents」列表中该 Agent。不会丢失任何内容。"
 }

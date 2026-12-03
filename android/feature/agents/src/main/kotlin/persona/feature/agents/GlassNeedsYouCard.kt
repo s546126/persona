@@ -33,6 +33,7 @@ import persona.core.domain.answer.*
 import persona.core.domain.sort.NeedsYouRow
 import persona.core.domain.sort.displayTabName
 import persona.core.domain.sort.displayTitle
+import persona.feature.chat.AnswerDeliveryLine
 import java.time.Instant
 
 /** One row inside the Agents page's compact grouped Glass "Needs you" card (matching iOS `InteractionPreviewCard`). */
@@ -125,7 +126,7 @@ internal fun GlassNeedsYouCardRow(
     val type = PersonaTheme.type
     val res = agentResources()
     val expired = request.expired(now)
-    val enabled = online && !readOnly && approvable && !expired && !RequestDeliveries.locks(delivery)
+    val enabled = online && !readOnly && approvable && !expired && !request.answerLocked && !RequestDeliveries.locks(delivery)
     val question = request.quickQuestion()
     val place = if (showsPlace) glassPlaceLine(request.sessionTitle, machine) else ""
     val permissionText = if (request.kind == "permission") request.permissionSummary().text.text() else ""
@@ -202,7 +203,7 @@ internal fun GlassNeedsYouCardRow(
         blockedNote?.let {
             Text(it, style = type.caption, color = palette.cautionText)
         }
-        delivery?.let { RequestDeliveryStatus(it) }
+        if (request.answerDeliveryState == null) delivery?.let { RequestDeliveryStatus(it) }
 
         if (!readOnly) {
             when (request.kind) {
@@ -254,6 +255,7 @@ internal fun GlassNeedsYouCardRow(
                 }
             }
         }
+        AnswerDeliveryLine(request)
     }
 }
 

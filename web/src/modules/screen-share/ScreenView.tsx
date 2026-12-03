@@ -429,6 +429,22 @@ export function ScreenView({ target }: { target: ScreenTarget }) {
           r.viewOnly = !controlRef.current;
         }, 800);
       },
+      // Keys from an app whose own keyboard cannot reach the page (the headset's Type bar and chord buttons, #21529):
+      // keysyms only, and only while the user has taken control. An older page lacks these, which tells the app so.
+      focus: () => rfb.current?.focus(),
+      sendKeys: (keysyms: number[]) => {
+        const r = rfb.current;
+        if (!r || !controlRef.current) return;
+        for (const k of keysyms) r.sendKey(k, null);
+      },
+      // A chord: the modifiers down in order, the key, then the modifiers up in reverse order.
+      pressKey: (keysym: number, modifiers: number[]) => {
+        const r = rfb.current;
+        if (!r || !controlRef.current) return;
+        for (const m of modifiers) r.sendKey(m, null, true);
+        r.sendKey(keysym, null);
+        for (const m of [...modifiers].reverse()) r.sendKey(m, null, false);
+      },
       // The app's answer to { credentials: "wanted" }: the Mac's sign-in it kept, or null (the form).
       signIn: (kept: { account?: string; password?: string } | null) => {
         if (kept?.account && kept.password) {

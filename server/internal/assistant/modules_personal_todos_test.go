@@ -3,6 +3,8 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -202,6 +204,128 @@ func TestPersonalTodosSharePostgresWithLegacyClients(t *testing.T) {
 	}
 }
 
+func TestPersonalTodoDetailsOnLegacyAndNewItems(t *testing.T) {
+	if !personalModuleCompiled() {
+		t.Skip("personal-todos is excluded from this build")
+	}
+	d := todoTestDB(t)
+	st := repositorystore.New(d)
+	setPersonalModule(t, st, true, ModuleSwitch{Enabled: []string{personalModuleID}})
+	e := personalTodoEnv(t, st)
+
+	old := e.create("An existing note")
+	oldURL := personalItems + "/" + old.ID
+	details := `"section":"  Errands  ","checklist":[{"id":"pickup","title":"Pick up parcel","done":true}]`
+	want := `"section":"Errands","checklist":[{"id":"pickup","title":"Pick up parcel","done":true}]`
+	for _, req := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{"PATCH", oldURL, "{" + details + "}", 200},
+		{"POST", personalItems, `{"title":"A new note",` + details + "}", 201},
+		{"PATCH", oldURL, `{"notes":"Ask at the desk"}`, 200},
+		{"GET", oldURL, "", 200},
+	} {
+		w := e.do(req.method, req.path, req.body)
+		if w.Code != req.status || !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("%s %s: %d %s, want %d with %s", req.method, req.path, w.Code, w.Body, req.status, want)
+		}
+	}
+	if w := e.do("GET", personalItems, ""); w.Code != 200 || strings.Count(w.Body.String(), want) != 2 {
+		t.Fatalf("list did not read both sets of details: %d %s", w.Code, w.Body)
+	}
+	if w := e.do("PATCH", oldURL, `{"title":"Must not be saved","checklist":[{"id":"x","title":"  "}]}`); w.Code != 400 {
+		t.Fatalf("invalid checklist: %d %s", w.Code, w.Body)
+	}
+	if w := e.do("PATCH", oldURL, `{"section":"","checklist":[]}`); w.Code != 200 ||
+		strings.Contains(w.Body.String(), "Errands") || strings.Contains(w.Body.String(), "Pick up parcel") ||
+		!strings.Contains(w.Body.String(), "An existing note") {
+		t.Fatalf("clear: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestPersonalTodoDetailsValidation(t *testing.T) {
+	section := strings.Repeat("界", 64)
+	checklist := make([]modapi.PersonalTodoStep, 51)
+	for i := range checklist {
+		checklist[i] = modapi.PersonalTodoStep{ID: modapi.PersonalTodoStepID(fmt.Sprint(i)), Title: "A step"}
+	}
+	if edit, err := personalTodoDetailsEdit(modapi.PersonalTodoPlan{Section: new(" " + section + " "), Checklist: checklist[:50]}); err != nil ||
+		edit.Section == nil || *edit.Section != section || len(edit.Checklist) == 0 {
+		t.Fatalf("valid rune and checklist limits: %+v, %v", edit, err)
+	}
+	for _, plan := range []modapi.PersonalTodoPlan{
+		{Section: new(section + "界")},
+		{Checklist: checklist},
+		{Checklist: []modapi.PersonalTodoStep{{ID: "  ", Title: "A step"}}},
+		{Checklist: []modapi.PersonalTodoStep{{ID: "step", Title: "A step"}, {ID: " step ", Title: "Another step"}}},
+	} {
+		if _, err := personalTodoDetailsEdit(plan); !errors.Is(err, modapi.ErrPersonalTodoInvalid) {
+			t.Errorf("invalid details %+v: %v", plan, err)
+		}
+	}
+}
+
+type personalTodoLinkReadStore struct {
+	*repositorystore.Store
+	batches [][]string
+}
+
+func (s *personalTodoLinkReadStore) PersonalTodoTaskIDs(ctx context.Context, ids []string) (map[string][]string, error) {
+	s.batches = append(s.batches, slices.Clone(ids))
+	return s.Store.PersonalTodoTaskIDs(ctx, ids)
+}
+
+func TestPersonalTodosBatchLinkedTaskSummaries(t *testing.T) {
+	st := &personalTodoLinkReadStore{Store: personalTodoHandoffStore(t)}
+	now := time.Now().UTC()
+	ctx := t.Context()
+	for _, row := range []db.TodoRow{
+		{ID: "todo_open", Title: "An open task", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now},
+		{ID: "todo_done", Title: "A completed task", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now},
+		{ID: "todo_unrelated", Title: "Unrelated task", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now},
+	} {
+		if err := st.CreateTodo(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.UpdateTodo(ctx, "todo_done", nil, nil, new(true), now); err != nil {
+		t.Fatal(err)
+	}
+	e := personalTodoEnv(t, st)
+	first, second := e.create("First note"), e.create("Second note")
+	for _, link := range []db.TaskLinkRow{
+		{ID: "first-open", TaskID: "todo_open", Kind: db.PersonalTodoLinkKind, ExternalRef: first.ID},
+		{ID: "first-done", TaskID: "todo_done", Kind: db.PersonalTodoLinkKind, ExternalRef: first.ID},
+		{ID: "second-done", TaskID: "todo_done", Kind: db.PersonalTodoLinkKind, ExternalRef: second.ID},
+		{ID: "other", TaskID: "todo_unrelated", Kind: "artifact", ExternalRef: first.ID},
+	} {
+		link.Role, link.CreatedAt, link.UpdatedAt = db.TaskLinkReference(), now, now
+		if _, err := st.TaskLinks().CreateLink(ctx, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := personalRequest[personalListResponse](t, e, "GET", personalItems, "", 200)
+	if len(list.Items) != 2 || len(st.batches) != 1 || !slices.Contains(st.batches[0], first.ID) || !slices.Contains(st.batches[0], second.ID) {
+		t.Fatalf("loaded links in batches %v, items: %+v", st.batches, list.Items)
+	}
+	done := modapi.PersonalTodoLinkedTask{ID: "todo_done", Title: "A completed task", Phase: assistantwire.CoreTaskPhaseDone}
+	open := modapi.PersonalTodoLinkedTask{ID: "todo_open", Title: "An open task", Phase: assistantwire.CoreTaskPhaseIdle}
+	for _, item := range list.Items {
+		want := []modapi.PersonalTodoLinkedTask{done}
+		if string(item.ID) == first.ID {
+			want = append(want, open)
+		}
+		if !slices.Equal(item.LinkedTasks, want) || !item.DoneAt.IsZero() {
+			t.Fatalf("item %s links = %+v, want %+v, completed = %v", item.ID, item.LinkedTasks, want, !item.DoneAt.IsZero())
+		}
+	}
+	got := personalRequest[personalItemResponse](t, e, "GET", personalItems+"/"+first.ID, "", 200).Item
+	if !slices.Equal(got.LinkedTasks, []modapi.PersonalTodoLinkedTask{done, open}) {
+		t.Fatalf("detail linked tasks: %+v", got)
+	}
+}
+
 func TestPersonalTodosKeepMixedHistoryOnTheSameID(t *testing.T) {
 	if !personalModuleCompiled() {
 		t.Skip("personal-todos is excluded from this build")
@@ -228,8 +352,14 @@ func TestPersonalTodosKeepMixedHistoryOnTheSameID(t *testing.T) {
 		{"GET", personalItems + "/todo_task", "", 404},
 		{"POST", personalItems + "/todo_task/delegate", "", 404},
 		{"POST", personalItems + "/todo_missing/delegate", "", 404},
+		{"GET", personalItems + "/todo_task/handoff", "", 404},
+		{"POST", personalItems + "/todo_task/handoff", `{"text":"Investigate"}`, 404},
+		{"GET", path + "/handoff", "", 409},
+		{"POST", path + "/handoff", `{"text":"Investigate"}`, 409},
 		{"PATCH", path, `{"title":"Replace shared title"}`, 409},
 		{"PATCH", path, `{"done":true}`, 409},
+		{"PATCH", path, `{"section":"Shared work"}`, 409},
+		{"PATCH", path, `{"checklist":[]}`, 409},
 		{"DELETE", path, "", 409},
 	} {
 		if w := e.do(req.method, req.path, req.body); w.Code != req.status {
@@ -329,6 +459,7 @@ func TestPersonalTodosRejectNonOwnerRequests(t *testing.T) {
 	for _, role := range []string{roleExtension, "answer"} {
 		for _, req := range []struct{ method, path string }{
 			{"GET", personalItems}, {"POST", personalItems + "/todo_example/delegate"},
+			{"GET", personalItems + "/todo_example/handoff"}, {"POST", personalItems + "/todo_example/handoff"},
 		} {
 			w := e.doAs(role, req.method, req.path, "")
 			if w.Code != http.StatusForbidden {

@@ -96,7 +96,6 @@ type historyTurn struct {
 // read in the order of their ordinals, not of their rows.
 func writeCodexHistory(t *testing.T, home string, turns []historyTurn) {
 	t.Helper()
-	sqlite := sqlite3WithJSON(t)
 	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 	var b strings.Builder
 	b.WriteString(`CREATE TABLE IF NOT EXISTS thread_turns (thread_id TEXT NOT NULL, turn_id TEXT NOT NULL, rollout_ordinal INTEGER NOT NULL,
@@ -122,9 +121,7 @@ func writeCodexHistory(t *testing.T, home string, turns []historyTurn) {
 	for i := len(rows) - 1; i >= 0; i-- {
 		b.WriteString(rows[i])
 	}
-	if out, err := exec.Command(sqlite, filepath.Join(home, "thread_history_1.sqlite"), b.String()).CombinedOutput(); err != nil {
-		t.Fatalf("sqlite3: %v: %s", err, out)
-	}
+	sqliteWrite(t, filepath.Join(home, "thread_history_1.sqlite"), b.String())
 }
 
 func userItem(id, text string) [2]string {

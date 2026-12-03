@@ -1,27 +1,57 @@
 package persona.spacepro
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import persona.spacepro.state.PairingJobs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import persona.core.contracts.CoreText
+import persona.core.contracts.CoreTextException
 import persona.core.contracts.Interaction
 import persona.core.contracts.Item
+import persona.core.contracts.Machine
+import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.TerminalEvent
+import persona.spacepro.hooks.AppFunctionDispatcher
 import persona.spacepro.hooks.PicoOsHooks
 import persona.spacepro.i18n.SpatialLocale
 import persona.spacepro.pairing.PairingInputParser
-import persona.spacepro.remote.RfbProtocol
+import persona.spacepro.remote.HubScreenPage
+import persona.spacepro.remote.HubTlsPin
+import persona.core.contracts.api.UsageDay
+import persona.core.hub.HubError
+import persona.core.hub.HubFailure
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import persona.core.contracts.JsonCodec
+import persona.spacepro.pairing.SpaceProPasswordLogin
+import persona.spacepro.state.HubWebAccess
+import persona.spacepro.state.HubWebDestination
+import persona.spacepro.state.SubwindowMode
+import persona.spacepro.state.withPendingInteractions
 import persona.spacepro.state.OptimisticMessage
 import persona.spacepro.state.OptimisticStatus
 import persona.spacepro.state.RemoteScreenTarget
+import persona.spacepro.state.SecureHubStore
 import persona.spacepro.state.SpatialAppController
 import persona.spacepro.state.SpatialUiState
+import persona.spacepro.state.SubwindowTab
 import persona.spacepro.state.TranscriptRow
+import persona.spacepro.state.VoiceCaptureStatus
 import persona.spacepro.state.projectTranscriptRows
 import persona.spacepro.ui.SpatialTokens
+import persona.spacepro.voice.VoiceRmsMath
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
@@ -40,7 +70,7 @@ class SpaceProCoreLogicTest {
     }
 
     @Test
-    fun pairingParserHandlesQrLinksTlsUpgradeSystemOriginsAndRejectsPublicCleartextHttp() {
+    fun pairingParserUsesTlsOutsideLoopbackAndPreservesPinnedQrUpgrade() {
         val lanAltHost = listOf(192, 168, 1, 10).joinToString(".")
         val lanHost = listOf(192, 168, 1, 50).joinToString(".")
         val validPin = Base64.getUrlEncoder().withoutPadding()
@@ -52,7 +82,7 @@ class SpaceProCoreLogicTest {
         assertNotNull(parsedLanTls)
         assertEquals("https://$lanHost:18661", parsedLanTls!!.url)
         assertEquals(18661, parsedLanTls.tlsPort)
-        assertEquals(listOf("http://$lanHost:18660"), parsedLanTls.alternates)
+        assertTrue(parsedLanTls.alternates.isEmpty())
         assertTrue(parsedLanTls.systemOrigins.isEmpty())
 
         // Reverse-proxied HTTPS hostname + fp + tls port records systemOrigins for public-CA trust.
@@ -64,20 +94,44 @@ class SpaceProCoreLogicTest {
         assertEquals("hub1", parsed.hubId)
         assertEquals(validPin, parsed.fingerprint)
         assertTrue("https://hub.example.com" in parsed.alternates)
-        assertTrue("http://$lanAltHost:18660" in parsed.alternates)
+        assertFalse("http://$lanAltHost:18660" in parsed.alternates)
         assertEquals(setOf("hub.example.com:443"), parsed.systemOrigins)
 
-        val lan = PairingInputParser.parse("http://$lanHost:18660", "manual-tok")
-        assertNotNull(lan)
-        assertEquals("http://$lanHost:18660", lan!!.url)
+        assertNull(PairingInputParser.parse("http://$lanHost:18660", "manual-tok"))
+        assertNull(PairingInputParser.parse("http://studio.local:18660", "manual-tok"))
+        assertEquals("http://127.0.0.1:18660", PairingInputParser.normalizeUrl("http://[::ffff:7f00:1]:18660"))
+        assertEquals("http://[::1]:18660", PairingInputParser.normalizeUrl("http://[0:0:0:0:0:0:0:1]:18660"))
+        assertNotNull(PairingInputParser.parse("https://$lanHost:18662", "manual-tok"))
 
         assertNull(PairingInputParser.parse("http://public.example.com:18660", "manual-tok"))
+        assertNull(PairingInputParser.parse("http://$lanHost.attacker.com:18660", "manual-tok"))
+        assertNull(PairingInputParser.parse("http://127.0.0.1.nip.io:18660", "manual-tok"))
+        // Leading-zero IPv4 octets are parsed as octal by Chromium/WHATWG URL and must be rejected.
+        val octalTen = listOf("010", "0", "0", "1").joinToString(".")
+        val octalRfc1918 = listOf("172", "016", "0", "1").joinToString(".")
+        val octalCgnat = listOf("100", "077", "0", "1").joinToString(".")
+        val octalLan = listOf("192", "168", "01", "50").joinToString(".")
+        assertNull(PairingInputParser.parse("http://$octalTen:18660", "manual-tok"))
+        assertNull(PairingInputParser.parse("http://$octalRfc1918:18660", "manual-tok"))
+        assertNull(PairingInputParser.parse("http://$octalCgnat:18660", "manual-tok"))
+        assertNull(PairingInputParser.parse("http://$octalLan:18660", "manual-tok"))
+        assertNull(PairingInputParser.parse("http://[::ffff:$octalTen]:18660", "manual-tok"))
+        assertNull(PairingInputParser.parse("https://192.0.2.010:18661", "manual-tok"))
+        assertNull(PairingInputParser.parse("https://$octalTen:18661", "manual-tok"))
+        assertNull(PairingInputParser.parse("https://[::ffff:192.0.2.010]:18661", "manual-tok"))
+        assertNull(PairingInputParser.parse("https://[::ffff:$octalTen]:18661", "manual-tok"))
+        assertNotNull(PairingInputParser.parse("https://192.0.2.9:18661", "manual-tok"))
+        assertNotNull(PairingInputParser.parse("https://[::ffff:192.0.2.9]:18661", "manual-tok"))
+        assertNull(PairingInputParser.parse("http://[fd00::1]:18660", "manual-tok"))
+        assertNull(PairingInputParser.parse("http://[fe80::1]:18660", "manual-tok"))
+        assertNotNull(PairingInputParser.parse("https://[fd00::1]:18662", "manual-tok"))
+        assertNull(PairingInputParser.parse("http://[2001:db8::1]:18660", "manual-tok"))
         assertNull(PairingInputParser.parse("https://hub.example.com", ""))
     }
 
     @Test
-    fun rfbProtocolBuildsHubUrlAndParsesHandshakeAndPackets() {
-        val url = RfbProtocol.buildHubScreenUrl(
+    fun hubScreenPageKeepsTheTokenOnTheHubsOwnTransport() {
+        val url = HubScreenPage.url(
             hubBaseUrl = "https://hub.example.com/",
             machineId = "mac-1",
             machineName = "Studio Mac",
@@ -92,49 +146,41 @@ class SpaceProCoreLogicTest {
         val fakeSpki = "spki-public-key-bytes-for-test".toByteArray()
         val expectedPin = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(MessageDigest.getInstance("SHA-256").digest(fakeSpki))
-        assertTrue(RfbProtocol.matchesSpkiFingerprint(fakeSpki, expectedPin))
-        assertFalse(RfbProtocol.matchesSpkiFingerprint("other-key".toByteArray(), expectedPin))
-        assertFalse(RfbProtocol.matchesSpkiFingerprint(fakeSpki, null))
-        assertFalse(RfbProtocol.matchesSpkiFingerprint(fakeSpki, "not-a-valid-pin"))
+        assertTrue(HubTlsPin.matchesSpki(fakeSpki, expectedPin))
+        assertFalse(HubTlsPin.matchesSpki("other-key".toByteArray(), expectedPin))
+        assertFalse(HubTlsPin.matchesSpki(fakeSpki, null))
+        assertFalse(HubTlsPin.matchesSpki(fakeSpki, "not-a-valid-pin"))
 
         val lanHost = listOf(192, 168, 1, 50).joinToString(".")
-        assertTrue(RfbProtocol.isAllowedHubScreenUrl("https://hub.example.com"))
-        assertTrue(RfbProtocol.isAllowedHubScreenUrl("http://$lanHost:18660"))
-        assertTrue(RfbProtocol.isAllowedHubScreenUrl("http://127.0.0.1:18660"))
-        assertFalse(RfbProtocol.isAllowedHubScreenUrl("http://public.example.com:18660"))
-        assertTrue(RfbProtocol.isSameHubOrigin("https://hub.example.com/screen/m1", "https://hub.example.com:443"))
-        assertFalse(RfbProtocol.isSameHubOrigin("https://evil.example.com/screen/m1", "https://hub.example.com"))
-        assertFalse(RfbProtocol.isSameHubOrigin("http://hub.example.com/screen/m1", "https://hub.example.com"))
-
-        assertEquals(RfbProtocol.VncAddress("192.0.2.9", 5900), RfbProtocol.parseVncAddress("192.0.2.9"))
-        assertEquals(RfbProtocol.VncAddress("192.0.2.9", 5901), RfbProtocol.parseVncAddress("vnc://192.0.2.9:5901"))
-        assertEquals(RfbProtocol.VncAddress("::1", 5902), RfbProtocol.parseVncAddress("[::1]:5902"))
-        assertNull(RfbProtocol.parseVncAddress("host:99999"))
-
-        assertEquals(RfbProtocol.RfbVersion(3, 8), RfbProtocol.parseVersionBanner("RFB 003.008\n"))
-        assertEquals(RfbProtocol.SECURITY_VNC_AUTH, RfbProtocol.selectSecurityType(listOf(30, 2)))
-
-        val nameBytes = "Studio".toByteArray()
-        val initBuf = ByteBuffer.allocate(24 + nameBytes.size).order(ByteOrder.BIG_ENDIAN).apply {
-            putShort(1920)
-            putShort(1080)
-            put(32)
-            put(24)
-            position(20)
-            putInt(nameBytes.size)
-            put(nameBytes)
-        }.array()
-        val header = RfbProtocol.parseServerInit(initBuf)
-        assertNotNull(header)
-        assertEquals(1920, header!!.width)
-        assertEquals(1080, header.height)
-        assertEquals("Studio", header.desktopName)
-
-        val updateReq = RfbProtocol.buildFramebufferUpdateRequest(true, 0, 0, 1280, 720)
-        assertEquals(10, updateReq.size)
-        assertEquals(3.toByte(), updateReq[0])
-        assertEquals(6, RfbProtocol.buildPointerEvent(1, 100, 200).size)
-        assertEquals(8, RfbProtocol.buildKeyEvent(true, 0xFF0D).size)
+        assertTrue(HubScreenPage.isAllowedHubUrl("https://hub.example.com"))
+        assertFalse(HubScreenPage.isAllowedHubUrl("http://$lanHost:18660"))
+        assertTrue(HubScreenPage.isAllowedHubUrl("https://$lanHost:18662"))
+        assertTrue(HubScreenPage.isAllowedHubUrl("http://127.0.0.1:18660"))
+        assertFalse(HubScreenPage.isAllowedHubUrl("http://[fd00::1]:18660"))
+        assertFalse(HubScreenPage.isAllowedHubUrl("http://public.example.com:18660"))
+        assertFalse(HubScreenPage.isAllowedHubUrl("http://$lanHost.attacker.com:18660"))
+        assertFalse(HubScreenPage.isAllowedHubUrl("http://127.0.0.1.nip.io:18660"))
+        val octalTen = listOf("010", "0", "0", "1").joinToString(".")
+        val octalRfc1918 = listOf("172", "016", "0", "1").joinToString(".")
+        val octalCgnat = listOf("100", "077", "0", "1").joinToString(".")
+        assertFalse(HubScreenPage.isAllowedHubUrl("http://$octalTen:18660"))
+        assertFalse(HubScreenPage.isAllowedHubUrl("http://$octalRfc1918:18660"))
+        assertFalse(HubScreenPage.isAllowedHubUrl("http://$octalCgnat:18660"))
+        assertFalse(HubScreenPage.isAllowedHubUrl("http://[::ffff:$octalTen]:18660"))
+        assertFalse(HubScreenPage.isAllowedHubUrl("https://192.0.2.010:18661"))
+        assertFalse(HubScreenPage.isAllowedHubUrl("https://$octalTen:18661"))
+        assertFalse(HubScreenPage.isAllowedHubUrl("https://[::ffff:192.0.2.010]:18661"))
+        assertTrue(HubScreenPage.isAllowedHubUrl("https://192.0.2.9:18661"))
+        assertTrue(HubScreenPage.isAllowedHubUrl("https://[::ffff:192.0.2.9]:18661"))
+        assertTrue(HubScreenPage.isSameHubOrigin("https://hub.example.com/screen/m1", "https://hub.example.com:443"))
+        assertTrue(
+            HubScreenPage.isSameHubOrigin(
+                "https://[2001:0db8:0000:0000:0000:0000:0000:0001]:443/screen/m1",
+                "https://[2001:db8::1]",
+            ),
+        )
+        assertFalse(HubScreenPage.isSameHubOrigin("https://evil.example.com/screen/m1", "https://hub.example.com"))
+        assertFalse(HubScreenPage.isSameHubOrigin("http://hub.example.com/screen/m1", "https://hub.example.com"))
     }
 
     @Test
@@ -162,6 +208,28 @@ class SpaceProCoreLogicTest {
     }
 
     @Test
+    fun transcriptProjectionStripsEchoedPhotoBlocks() {
+        val path = "/Users/me/uploads/2026-12-03/photo-1.jpg"
+        val items = listOf(
+            Item(id = "u1", seq = 1, role = "user", kind = "text", clientMsgId = "cid-1",
+                text = "What is this?\n\n<attached_images>\n$path\n</attached_images>"),
+            Item(id = "u2", seq = 2, role = "user", kind = "text", clientMsgId = "cid-2",
+                text = "Please look at the image\n\n<attached_images>\n$path\n</attached_images>"),
+        )
+        val optimistic = listOf(
+            OptimisticMessage("cid-1", "What is this?", OptimisticStatus.Delivered, photoPaths = listOf(path)),
+            OptimisticMessage("cid-3", "", OptimisticStatus.Processing, photoPaths = listOf(path)),
+        )
+        val rows = projectTranscriptRows(items, optimistic).map { it as TranscriptRow.MessageRow }
+        assertEquals(listOf("u1", "u2", "opt-cid-3"), rows.map { it.stableId })
+        assertEquals("What is this?", rows[0].text)
+        assertEquals(1, rows[0].imageCount)
+        assertEquals("Please look at the image", rows[1].text)
+        assertTrue(rows.none { "attached_images" in it.text })
+        assertEquals(1, rows[2].imageCount)
+    }
+
+    @Test
     fun needsYouOrderingSortsOldestFirstAndExcludesMirrorsAndSupervisorHeld() {
         val state = SpatialUiState(
             pendingInteractions = listOf(
@@ -176,6 +244,48 @@ class SpaceProCoreLogicTest {
     }
 
     @Test
+    fun immediateAndSupersededPairingCallbacksHonorTheRegisteredJob() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val pairing = PairingJobs(Any())
+        val attempts = mutableListOf<Job>()
+        val committed = mutableListOf<Int>()
+        try {
+            repeat(2) { index ->
+                pairing.start(scope) { attempt ->
+                    attempts += attempt
+                    pairing.whileCurrent(attempt) { committed += index }
+                    awaitCancellation()
+                }
+            }
+            assertTrue(attempts.first().isCancelled)
+            pairing.whileCurrent(attempts.first()) { committed += 10 }
+            pairing.whileCurrent(attempts.last()) { committed += 2 }
+            pairing.cancel()
+            assertTrue(attempts.last().isCancelled)
+            pairing.whileCurrent(attempts.last()) { committed += 20 }
+            assertEquals(listOf(0, 1, 2), committed)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun reviewerPreservesCurrentRequestThenAdvancesToOldestRemainingSession() {
+        val first = Interaction(id = "first", machineId = "one", sessionId = "a", kind = "permission", createdAt = "2026-12-02T00:00:00Z")
+        val second = first.copy(id = "second", sessionId = "b", createdAt = "2026-12-02T01:00:00Z")
+        val state = SpatialUiState(
+            pendingInteractions = listOf(second, first),
+            selectedAgentSessionKey = second.sessionKey,
+            subwindowMode = SubwindowMode.NeedsYouReviewer(second.id),
+        )
+        assertEquals(SubwindowMode.NeedsYouReviewer(second.id), state.withPendingInteractions(listOf(first, second)).subwindowMode)
+        val advanced = state.withPendingInteractions(listOf(first))
+        assertEquals(SubwindowMode.NeedsYouReviewer(first.id), advanced.subwindowMode)
+        assertEquals(first.sessionKey, advanced.selectedAgentSessionKey)
+        assertEquals(SubwindowMode.NeedsYouReviewer(null), advanced.withPendingInteractions(emptyList()).subwindowMode)
+    }
+
+    @Test
     fun picoOsHooksExposeOnlySafeNavigationAndLocalDemoFunctions() {
         val ids = PicoOsHooks.declaredFunctions.map { it.id }
         assertTrue("persona.open_assistant" in ids)
@@ -183,6 +293,7 @@ class SpaceProCoreLogicTest {
         assertTrue("persona.open_remote_screen" in ids)
         assertTrue("persona.start_qr_pairing" in ids)
         assertTrue(PicoOsHooks.declaredFunctions.all { it.safetyTier in setOf("navigation", "local_demo") })
+        assertTrue(PicoOsHooks.declaredFunctions.all { it.methodName in AppFunctionDispatcher.methodNames.values })
     }
 
     @Test
@@ -241,5 +352,411 @@ class SpaceProCoreLogicTest {
         assertEquals("mac-b", state.remoteScreenTarget?.machineId)
         assertEquals(true, state.remoteScreenTargets["mac-a"]?.viewOnly)
         assertEquals(false, state.remoteScreenTargets["mac-b"]?.viewOnly)
+    }
+
+    @Test
+    fun needsYouTransitionsAndResolutionUnsubscribeTerminalsAndDepartedSessions() {
+        val controller = SpatialAppController()
+        val sessionA = SessionKey("mac-1", "agent-a")
+        val sessionB = SessionKey("mac-1", "agent-b")
+        val interactionA = Interaction(
+            id = "int-a",
+            machineId = sessionA.machineId,
+            sessionId = sessionA.sessionId,
+            kind = "permission",
+            createdAt = "2026-12-03T02:00:00Z",
+        )
+        val interactionB = Interaction(
+            id = "int-b",
+            machineId = sessionB.machineId,
+            sessionId = sessionB.sessionId,
+            kind = "permission",
+            createdAt = "2026-12-03T02:05:00Z",
+        )
+        controller.seedTestStateForTest(
+            state = SpatialUiState(
+                selectedAgentSessionKey = sessionA,
+                subwindowMode = SubwindowMode.AgentInspector(sessionA, SubwindowTab.Terminal),
+                pendingInteractions = listOf(interactionA, interactionB),
+            ),
+            subscribed = setOf(sessionA),
+            activeTerminals = setOf(sessionA),
+        )
+
+        // Switching AgentInspector(sessionA) -> NeedsYouReviewer on the same sessionA must drop the terminal stream.
+        controller.reviewNextNeedsYou()
+        assertEquals(SubwindowMode.NeedsYouReviewer("int-a"), controller.state.value.subwindowMode)
+        assertFalse(sessionA in controller.activeTerminalSessionsSnapshot())
+        assertTrue(sessionA in controller.subscribedSessionsSnapshot())
+
+        // Resolving int-a advances reviewer to int-b on sessionB and unsubscribes departed sessionA.
+        controller.applyInteractionResolvedForTest("int-a")
+        assertEquals(SubwindowMode.NeedsYouReviewer("int-b"), controller.state.value.subwindowMode)
+        assertFalse(sessionA in controller.subscribedSessionsSnapshot())
+        assertFalse(sessionA in controller.activeTerminalSessionsSnapshot())
+        assertTrue(sessionB in controller.subscribedSessionsSnapshot())
+
+        // Resolving the final interaction clears reviewer to null and unsubscribes sessionB cleanly.
+        controller.applyInteractionResolvedForTest("int-b")
+        assertEquals(SubwindowMode.NeedsYouReviewer(null), controller.state.value.subwindowMode)
+        assertTrue(controller.subscribedSessionsSnapshot().isEmpty())
+        assertTrue(controller.activeTerminalSessionsSnapshot().isEmpty())
+
+        // Teardown via exitDemo bumps lifecycleGen monotonically.
+        val beforeGen = controller.currentLifecycleGenForTest()
+        controller.exitDemo()
+        assertTrue(controller.currentLifecycleGenForTest() > beforeGen)
+    }
+
+    @Test
+    fun reconnectKeepsCachedMainAssistantWhenInboxIsUnavailable() {
+        val controller = SpatialAppController()
+        val secondary = Session(machineId = "desktop", sessionId = "secondary", assistant = true)
+        val main = secondary.copy(sessionId = "main")
+        controller.reconcileLiveSnapshotForTest(mainAssistantId = main.sessionId)
+        controller.reconcileLiveSnapshotForTest(sessions = listOf(secondary, main))
+        assertEquals(main.key, controller.state.value.selectedAssistantSessionKey)
+    }
+
+    @Test
+    fun failedInteractionsFetchPreservesReviewerWhileSuccessfulEmptyClearsAndHardeningHelpersHold() {
+        val controller = SpatialAppController()
+        val sessionA = SessionKey("mac-1", "agent-a")
+        val interactionA = Interaction(
+            id = "int-a",
+            machineId = sessionA.machineId,
+            sessionId = sessionA.sessionId,
+            kind = "permission",
+            createdAt = "2026-12-03T02:00:00Z",
+        )
+        controller.seedTestStateForTest(
+            state = SpatialUiState(
+                selectedAgentSessionKey = sessionA,
+                subwindowMode = SubwindowMode.NeedsYouReviewer("int-a"),
+                pendingInteractions = listOf(interactionA),
+            ),
+            subscribed = setOf(sessionA),
+            activeTerminals = emptySet(),
+        )
+
+        // Failed interactions() fetch (null) must NOT clear NeedsYouReviewer or drop its subscription.
+        controller.reconcileLiveSnapshotForTest(machines = null, sessions = null, interactions = null)
+        assertEquals(SubwindowMode.NeedsYouReviewer("int-a"), controller.state.value.subwindowMode)
+        assertEquals(1, controller.state.value.pendingInteractions.size)
+        assertTrue(sessionA in controller.subscribedSessionsSnapshot())
+
+        // Successful empty interactions() fetch clears stale NeedsYouReviewer and prunes its subscription.
+        controller.reconcileLiveSnapshotForTest(machines = null, sessions = null, interactions = emptyList())
+        assertEquals(SubwindowMode.NeedsYouReviewer(null), controller.state.value.subwindowMode)
+        assertTrue(controller.state.value.pendingInteractions.isEmpty())
+        assertFalse(sessionA in controller.subscribedSessionsSnapshot())
+
+        // Merging slow HTTP snapshot with newer WS items preserves both sorted by seq.
+        val wsNewer = listOf(
+            Item(id = "i2", seq = 2, role = "assistant", kind = "text", text = "live ws"),
+            Item(id = "i3", seq = 3, role = "assistant", kind = "text", text = "newest ws"),
+        )
+        val httpOlder = listOf(
+            Item(id = "i1", seq = 1, role = "user", kind = "text", text = "first"),
+            Item(id = "i2", seq = 2, role = "assistant", kind = "text", text = "live ws"),
+        )
+        val merged = SpatialAppController.mergeSessionItems(wsNewer, httpOlder)
+        assertEquals(listOf("i1", "i2", "i3"), merged.map { it.id })
+
+        // Restored sessions keep usable candidates even if an old pairing stored a cleartext LAN address.
+        val lanHost = listOf(192, 168, 1, 50).joinToString(".")
+        val octalTen = listOf("010", "0", "0", "1").joinToString(".")
+        val filtered = SpatialAppController.filterAllowedHubUrls(
+            address = "http://public.example.com:18660",
+            candidates = listOf(
+                "http://$octalTen:18660",
+                "https://192.0.2.010:18661",
+                "https://hub.example.com:18661",
+                "http://$lanHost:18660",
+                "http://localhost:18660",
+            ),
+        )
+        assertEquals(listOf("https://hub.example.com:18661", "http://localhost:18660"), filtered)
+    }
+
+    @Test
+    fun loopbackAutoPairingDetectionRewriteAndOpaqueAddressValidation() {
+        val validPin = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(MessageDigest.getInstance("SHA-256").digest("loopback-spki".toByteArray()))
+        val lanHost = listOf(192, 168, 1, 50).joinToString(".")
+
+        val loopbackTlsUri = "persona://pair?url=http%3A%2F%2F127.0.0.1%3A18660&token=jp_test_123&hub=hub-local&fp=$validPin&tls=18662"
+        val parsedLoopback = PairingInputParser.parse(loopbackTlsUri)
+        assertNotNull(parsedLoopback)
+        assertTrue(PairingInputParser.isLoopbackPairing(parsedLoopback!!))
+        assertEquals("https://127.0.0.1:18662", parsedLoopback.url)
+        assertTrue("http://127.0.0.1:18660" in parsedLoopback.alternates)
+        assertFalse(parsedLoopback.toString().contains("jp_test_123"))
+
+        val loopbackHttpOnly = PairingInputParser.parse("http://127.0.0.1:18660", "jp_test_456")
+        assertNotNull(loopbackHttpOnly)
+        assertTrue(PairingInputParser.isLoopbackPairing(loopbackHttpOnly!!))
+
+        val wrongPortLoopback = PairingInputParser.parse("http://127.0.0.1:9999", "jp_test_456")
+        assertNotNull(wrongPortLoopback)
+        assertFalse(PairingInputParser.isLoopbackPairing(wrongPortLoopback!!))
+        assertFalse(PairingInputParser.isSilentAutoPairAllowed(wrongPortLoopback, explicitAutoPair = false))
+        assertTrue(PairingInputParser.isSilentAutoPairAllowed(wrongPortLoopback, explicitAutoPair = true))
+
+        val lanUri = "persona://pair?url=http%3A%2F%2F$lanHost%3A18660&token=jp_test_123&hub=hub-lan&fp=$validPin&tls=18662"
+        val parsedLan = PairingInputParser.parse(lanUri)
+        assertNotNull(parsedLan)
+        assertFalse(PairingInputParser.isLoopbackPairing(parsedLan!!))
+        // Non-loopback hubs must NEVER bypass confirmation even if an external intent sets EXTRA_AUTO_PAIR=true.
+        assertFalse(PairingInputParser.isSilentAutoPairAllowed(parsedLan, explicitAutoPair = true))
+
+        val remoteUri = "persona://pair?url=https%3A%2F%2Fhub.example.com%3A18662&token=jp_remote_123&hub=hub-rem&fp=$validPin"
+        val parsedRemote = PairingInputParser.parse(remoteUri)
+        assertNotNull(parsedRemote)
+        assertFalse(PairingInputParser.isSilentAutoPairAllowed(parsedRemote!!, explicitAutoPair = true))
+        assertTrue(PairingInputParser.isSilentAutoPairAllowed(parsedLoopback, explicitAutoPair = false))
+
+        val stored = SecureHubStore.StoredHub(
+            hubId = "hub-local",
+            address = "http://127.0.0.1:18660",
+            token = "jd_secret_device_token",
+            fingerprint = validPin,
+            deviceId = "dev_123",
+        )
+        assertFalse(stored.toString().contains("jd_secret_device_token"))
+
+        val rewritten = PairingInputParser.rewriteToLoopback(lanUri)
+        assertNotNull(rewritten)
+        val parsedRewritten = PairingInputParser.parse(rewritten!!)
+        assertNotNull(parsedRewritten)
+        assertTrue(PairingInputParser.isLoopbackPairing(parsedRewritten!!))
+        assertEquals("https://127.0.0.1:18662", parsedRewritten.url)
+        assertTrue("http://127.0.0.1:18660" in parsedRewritten.alternates)
+        assertTrue("https://$lanHost:18662" in parsedRewritten.alternates)
+        assertFalse("http://$lanHost:18660" in parsedRewritten.alternates)
+        assertNull(PairingInputParser.rewriteToLoopback("https://example.com/not-a-pair-uri"))
+
+        // OPAQUE HTTPS hub address validation rejects cleartext HTTP, octal IPv4, and query/userinfo injection.
+        assertNotNull(SpaceProPasswordLogin.normalizeHttpsHubAddress("https://hub.example.com"))
+        assertNull(SpaceProPasswordLogin.normalizeHttpsHubAddress("http://127.0.0.1:18660"))
+        assertNull(SpaceProPasswordLogin.normalizeHttpsHubAddress("https://010.0.0.1"))
+        assertNull(SpaceProPasswordLogin.normalizeHttpsHubAddress("https://user:pass@hub.example.com"))
+        assertNull(SpaceProPasswordLogin.normalizeHttpsHubAddress("https://hub.example.com?x=1"))
+    }
+
+    @Test
+    fun voiceRmsMathComputesRealPcmEnvelopeAndControllerHasNoBooleanStub() {
+        val silence = ShortArray(320) { 0 }
+        assertEquals(0f, VoiceRmsMath.computeNormalizedRms(silence, silence.size), 0.001f)
+        assertFalse(VoiceRmsMath.isSpeechEnergy(0f))
+
+        val quietSpeech = ShortArray(320) { idx -> if (idx % 2 == 0) 900 else -900 }
+        val quietRms = VoiceRmsMath.computeNormalizedRms(quietSpeech, quietSpeech.size)
+        assertTrue("expected quiet speech in (0.2, 0.8), got $quietRms", quietRms in 0.2f..0.8f)
+        assertTrue(VoiceRmsMath.isSpeechEnergy(quietRms))
+
+        val loudSpeech = ShortArray(320) { idx -> if (idx % 2 == 0) 18_000 else -18_000 }
+        val loudRms = VoiceRmsMath.computeNormalizedRms(loudSpeech, loudSpeech.size)
+        assertTrue("expected loud speech > quiet speech ($loudRms vs $quietRms)", loudRms > quietRms)
+        assertTrue(loudRms <= 1f)
+
+        val attackStep = VoiceRmsMath.smoothEnvelope(0f, 1f)
+        val releaseStep = VoiceRmsMath.smoothEnvelope(1f, 0f)
+        assertTrue("attack should rise faster than release decays", attackStep > (1f - releaseStep))
+
+        val bands = VoiceRmsMath.pushWaveformBand(emptyList(), 0.72f)
+        assertEquals(VoiceRmsMath.WAVEFORM_BAND_COUNT, bands.size)
+        assertEquals(0.72f, bands.last(), 0.001f)
+
+        assertEquals("hello world", VoiceRmsMath.appendTranscript("hello", "world"))
+        assertEquals("hello world", VoiceRmsMath.appendTranscript("hello world", "world"))
+
+        // Calling toggleVoiceListening() without Android RECORD_AUDIO permission must NOT flip voiceListening to true.
+        val controller = SpatialAppController()
+        controller.toggleVoiceListening()
+        assertFalse(controller.state.value.voiceListening)
+        assertEquals(VoiceCaptureStatus.PermissionRequired, controller.state.value.voiceState.status)
+        assertTrue(controller.state.value.voiceState.permissionRequired)
+    }
+
+    @Test
+    fun hubWebAccessPrefersLoopbackHttpForWebViewAndRedactsBearerTokens() {
+        val validPin = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(MessageDigest.getInstance("SHA-256").digest("web-spki".toByteArray()))
+        val loopbackWeb = SpatialAppController.resolveHubWebAccess(
+            liveUrl = "https://127.0.0.1:18662",
+            allAllowedUrls = listOf("https://127.0.0.1:18662", "http://127.0.0.1:18660"),
+            token = "jd_secret_live_token",
+            fingerprint = validPin,
+            systemOrigins = emptySet(),
+        )
+        assertNotNull(loopbackWeb)
+        assertEquals("http://127.0.0.1:18660", loopbackWeb!!.hubUrl)
+        assertTrue(loopbackWeb.loopbackPreferred)
+        assertTrue(loopbackWeb.systemTrusted)
+        assertFalse(loopbackWeb.toString().contains("jd_secret_live_token"))
+
+        for (dest in HubWebDestination.entries) {
+            val built = SpatialAppController.buildAuthenticatedWebUrl(loopbackWeb, dest.routePath)
+            assertNotNull("destination ${dest.name} must build valid URL", built)
+            assertTrue(built!!.startsWith("http://127.0.0.1:18660${dest.routePath}"))
+            assertTrue(built.contains("#token=jd_secret_live_token"))
+            assertFalse(built.substringBefore('#').contains("jd_secret"))
+        }
+        assertNull(SpatialAppController.buildAuthenticatedWebUrl(loopbackWeb, "//evil.example.com/steal"))
+        assertNull(SpatialAppController.buildAuthenticatedWebUrl(loopbackWeb, "https://evil.example.com"))
+
+        val remoteWeb = SpatialAppController.resolveHubWebAccess(
+            liveUrl = "https://hub.example.com:18662",
+            allAllowedUrls = listOf("https://hub.example.com:18662"),
+            token = "jd_remote_token",
+            fingerprint = validPin,
+            systemOrigins = emptySet(),
+        )
+        assertNotNull(remoteWeb)
+        assertEquals("https://hub.example.com:18662", remoteWeb!!.hubUrl)
+        assertEquals(validPin, remoteWeb.hubFingerprint)
+        assertFalse(remoteWeb.systemTrusted)
+
+        val prioritized = SpatialAppController.prioritizeLoopbackUrls(
+            listOf("https://hub.example.com:18662", "http://127.0.0.1:18660", "https://127.0.0.1:18662"),
+        )
+        assertEquals(
+            listOf("http://127.0.0.1:18660", "https://127.0.0.1:18662", "https://hub.example.com:18662"),
+            prioritized,
+        )
+    }
+
+    @Test
+    fun hubParityParsersAndAgentTreeGroupByComputerRepoAndWorktree() {
+        val health = SpatialAppController.parseLocalHealthPayload(
+            endpoint = "http://127.0.0.1:18660",
+            bodyText = """{"ok":true,"hub_id":"hub-mac","hub_name":"Studio Mac","version":"0.9.1","tls_port":18662}""",
+        )
+        assertTrue(health.detected)
+        assertEquals("hub-mac", health.hubId)
+        assertEquals("Studio Mac", health.hubName)
+        assertEquals(18662, health.tlsPort)
+
+        val inboxJson = JsonCodec.parseToJsonElement(
+            """{"items":[{"id":"in1","title":"PR review","summary":"Check build","source":"lark","unread":true,"done":false},{"id":"in2","title":"Done note","done":true}]}""",
+        ).jsonObject
+        val inbox = SpatialAppController.parseInboxItems(inboxJson)
+        assertEquals(2, inbox.size)
+        assertEquals("PR review", inbox[0].title)
+        assertFalse(inbox[0].done)
+        assertTrue(inbox[1].done)
+
+        val dirJson = JsonCodec.parseToJsonElement(
+            """{"directions":[{"id":"d1","name":"Space Pro","running":true,"counts":{"needs_you":2,"working":3},"tasks":[{"id":"t1"},{"id":"t2"}]}]}""",
+        ).jsonObject
+        val dirs = SpatialAppController.parseDirectionSummaries(dirJson)
+        assertEquals(1, dirs.size)
+        assertEquals("Space Pro", dirs[0].name)
+        assertEquals(2, dirs[0].needsYouCount)
+        assertEquals(2, dirs[0].totalTasks)
+
+        val usage = SpatialAppController.summarizeTokenUsage(
+            days = listOf(
+                UsageDay(date = "2026-12-01", input = 1_000, output = 500, requests = 4),
+                UsageDay(date = "2026-12-02", input = 2_000, output = 1_000, requests = 6),
+            ),
+            activeWindowsCount = 2,
+        )
+        assertEquals(3_000L, usage.todayTokens)
+        assertEquals(4_500L, usage.last7DaysTokens)
+        assertEquals(6, usage.todayRequests)
+        assertEquals(2, usage.activeWindowsCount)
+
+        val machine = Machine(id = "mac-studio", name = "Studio Mac", online = true)
+        val assistantSession = Session(machineId = "mac-studio", sessionId = "assist-1", assistant = true, title = "Main")
+        val agentSession = Session(
+            machineId = "mac-studio",
+            sessionId = "claude-1",
+            assistant = false,
+            agent = "claude",
+            title = "Fix auto-pair",
+            cwd = "/workspace/persona",
+            repoRoot = "/workspace/persona",
+            worktree = "/workspace/persona",
+            branch = "fix/spacepro-host-pairing-hardening",
+            state = "needs_you",
+        )
+        val state = SpatialUiState(
+            machines = listOf(machine),
+            sessions = listOf(assistantSession, agentSession),
+            pendingInteractions = listOf(
+                Interaction(id = "ix-a", machineId = "mac-studio", sessionId = "assist-1", kind = "question", createdAt = "2026-12-03T01:00:00Z"),
+                Interaction(id = "ix-b", machineId = "mac-studio", sessionId = "claude-1", kind = "permission", createdAt = "2026-12-03T01:05:00Z"),
+            ),
+        )
+        assertEquals(1, state.assistantNeedsYouCount)
+        assertEquals(1, state.agentNeedsYouCount)
+        assertEquals(2, state.needsYouCount)
+        assertEquals(1, state.agentTree.size)
+        val tree = state.agentTree.first()
+        assertEquals("Studio Mac", tree.machineName)
+        assertEquals(1, tree.needsYouCount)
+        assertEquals("persona", tree.repos.first().repoLabel)
+        assertEquals("persona (fix/spacepro-host-pairing-hardening)", tree.repos.first().worktrees.first().worktreeLabel)
+        assertEquals(listOf(agentSession), tree.repos.first().worktrees.first().sessions)
+
+        assertEquals("agy", SpatialAppController.normalizeQuickAgentId("Antigravity"))
+        assertEquals("codex", SpatialAppController.normalizeQuickAgentId("codex-cli"))
+        assertEquals("claude", SpatialAppController.normalizeQuickAgentId("claude-code"))
+
+        val backController = SpatialAppController()
+        backController.seedTestStateForTest(
+            SpatialUiState(
+                settingsOpen = true,
+                activeWebDestination = HubWebDestination.Knowledge,
+                subwindowMode = SubwindowMode.PicoHooks,
+            ),
+        )
+        assertTrue(backController.handleBackNavigation())
+        assertEquals(SubwindowMode.None, backController.state.value.subwindowMode)
+        assertTrue(backController.handleBackNavigation())
+        assertFalse(backController.state.value.settingsOpen)
+        assertTrue(backController.handleBackNavigation())
+        assertNull(backController.state.value.activeWebDestination)
+        assertFalse(backController.handleBackNavigation())
+    }
+
+    @Test
+    fun localizedErrorAndCoreTextSanitizationNeverLeaksJavaClassNames() {
+        assertEquals("core_err_start_rejected", SpatialAppController.formatCoreText(CoreText.of(CoreText.Key.StartRejected), "zh-Hans"))
+        assertEquals("core_err_start_rejected", SpatialAppController.formatCoreText(CoreText.of(CoreText.Key.StartRejected), "ja"))
+        assertEquals("core_err_start_rejected", SpatialAppController.formatCoreText(CoreText.of(CoreText.Key.StartRejected), "en"))
+        assertEquals("Custom hub refusal", SpatialAppController.formatCoreText(CoreText.plain("Custom hub refusal"), "zh-Hans"))
+
+        // Canonical pairing codes are preserved verbatim for UI localizedPairingError() lookup.
+        assertEquals("password_login_disabled", SpatialAppController.formatPairingFailure(IllegalStateException("password_login_disabled"), "zh-Hans"))
+        assertEquals("invalid_https_address", SpatialAppController.formatPairingFailure(IllegalStateException("invalid_https_address"), "ja"))
+
+        // Raw network / JVM exceptions map to canonical hub_err_* / core_err_* codes resolved from strings.xml.
+        val zhConnect = SpatialAppController.formatPairingFailure(ConnectException("failed to connect to /127.0.0.1:18660"), "zh-Hans")
+        assertEquals("hub_err_connection_refused", zhConnect)
+        assertFalse(zhConnect.contains("ConnectException"))
+
+        assertEquals("hub_err_timeout", SpatialAppController.formatUserFacingError(SocketTimeoutException(), "zh-Hans"))
+        assertEquals("hub_err_certificate_mismatch", SpatialAppController.formatUserFacingError(HubFailure(HubError.CertificateMismatch), "ja"))
+        assertEquals("hub_err_pairing_expired", SpatialAppController.formatUserFacingError(HubFailure(HubError.PairingExpired), "zh-Hans"))
+
+        // Hub-localized plain-language userMessage is passed through verbatim.
+        val hubLocalized = SpatialAppController.formatUserFacingError(
+            HubFailure(HubError.Server, userMessage = "Workstation offline — wake it to continue"),
+            "zh-Hans",
+        )
+        assertEquals("Workstation offline — wake it to continue", hubLocalized)
+
+        assertEquals("hub_err_transport", SpatialAppController.formatUserFacingError(RuntimeException(), "zh-Hans"))
+        assertEquals("hub_err_server", SpatialAppController.formatUserFacingError(IllegalStateException("http_503"), "zh-Hans"))
+        assertEquals(
+            "core_err_api_rate_limited",
+            SpatialAppController.formatUserFacingError(
+                CoreTextException(CoreText.of(CoreText.Key.ApiRateLimited)),
+                "zh-Hans",
+            ),
+        )
     }
 }

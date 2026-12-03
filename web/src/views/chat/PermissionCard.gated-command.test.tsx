@@ -2,7 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { t } from "../../i18n";
+import { initI18n, t } from "../../i18n";
+import { interactionAsk } from "../../lib/inbox";
 import type { Interaction } from "../../lib/types";
 import { PermissionBody, PermissionCard } from "./PermissionCard";
 
@@ -32,6 +33,25 @@ afterEach(() => {
 });
 
 describe("gated command permission card", () => {
+  it.each([
+    ["en", "Write operation"],
+    ["zh-Hans", "写操作"],
+    ["ja", "書き込み操作"],
+  ])("describes a pending write without claiming approval in %s", async (language, label) => {
+    await initI18n(language);
+    try {
+      const ix: Interaction = {
+        ...base,
+        gated_command: { risk: "write", references: ["lark-cli docs +update"], line_count: 1 },
+      };
+      act(() => root.render(<PermissionBody ix={ix} />));
+      expect(host.querySelector("[data-gated-risk]")?.textContent).toBe(label);
+      expect(interactionAsk(ix)).toBe(`${label} · lark-cli docs +update`);
+    } finally {
+      await initI18n("zh-Hans");
+    }
+  });
+
   it.each([
     { risk: "read", command: "lark-cli auth status", label: "lib-inbox.gated_read" },
     { risk: "write", command: "lark-cli im +messages-send", label: "lib-inbox.gated_write" },

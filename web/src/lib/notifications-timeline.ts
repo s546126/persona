@@ -92,12 +92,55 @@ export interface UnifiedNotificationItem {
   interactionKind?: "permission" | "question";
   runStatus?: "ok" | "failed" | "skipped";
   held?: boolean;
+  heldReason?: string;
   outcomeKind?: UnifiedNotificationOutcomeKind;
   outcomeText?: string;
   primaryLink?: UnifiedNotificationLink;
   secondaryLink?: UnifiedNotificationLink;
   ackId?: string;
   canAck?: boolean;
+}
+
+export type HeldReasonKey =
+  | "held_reason_not_owner_action"
+  | "held_reason_quote_unverified"
+  | "held_reason_quote_used"
+  | "held_reason_briefing"
+  | "held_reason_silent"
+  | "held_reason_dedup_12h"
+  | "held_reason_fragment_batch"
+  | "held_reason_immersive"
+  | "held_reason_quiet"
+  | "held_reason_deep_deferred"
+  | "held_reason_generic";
+
+/** Maps a held notification's wire held_reason to a localized plain-language notifications.* key. */
+export function notificationHeldReasonKey(held: boolean | undefined, reason: string | undefined): HeldReasonKey | undefined {
+  if (!held) return undefined;
+  switch (reason?.trim()) {
+    case "decision_gate_not_owner_action":
+      return "held_reason_not_owner_action";
+    case "decision_gate_quote_unverified":
+      return "held_reason_quote_unverified";
+    case "decision_gate_quote_used":
+      return "held_reason_quote_used";
+    case "ln_p1_held":
+      return "held_reason_briefing";
+    case "ln_p2_silent":
+      return "held_reason_silent";
+    case "ln_dedup_12h":
+      return "held_reason_dedup_12h";
+    case "attn_fragment_batch":
+      return "held_reason_fragment_batch";
+    case "attn_immersive_held":
+      return "held_reason_immersive";
+    case "attn_quiet_held":
+      return "held_reason_quiet";
+    case "attn_deep_deferred":
+      return "held_reason_deep_deferred";
+    default:
+      return "held_reason_generic";
+  }
 }
 
 export interface UnifiedNotificationCounts {
@@ -473,6 +516,7 @@ export function buildUnifiedNotifications(input: BuildUnifiedNotificationsInput)
       sourceLabel,
       runStatus: normalizeRunStatus(rec.run_status),
       held: Boolean(rec.held),
+      heldReason: rec.held ? rec.held_reason?.trim() || undefined : undefined,
       outcomeKind: handled ? "handled" : undefined,
       primaryLink: sessionLink ?? todoLink,
       secondaryLink: sessionLink && todoLink ? todoLink : undefined,

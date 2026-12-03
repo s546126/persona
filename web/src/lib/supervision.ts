@@ -140,7 +140,7 @@ export interface CriterionStatus {
 /** An independent reviewer's run over a supervised task's change: its state, counts and report. */
 export interface AutoReview {
   id: string;
-  state: "running" | "clean" | "blocking" | "failed" | "cancelled";
+  state: "running" | "clean" | "blocking" | "skipped" | "failed" | "cancelled";
   round?: number;
   count?: number;
   blocking?: number;

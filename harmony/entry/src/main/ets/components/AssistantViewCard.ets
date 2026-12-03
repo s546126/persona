@@ -1,6 +1,7 @@
 import { IconActions } from '../design/IconActions';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
+import type { AssistantActionDisplayEntry } from '../core/ExtensionPresentation';
 import { ClientModel } from '../models/ClientModel';
 import { AssistantFeedModel } from '../models/AssistantFeed';
 import { AssistantViewModel } from '../models/AssistantView';
@@ -161,6 +162,21 @@ export struct AssistantViewCard {
           .minFontScale(Tokens.typeMinScale('secondary'))
           .maxFontScale(Tokens.typeMaxScale('secondary'))
           .fontColor($r('sys.color.font_secondary')).width('100%')
+        if (this.presentation.actionRecordText) Text(this.presentation.actionRecordText)
+          .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor(Colors.ink).width('100%')
+          .copyOption(CopyOptions.LocalDevice)
+        if (this.presentation.actionRecordEntries.length > 0) Column({ space: Tokens.fine }) {
+          ForEach(this.presentation.actionRecordEntries, (entry: AssistantActionDisplayEntry) => {
+            Text(entry.label + ': ' + entry.value)
+              .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('secondary'))
+              .maxFontScale(Tokens.typeMaxScale('secondary'))
+              .fontColor($r('sys.color.font_secondary')).width('100%')
+          }, (entry: AssistantActionDisplayEntry) => entry.label + ':' + entry.value)
+        }.width('100%').alignItems(HorizontalAlign.Start)
         if (this.presentation.actionError) Text(tr('assistant_view_submit_failed'))
           .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('secondary'))

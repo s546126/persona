@@ -37,6 +37,7 @@ registerHooks({
     if (specifier === '../platform/LocalStore') return { url: 'parity-stub:local-store', shortCircuit: true };
     if (specifier === './MutationStore') return { url: 'parity-stub:mutation-store', shortCircuit: true };
     if (specifier === '@kit.ArkTS') return { url: 'parity-stub:arkts', shortCircuit: true };
+    if (specifier === '../core/DemoRichMediaFixtures') return { url: new URL('../core/DemoRichMediaFixtures.ts', context.parentURL).href, shortCircuit: true };
     if (specifier === './ClientModel' && context.parentURL?.endsWith('/TodoWorkspace.ets')) {
       return { url: 'parity-stub:client', shortCircuit: true };
     }

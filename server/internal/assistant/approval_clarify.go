@@ -12,6 +12,7 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -21,6 +22,7 @@ import (
 // operation.
 type preparedApproval struct {
 	op           approvalops.Operation
+	durable      *approvalops.Durable // non-nil once persisted in prepared_approvals (#21461)
 	caller       context.Context
 	outcome      approvalops.Outcome
 	result       proto.Resolution
@@ -38,6 +40,7 @@ type preparedApproval struct {
 
 	decisionTimer    *time.Timer
 	pauseTimer       *time.Timer
+	staleTimer       *time.Timer
 	decisionGen      uint64    // bumped whenever decisionTimer is stopped or replaced
 	decisionDeadline time.Time // current effective decision deadline while not paused
 	remaining        time.Duration
@@ -91,6 +94,8 @@ var (
 	approvalInitialWait = 75 * time.Second
 	// approvalWaitingWindow is how long a prepared card stays pending after the original tool call returned unanswered.
 	approvalWaitingWindow = 24 * time.Hour
+	// approvalStaleNoticeAfter is how old a drafted prepared approval card must be before showing its drafted-age notice.
+	approvalStaleNoticeAfter = time.Hour
 )
 
 // waitPreparedCard registers an authoritative prepared approval. The original
@@ -187,7 +192,7 @@ func (s *Service) awaitPrepared(ctx context.Context, p *pending, auxiliary bool)
 		s.fleet.mu.Lock()
 		settled := p.claimed || p.prepared.terminal
 		orphaned := false
-		if !settled && !auxiliary && p.ix.Resumable && s.fleet.interactions[p.ix.ID] == p {
+		if !settled && !auxiliary && p.ix.Resumable && p.prepared.durable == nil && s.fleet.interactions[p.ix.ID] == p {
 			orphaned = s.orphanLocked(p)
 		}
 		s.fleet.mu.Unlock()
@@ -275,7 +280,7 @@ func (s *Service) expirePreparedGen(p *pending, gen uint64) {
 		return
 	}
 	orphaned := false
-	if p.ix.Resumable && !a.clarified && !p.claimed &&
+	if p.ix.Resumable && a.durable == nil && !a.clarified && !p.claimed &&
 		s.fleet.interactions[p.ix.ID] == p && a.caller.Err() != nil {
 		// The disconnect and initial-wait callbacks can race. Start the same
 		// reconnect grace here when the caller has gone but awaitPrepared has not
@@ -312,7 +317,10 @@ func (s *Service) detachPreparedGen(p *pending, gen uint64, expireOnError bool) 
 	// between rounds. Let its detachable card expire at the initial window instead
 	// of retaining a needs-you session that makes every later round skip as busy.
 	// Classification reads settings and the schedule book, so it runs without mu.
-	if p.ix.Detachable && s.dispatchConversationClass(context.Background(), p.ix.MachineID, p.ix.SessionID) == dispatchClassScheduled {
+	s.fleet.mu.Lock()
+	detachable, machineID, sessionID := p.ix.Detachable, p.ix.MachineID, p.ix.SessionID
+	s.fleet.mu.Unlock()
+	if detachable && s.dispatchConversationClass(context.Background(), machineID, sessionID) == dispatchClassScheduled {
 		return false
 	}
 	for {
@@ -332,16 +340,20 @@ func (s *Service) detachPreparedGen(p *pending, gen uint64, expireOnError bool) 
 		attempt := &clarifyAttempt{done: make(chan struct{}), first: true}
 		a.attempt = attempt
 		ix := p.ix
+		hasDurable := a.durable != nil
 		s.fleet.mu.Unlock()
 
 		deadline := time.Now().Add(approvalWaitingWindow).UTC()
 		var waitingUntil time.Time
-		if ix.Detachable && ix.Resumable {
+		if ix.Resumable && (ix.Detachable || hasDurable) {
 			waitingUntil = deadline
 		}
 		err := s.startApprovalJournal(context.Background(), ix, waitingUntil)
 		if err == nil {
 			err = s.updateInteractionDeadline(context.Background(), ix.ID, ix.CreatedAt, deadline)
+			if err == nil && hasDurable {
+				err = s.updatePreparedApprovalExpiry(context.Background(), p, deadline)
+			}
 			if err != nil {
 				// approvalJournalStarted succeeded, so balance its new entry before
 				// this card expires. A failed start already removed that entry.
@@ -386,6 +398,7 @@ func (s *Service) detachPreparedGen(p *pending, gen uint64, expireOnError bool) 
 		a.decisionGen++
 		nextGen := a.decisionGen
 		a.decisionTimer = time.AfterFunc(approvalWaitingWindow, func() { s.expirePreparedGen(p, nextGen) })
+		s.armPreparedStaleTimerLocked(p)
 		s.fleet.mu.Unlock()
 		s.show(ix) // the apps keep the card, with its new deadline
 		s.armPendingReminder(ix)
@@ -394,11 +407,116 @@ func (s *Service) detachPreparedGen(p *pending, gen uint64, expireOnError bool) 
 	}
 }
 
+func stopPreparedTimersLocked(a *preparedApproval) {
+	if a == nil {
+		return
+	}
+	if a.decisionTimer != nil {
+		a.decisionTimer.Stop()
+		a.decisionTimer = nil
+	}
+	if a.pauseTimer != nil {
+		a.pauseTimer.Stop()
+		a.pauseTimer = nil
+	}
+	if a.staleTimer != nil {
+		a.staleTimer.Stop()
+		a.staleTimer = nil
+	}
+}
+
+// armPreparedStaleTimerLocked schedules a silent card refresh at the next whole-hour mark
+// after CreatedAt (starting at approvalStaleNoticeAfter) so live clients and the hub's cached
+// pending card show an up-to-date "Drafted X hours ago" notice without sending a second push.
+func (s *Service) armPreparedStaleTimerLocked(p *pending) {
+	if p == nil || p.prepared == nil {
+		return
+	}
+	a := p.prepared
+	if a.staleTimer != nil {
+		a.staleTimer.Stop()
+		a.staleTimer = nil
+	}
+	if a.terminal || p.claimed || p.ix.CreatedAt.IsZero() || p.ix.Secret || approvalStaleNoticeAfter <= 0 {
+		return
+	}
+	now := time.Now()
+	age := now.Sub(p.ix.CreatedAt)
+	var fireAt time.Time
+	if age < approvalStaleNoticeAfter {
+		fireAt = p.ix.CreatedAt.Add(approvalStaleNoticeAfter)
+	} else {
+		nextHours := int(age/time.Hour) + 1
+		fireAt = p.ix.CreatedAt.Add(time.Duration(nextHours) * time.Hour)
+	}
+	if !a.paused && !persistentOwnerProposal(p.ix) && !a.decisionDeadline.IsZero() && !fireAt.Before(a.decisionDeadline) {
+		return
+	}
+	a.staleTimer = time.AfterFunc(max(0, fireAt.Sub(now)), func() {
+		s.refreshPreparedStaleness(p)
+	})
+}
+
+func (s *Service) refreshPreparedStaleness(p *pending) {
+	if p == nil {
+		return
+	}
+	s.fleet.mu.Lock()
+	a := p.prepared
+	if a == nil || a.terminal || p.claimed || s.fleet.interactions[p.ix.ID] != p {
+		s.fleet.mu.Unlock()
+		return
+	}
+	ix := p.displayInteraction()
+	s.armPreparedStaleTimerLocked(p)
+	s.fleet.mu.Unlock()
+	s.show(ix)
+}
+
+func approvalDraftAgeNotice(lang i18n.Lang, createdAt, now time.Time) string {
+	if createdAt.IsZero() || approvalStaleNoticeAfter <= 0 {
+		return ""
+	}
+	age := now.Sub(createdAt)
+	if age < approvalStaleNoticeAfter {
+		return ""
+	}
+	hours := max(1, int(age/time.Hour))
+	return i18n.T(lang, "assistant-outbound.drafted_hours_ago", i18n.Args{"count": hours})
+}
+
+func applyPreparedStalenessNotice(ix proto.Interaction, lang i18n.Lang, now time.Time) proto.Interaction {
+	notice := approvalDraftAgeNotice(lang, ix.CreatedAt, now)
+	if notice == "" {
+		return ix
+	}
+	if ix.Summary == "" {
+		ix.Summary = notice
+		return ix
+	}
+	if ix.Summary == notice || strings.HasPrefix(ix.Summary, notice+"\n") {
+		return ix
+	}
+	ix.Summary = notice + "\n\n" + ix.Summary
+	return ix
+}
+
+func (s *Service) withPreparedStaleness(ix proto.Interaction) proto.Interaction {
+	if ix.Kind != proto.IxPermission || !ix.CanClarify || ix.CreatedAt.IsZero() || ix.Secret {
+		return ix
+	}
+	lang := i18n.Default
+	if s != nil && s.hub != nil {
+		lang = s.lang(context.Background())
+	}
+	return applyPreparedStalenessNotice(ix, lang, time.Now())
+}
+
 // Both new questions and decisions claim this window under fleet.mu. A late
-// timer cannot extend a released command's deadline by accepting either one.
+// timer cannot extend a released card's deadline by accepting either one.
 func detachedWaitElapsedLocked(p *pending) bool {
 	a := p.prepared
-	return p.ix.Detachable && a.waiting && !a.paused && !a.decisionDeadline.After(time.Now())
+	return a != nil && a.waiting && !a.paused && !persistentOwnerProposal(p.ix) && !a.decisionDeadline.IsZero() && !a.decisionDeadline.After(time.Now())
 }
 
 type clarifyingCardKey struct{}
@@ -703,22 +821,23 @@ func (s *Service) clarifyAt(ctx context.Context, id, text, clientMsgID string, o
 		waitingUntil = a.decisionDeadline
 	}
 	a.attempt = attempt
+	ix := p.ix
 	s.fleet.mu.Unlock()
 
 	if attempt.first {
-		if err := s.approvalJournalStarted(ctx, p.ix); err != nil {
+		if err := s.approvalJournalStarted(ctx, ix); err != nil {
 			return s.finishClarifyAttempt(p, attempt, nil, err)
 		}
 	}
 
 	// Validate the exact destination before changing expiry or releasing the
 	// tool. SendParams rejects a missing/ended conversation; no main-chat fallback.
-	questionParams := map[string]any{"session_id": p.ix.SessionID, "text": text, "client_msg_id": clientMsgID}
+	questionParams := map[string]any{"session_id": ix.SessionID, "text": text, "client_msg_id": clientMsgID}
 	if token := assistantwire.ClarificationProofOf(ctx); token != "" {
 		questionParams[assistantwire.ClarificationProofParam] = token
 		questionParams[assistantwire.ClarificationInteractionParam] = id
 	}
-	params, err := s.SendParams(withClarifyingCard(ctx, id), SendParams{MachineID: p.ix.MachineID, SessionID: p.ix.SessionID, Params: questionParams, VerbatimText: true})
+	params, err := s.SendParams(withClarifyingCard(ctx, id), SendParams{MachineID: ix.MachineID, SessionID: ix.SessionID, Params: questionParams, VerbatimText: true})
 	if err != nil {
 		return s.finishClarifyAttempt(p, attempt, nil, err)
 	}
@@ -726,32 +845,32 @@ func (s *Service) clarifyAt(ctx context.Context, id, text, clientMsgID string, o
 	if origin != nil && origin.Channel == channel.Feishu {
 		// Base is captured before the owner's message, as for every channel run:
 		// the watcher must read this question's answer, not an older turn.
-		base := s.lastBase(ctx, p.ix.MachineID, p.ix.SessionID)
+		base := s.lastBase(ctx, ix.MachineID, ix.SessionID)
 		run = &channel.Run{ID: "approval-" + id + "-" + randomHex(4), Channel: channel.Feishu,
-			MachineID: p.ix.MachineID, SessionID: p.ix.SessionID, TargetKind: channel.TargetConversation,
+			MachineID: ix.MachineID, SessionID: ix.SessionID, TargetKind: channel.TargetConversation,
 			ReplyTo: origin.MessageID, Started: time.Now().UTC(), Base: base.seq, BaseHistory: base.history,
 			MsgIDs: []string{clientMsgID}, Ext: map[string]string{"clarify": id, "chat": origin.ChatID}}
 	}
 	// A clarification needs process-local turn and pause state. Clear the wait
 	// marker before sending it, and restore it after a definite rejection.
 	if !waitingUntil.IsZero() {
-		if err := s.approvalJournalStarted(ctx, p.ix); err != nil {
+		if err := s.approvalJournalStarted(ctx, ix); err != nil {
 			return s.finishClarifyAttempt(p, attempt, nil, err)
 		}
 	}
-	s.UserSpoke(ctx, SessionRef{MachineID: p.ix.MachineID, SessionID: p.ix.SessionID})
-	if p.ix.Private {
+	s.UserSpoke(ctx, SessionRef{MachineID: ix.MachineID, SessionID: ix.SessionID})
+	if ix.Private {
 		// The owner's question starts a new turn after the original Just me turn
 		// may have ended. Mark that answer turn before dispatch, not at its end.
-		s.justMeSent(p.ix.MachineID, p.ix.SessionID)
+		s.justMeSent(ix.MachineID, ix.SessionID)
 	}
 	s.fleet.mu.Lock()
 	attempt.sending = true
 	s.fleet.mu.Unlock()
-	err = s.sendOnce(ctx, p.ix.MachineID, params)
+	err = s.sendOnce(ctx, ix.MachineID, params)
 	if err != nil && !relayInDoubt(err) {
 		if !waitingUntil.IsZero() {
-			err = errors.Join(err, s.startApprovalJournal(context.Background(), p.ix, waitingUntil))
+			err = errors.Join(err, s.startApprovalJournal(context.Background(), ix, waitingUntil))
 		}
 		return s.finishClarifyAttempt(p, attempt, nil, err)
 	}
@@ -803,6 +922,7 @@ func (s *Service) finishClarifyAttempt(p *pending, attempt *clarifyAttempt, run 
 			a.channelRuns[run.ID] = true
 		}
 		tellDeadline = s.pausePreparedLocked(p)
+		s.armPreparedStaleTimerLocked(p)
 		tell = p.ix
 	} else if err == nil {
 		err = errClarifyUnavailable
@@ -816,13 +936,14 @@ func (s *Service) finishClarifyAttempt(p *pending, attempt *clarifyAttempt, run 
 		}
 	}
 	close(attempt.done)
+	ix := p.ix
 	s.fleet.mu.Unlock()
 
 	if tellDeadline {
 		s.show(tell)
 	}
 	if finalErr != nil && attempt.first {
-		s.approvalJournalAborted(context.Background(), p.ix)
+		s.approvalJournalAborted(context.Background(), ix)
 	}
 	if run != nil && finalErr == nil {
 		s.startChannelRun(run)
@@ -831,7 +952,7 @@ func (s *Service) finishClarifyAttempt(p *pending, attempt *clarifyAttempt, run 
 		close(a.release)
 	}
 	if finalErr == nil {
-		s.detachPendingApprovalsOnOwnerMessage(p.ix.MachineID, p.ix.SessionID)
+		s.detachPendingApprovalsOnOwnerMessage(ix.MachineID, ix.SessionID)
 	}
 	return finalErr
 }

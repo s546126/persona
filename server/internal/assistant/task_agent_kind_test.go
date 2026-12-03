@@ -207,7 +207,7 @@ func TestTaskSpawnAgentKindComesFromChildStart(t *testing.T) {
 // supervisedAgentKindReview starts an independent reviewer whose node answer reports codex.
 func supervisedAgentKindReview(t *testing.T, st Store) (*Service, *fakeHub, Todo) {
 	t.Helper()
-	s, f, todo := newSupervisedServiceOn(t, st)
+	s, f, todo, _ := autoReviewTask(t, st)
 	f.mu.Lock()
 	f.hello.Agents.Review = assistantwire.ReviewConfig{Launcher: "codex-review", Model: "review-model"}
 	f.startReply = func(params map[string]any, sess *proto.Session) *proto.StartInstead {
@@ -217,9 +217,8 @@ func supervisedAgentKindReview(t *testing.T, st Store) (*Service, *fakeHub, Todo
 		return nil
 	}
 	f.mu.Unlock()
-	withReviewNode(f, &reviewNode{change: reviewChangeOf()})
-	agentTurn(s, f, proto.StatusWorking, "", 0)
-	agentTurn(s, f, proto.StatusDone, "修好了", 0)
+	reviewWorkerTurn(s, f, proto.StatusWorking, "")
+	reviewWorkerTurn(s, f, proto.StatusDone, "修好了")
 	waitFor(t, "the reviewer's todo link", func() bool {
 		run := autoReviewOf(s, todo.ID)
 		if run.SessionID == "" {

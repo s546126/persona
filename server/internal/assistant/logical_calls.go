@@ -47,23 +47,103 @@ func logicalRefusal(ctx context.Context, code string) error {
 // (logicalSwitchingRefusal), so a client can say so instead of a generic "busy".
 const logicalSwitchingReason = "switching"
 
-// logicalSwitchUnderWay: machine's conversation id is a logical conversation whose switch has not activated yet.
-func (s *Service) logicalSwitchUnderWay(ctx context.Context, machine, id string) bool {
+// logicalSwitchInFlight loads the logical conversation once and returns it while its switch has not activated yet.
+// It returns nil when the store holds no logical conversation, the row is missing or deleted, it has no switch, or
+// its switch is already active.
+func (s *Service) logicalSwitchInFlight(ctx context.Context, machine, id string) *db.LogicalConversation {
 	st, ok := s.store().(logicalConversationStore)
 	if !ok {
-		return false
+		return nil
 	}
 	c, err := st.LogicalConversation(ctx, machine, id)
-	return err == nil && c != nil && !c.Deleted && c.Switch != nil && c.Switch.Phase != "active"
+	if err != nil || c == nil || c.Deleted || c.Switch == nil || c.Switch.Phase == "active" {
+		return nil
+	}
+	return c
+}
+
+// logicalSwitchUnderWay: machine's conversation id is a logical conversation whose switch has not activated yet.
+func (s *Service) logicalSwitchUnderWay(ctx context.Context, machine, id string) bool {
+	return s.logicalSwitchInFlight(ctx, machine, id) != nil
+}
+
+// logicalSwitchRefusalNow is the clock a switching refusal reads; it is a variable so deterministic tests can pin
+// it instead of sleeping.
+var logicalSwitchRefusalNow = time.Now
+
+// logicalSwitchRefusalTarget is the optional target block of a switching refusal: only the fields the requested
+// switch named. Every field omits itself when empty, and the block is absent entirely when none of them is set.
+type logicalSwitchRefusalTarget struct {
+	Launcher string `json:"launcher,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Runtime  string `json:"runtime,omitempty"`
+	Channel  string `json:"channel,omitempty"`
+}
+
+// logicalSwitchRefusalTargetFrom parses either a regular switch request or a direction-clear envelope for its
+// requested target. An unreadable request never fails the refusal: its target is simply omitted.
+func logicalSwitchRefusalTargetFrom(raw json.RawMessage) *logicalSwitchRefusalTarget {
+	if len(raw) == 0 {
+		return nil
+	}
+	var p logicalSwitchRequest
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil
+	}
+	var clear directionClearOperation
+	if err := json.Unmarshal(raw, &clear); err != nil {
+		return nil
+	}
+	if clear.Clear != nil {
+		p = clear.Clear.Target
+	}
+	if p.Launcher == "" && p.Model == "" && p.Runtime == "" && p.Channel == "" {
+		return nil
+	}
+	return &logicalSwitchRefusalTarget{Launcher: p.Launcher, Model: p.Model, Runtime: p.Runtime, Channel: p.Channel}
 }
 
 // logicalSwitchingRefusal refuses a send that could not even be queued because its conversation's switch held it at
 // that moment. It stays a busy refusal (409, code busy: the hub keeps the owner's message and sends it once the
 // conversation takes messages again), says plainly why, and marks itself retryable: nothing went in, and the same
-// message can go again. A switch that never finishes is rolled back within logicalSwitchPrepareLimit.
-func logicalSwitchingRefusal(ctx context.Context) error {
+// message can go again. A switch that never finishes is rolled back within logicalSwitchPrepareLimit. When the
+// in-flight switch is known, its operation id, phase, preparation deadline and requested target are added as
+// optional read-only fields so a client can render progress and poll the operation; with no switch (c == nil) the
+// body is the original minimum, byte for byte.
+func logicalSwitchingRefusal(ctx context.Context, c *db.LogicalConversation) error {
+	data := map[string]any{
+		"delivered": "none",
+		"reason":    logicalSwitchingReason,
+		"retryable": true,
+	}
+	if c != nil && c.Switch != nil {
+		sw := c.Switch
+		if sw.OperationID != "" {
+			data["operation_id"] = sw.OperationID
+		}
+		if sw.Phase != "" {
+			data["phase"] = sw.Phase
+		}
+		if !sw.CreatedAt.IsZero() && (sw.Phase == "preparing" || sw.Phase == "prepared" || sw.Phase == "in_doubt") {
+			expiresAt := sw.CreatedAt.Add(logicalSwitchPrepareLimit)
+			data["expires_at"] = expiresAt.UTC().Format(time.RFC3339Nano)
+			retryAfter := expiresAt.Sub(logicalSwitchRefusalNow()).Milliseconds()
+			if retryAfter < 0 {
+				retryAfter = 0
+			}
+			data["retry_after_ms"] = retryAfter
+		}
+		if target := logicalSwitchRefusalTargetFrom(sw.Request); target != nil {
+			data["target"] = target
+		}
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		// String and number values cannot fail to marshal; keep the historical minimum body as a safe fallback.
+		raw = json.RawMessage(`{"delivered":"none","reason":"` + logicalSwitchingReason + `","retryable":true}`)
+	}
 	return &rpc.Error{Code: assistantwire.CodeConversationBusy, Message: i18n.T(i18n.From(ctx), "assistant-conversation_segments.switching"),
-		Data: json.RawMessage(`{"delivered":"none","reason":"` + logicalSwitchingReason + `","retryable":true}`)}
+		Data: raw}
 }
 
 type logicalTransportKey struct{}
@@ -260,7 +340,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 			return logicalRefusal(ctx, "busy")
 		}
 		if clearIntent(current.Switch) != nil && method == "session.interrupt" {
-			return logicalSwitchingRefusal(ctx)
+			return logicalSwitchingRefusal(ctx, current)
 		}
 		if current.Switch != nil && (method == "session.modes" || method == "session.switch" || method == "session.resume" || method == DeviceAssistantWarm) {
 			return logicalRefusal(ctx, "busy")
@@ -478,8 +558,8 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 	}
 	if errors.Is(err, db.ErrConversationEpoch) || errors.Is(err, db.ErrConversationSwitchBusy) {
 		if logicalSendMethod(method) || a2aDeliveryMethod(method) {
-			if s.logicalSwitchUnderWay(ctx, machine, id) {
-				return nil, true, logicalSwitchingRefusal(ctx)
+			if c := s.logicalSwitchInFlight(ctx, machine, id); c != nil {
+				return nil, true, logicalSwitchingRefusal(ctx, c)
 			}
 		}
 		return nil, true, logicalRefusal(ctx, "busy")
@@ -490,8 +570,8 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 		}
 		return nil, true, err
 	}
-	if method == "session.fork" {
-		// The response identifies the newly created branch, not its source.
+	if method == "session.fork" || method == DeviceAssistantAside {
+		// The response identifies the newly created branch (or side chat), not its source.
 		return out, true, nil
 	}
 	// Control replies may contain the physical session row. Only the public root

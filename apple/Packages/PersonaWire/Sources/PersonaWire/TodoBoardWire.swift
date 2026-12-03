@@ -149,14 +149,17 @@ public nonisolated struct TodoBoardEntry: Codable, Hashable, Sendable {
     public var foldedCount: Int?
     public var childSummary: TodoChildSummary?
     public var parentTitle: String?
+    /// The visible open parent in the same direction, supplied by the Task Workspace tree query.
+    public var partOf: TodoID?
 
-    public init(todoId: TodoID = TodoID(""), foldedChildIds: [TodoID]? = nil, surfacedChildIds: [TodoID]? = nil, foldedCount: Int? = nil, childSummary: TodoChildSummary? = nil, parentTitle: String? = nil) {
+    public init(todoId: TodoID = TodoID(""), foldedChildIds: [TodoID]? = nil, surfacedChildIds: [TodoID]? = nil, foldedCount: Int? = nil, childSummary: TodoChildSummary? = nil, parentTitle: String? = nil, partOf: TodoID? = nil) {
         self.todoId = todoId
         self.foldedChildIds = foldedChildIds
         self.surfacedChildIds = surfacedChildIds
         self.foldedCount = foldedCount
         self.childSummary = childSummary
         self.parentTitle = parentTitle
+        self.partOf = partOf
     }
 
     enum CodingKeys: String, CodingKey {
@@ -166,6 +169,7 @@ public nonisolated struct TodoBoardEntry: Codable, Hashable, Sendable {
         case foldedCount = "folded_count"
         case childSummary = "child_summary"
         case parentTitle = "parent_title"
+        case partOf = "part_of"
     }
 
     public init(from decoder: Decoder) throws {
@@ -176,6 +180,7 @@ public nonisolated struct TodoBoardEntry: Codable, Hashable, Sendable {
         self.foldedCount = try? c.decodeIfPresent(Int.self, forKey: .foldedCount)
         self.childSummary = try? c.decodeIfPresent(TodoChildSummary.self, forKey: .childSummary)
         self.parentTitle = try? c.decodeIfPresent(String.self, forKey: .parentTitle)
+        self.partOf = try? c.decodeIfPresent(TodoID.self, forKey: .partOf)
     }
 }
 

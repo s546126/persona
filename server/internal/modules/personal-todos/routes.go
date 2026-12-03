@@ -8,7 +8,10 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
@@ -99,6 +102,36 @@ func (s service) edit(w http.ResponseWriter, r *http.Request) {
 func (s service) delegate(w http.ResponseWriter, r *http.Request) {
 	result, err := s.port.Delegate(r.Context(), itemID(r))
 	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s service) handoffOffers(w http.ResponseWriter, r *http.Request) {
+	ctx := i18n.With(r.Context(), i18n.FromRequest(r))
+	result, err := s.port.HandoffOffers(ctx, itemID(r), r.URL.Query().Get("handoff_conversations") == "all")
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s service) handoff(w http.ResponseWriter, r *http.Request) {
+	var in modapi.PersonalTodoHandoffRequest
+	if err := decodeBody(w, r, &in); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(i18n.With(r.Context(), i18n.FromRequest(r)), 110*time.Second)
+	defer cancel()
+	result, err := s.port.Handoff(ctx, itemID(r), in)
+	if err != nil {
+		if errors.Is(err, modapi.ErrPersonalTodoDelivery) {
+			apierr.Call(w, err)
+			return
+		}
 		s.fail(w, err)
 		return
 	}

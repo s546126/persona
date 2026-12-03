@@ -618,10 +618,18 @@ Code: `node/archive.go` (`session.archive` / `session.unarchive`), `assistant/ag
 ## Questions and approvals (structured cards)
 
 Compatible terminal nodes let the manager accept one asynchronous question answer per occurrence (#18265). The
-manager holds it while the node reports a busy composer, a running command or context compaction. The node
-checks the current question and waits for the matching answer envelope in the rollout before reporting delivery.
+manager holds it when the node cannot safely deliver. During an active terminal turn, a recognized native queued-question
+pane can receive an answer without interrupting the turn (#19397). The node opens it with Shift+Left only from an
+empty composer with the explicit question shortcut, matches the single open question and its options, and rechecks
+the selected choice before submitting. Unknown layouts, multiple open questions and compaction retain the idle
+fallback. The node checks the current question and waits for the matching answer envelope in the rollout before reporting delivery.
+For joined app-server threads, a capable node sends the answer through `turn/steer` against the observed active turn,
+without `thread/queue/add`, terminal keys, a new turn, or interruption. It still requires the exact reply envelope receipt.
 The card stays visible during this wait. Only a refusal before typing is retried. An uncertain submission requires
-checking the conversation or terminal. The queue lives in the manager process.
+checking the conversation or terminal. The queue lives in the manager process. The manager projects the accepted-at time and the node's preflight wait
+reason. Web displays the reason and elapsed seconds. Its explicit **Interrupt and deliver** action signals the existing
+worker, keeping the first answer and occurrence; it never starts another answer worker. A node without this capability
+gets no interrupt action. After an interrupt or uncertain write, an unconfirmed delivery is never replayed.
 
 
 Since 2026-11-02, Codex / internal Codex-fork questions and approvals in Agents use the same question and permission cards as Claude, rather than generic "The terminal is asking you" interactions.

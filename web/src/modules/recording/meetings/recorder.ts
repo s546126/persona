@@ -19,8 +19,13 @@ import { BASE } from "../../../lib/base";
 import { setDesktopRecording } from "../../../lib/desktop-live";
 import { browserKeptSound, finishKept, RATE, sendKept, uploadBody, type FinishOutcome, type KeptMeeting, type KeptSound } from "./kept-sound";
 import { openMeetingAudio, type MeetingAudio, type MeetingSource } from "./recorder-audio";
+import {
+  DeviceMeetingController,
+  type DeviceLiveResponse, type LiveSegment, type MeetingTranscriptionMode,
+} from "./device-recorder";
 
 export type { MeetingSource } from "./recorder-audio";
+export { desktopMeetingTranscriptionSupported, type MeetingTranscriptionMode } from "./device-recorder";
 
 export type RecorderPhase = "starting" | "recording" | "paused" | "ending" | "ended" | "failed";
 
@@ -36,6 +41,8 @@ export interface Recording {
   id: string;
   title: string;
   source: MeetingSource;
+  /** Which side transcribes this meeting ("hub" by default, "device" for macOS on-device transcription). */
+  transcription?: MeetingTranscriptionMode;
   /** The shared tab's or screen's sound is recorded too. */
   shared: boolean;
   /** A tab or the screen is shared: its picture can be taken as a meeting photo. */
@@ -74,6 +81,8 @@ export interface RecorderDeps {
   socketURL: (id: string) => string;
   openSocket: (url: string) => Socket;
   upload: (id: string, body: Record<string, unknown>, opts?: { keepalive?: boolean }) => Promise<{ transcription?: string; transcription_problem?: string }>;
+  /** `POST /api/v1/recordings/{id}/live`: device-mode finalized sentences. */
+  postLive: (id: string, body: { from: number; segments: LiveSegment[] }) => Promise<DeviceLiveResponse>;
   now: () => number;
   uuid: () => string;
   setTimer: (f: () => void, ms: number) => unknown;
@@ -102,6 +111,7 @@ const browserDeps: RecorderDeps = {
   socketURL: (id) => socketURL(id),
   openSocket: (url) => new WebSocket(url) as unknown as Socket,
   upload: (id, body, opts) => api(`/recordings/${id}`, { method: "PUT", json: body, keepalive: opts?.keepalive }),
+  postLive: (id, body) => api(`/recordings/${id}/live`, { method: "POST", json: body }),
   now: () => Date.now(),
   uuid: () => crypto.randomUUID(),
   setTimer: (f, ms) => setTimeout(f, ms),
@@ -162,6 +172,7 @@ export function setRecorderDeps(d: Partial<RecorderDeps> | null): void {
 
 let audio: MeetingAudio | null = null;
 let socket: Socket | null = null;
+let deviceController: DeviceMeetingController | null = null;
 let ready = false;
 let started = "";
 let revision = 0;
@@ -396,10 +407,39 @@ function withCaption(lines: Caption[], c: Caption): Caption[] {
   return [...lines, c].slice(-200);
 }
 
-/** Starts a meeting from `source`, named `title` ("" for the hub's own name). Call it inside the click: the share is
- *  asked for before anything is awaited. Settles once it records, or with the reason it could not. */
-export async function startRecording(source: MeetingSource, title: string): Promise<void> {
+/** Starts a meeting from `source`, named `title` ("" for the hub's own name), transcribed on the hub (default) or on
+ *  this Mac (`mode === "device"`). Call it inside the click: the share is asked for before anything is awaited. */
+export async function startRecording(source: MeetingSource, title: string, mode: MeetingTranscriptionMode = "hub"): Promise<void> {
   if (current && (current.phase === "recording" || current.phase === "paused" || current.phase === "starting" || current.phase === "ending")) return;
+  deviceController?.dispose();
+  deviceController = null;
+  if (mode === "device") {
+    const controller = new DeviceMeetingController(
+      {
+        setInitial: (rec) => {
+          current = rec;
+          listeners.forEach((l) => l());
+        },
+        patch: (p) => set(p),
+        meter: (rms) => {
+          meterLevel.current = rms;
+        },
+        state: () => current,
+        guard,
+      },
+      {
+        upload: deps.upload,
+        postLive: deps.postLive,
+        now: deps.now,
+        uuid: deps.uuid,
+        setTimer: deps.setTimer,
+        clearTimer: deps.clearTimer,
+      },
+    );
+    deviceController = controller;
+    await controller.start(title);
+    return;
+  }
   const opening = deps.openAudio(source);
   const id = deps.uuid();
   current = {
@@ -450,6 +490,10 @@ export async function startRecording(source: MeetingSource, title: string): Prom
 }
 
 export function pauseRecording(on: boolean): void {
+  if (deviceController) {
+    deviceController.pause(on);
+    return;
+  }
   if (!current || (current.phase !== "recording" && current.phase !== "paused")) return;
   audio?.pause(on);
   if (on) meterLevel.current = 0;
@@ -463,6 +507,10 @@ export function grabShared(): Promise<ImageBitmap | null> {
 
 /** A bookmark at the recording's current second. */
 export function bookmark(): void {
+  if (deviceController) {
+    deviceController.bookmark();
+    return;
+  }
   if (current && (current.phase === "recording" || current.phase === "paused")) {
     set({ bookmarks: [...current.bookmarks, current.seconds] });
     const m = snapshot();
@@ -478,6 +526,10 @@ function hold(id: string) {
 
 /** Ends the meeting: the socket's end, the complete upload, and the hub writes the minutes. */
 export async function stopRecording(): Promise<void> {
+  if (deviceController) {
+    await deviceController.stop();
+    return;
+  }
   if (!current || (current.phase !== "recording" && current.phase !== "paused")) return;
   ending = true;
   guard(false);
@@ -511,9 +563,16 @@ export async function stopRecording(): Promise<void> {
   set({ phase: "ended", interim: null });
 }
 
+/** Cancels a device meeting still in its starting phase (first-run asset download / engine setup). */
+export function cancelStartingRecording(): void {
+  deviceController?.cancel();
+}
+
 /** Forgets an ended or failed recording (the page's "Start another"). */
 export function clearRecording(): void {
   if (current && (current.phase === "ended" || current.phase === "failed")) {
+    deviceController?.dispose();
+    deviceController = null;
     socket?.close();
     socket = null;
     current = null;
@@ -586,6 +645,10 @@ export function finishKeptMeetings(): Promise<void> {
  *  waits for finishKeptMeetings, and the hub waits for it too (12 hours for a meeting that never completes, against 30
  *  minutes once complete, or none when it knows of no gap: a tail it never got is none). */
 export function leaveRecording(): void {
+  if (deviceController) {
+    deviceController.leave();
+    return;
+  }
   if (!current || (current.phase !== "recording" && current.phase !== "paused")) return;
   ending = true;
   guard(false);

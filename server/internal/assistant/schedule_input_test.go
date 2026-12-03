@@ -399,8 +399,9 @@ func TestTaskInputLiteralPromptsStayLiteral(t *testing.T) {
 	if got.Code != 200 {
 		t.Fatal(got.Body.String())
 	}
-	routine, _ := json.Marshal(map[string]any{"title": "Routine", "prompt": prompt, "time": "12:00"})
-	if _, err := s.toolScheduleRoutine(t.Context(), "server", "", routine); err != nil {
+	attestScheduleOwner(t, s, "server", "source")
+	routine, _ := json.Marshal(map[string]any{"title": "Routine", "prompt": prompt, "time": "12:00", "user_requested": true})
+	if _, err := s.toolScheduleRoutine(t.Context(), "server", "source", routine); err != nil {
 		t.Fatal(err)
 	}
 	followup, _ := json.Marshal(map[string]any{"prompt": prompt, "at": "30m"})
@@ -507,12 +508,16 @@ func TestTaskInputToolPromptEditsAreLiteral(t *testing.T) {
 
 			if tool == "followup" {
 				args, _ := json.Marshal(map[string]any{"at": "30m", "prompt": rendered})
-				if _, err := s.toolScheduleFollowup(t.Context(), "server", "run", args); err != nil {
+				if _, err := withConsentApproved(t, s, func() (string, error) {
+					return s.toolScheduleFollowup(t.Context(), "server", "run", args)
+				}); err != nil {
 					t.Fatal(err)
 				}
 			} else {
 				args, _ := json.Marshal(map[string]any{"id": task.ID, "prompt": task.Prompt})
-				if _, err := s.toolScheduleRoutine(t.Context(), "server", "run", args); err != nil {
+				if _, err := withConsentApproved(t, s, func() (string, error) {
+					return s.toolScheduleRoutine(t.Context(), "server", "run", args)
+				}); err != nil {
 					t.Fatal(err)
 				}
 			}

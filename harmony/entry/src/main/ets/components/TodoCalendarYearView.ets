@@ -1,4 +1,5 @@
 import { Colors } from '../design/Colors';
+import { Motion } from '../design/Motion';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import { isChineseLunarLocale, lunarYearHeading } from '../core/TodoCalendarLunar';
@@ -109,6 +110,11 @@ export struct TodoCalendarYearView {
       .replace('{count}', String(count));
   }
 
+  private monthGeometryKey(monthStartMs: number): string {
+    const d = new Date(monthStartMs);
+    return String(d.getFullYear()) + '-' + String(d.getMonth() + 1);
+  }
+
   @Builder
   private miniMonth(monthStartMs: number) {
     Button({ type: ButtonType.Normal }) {
@@ -132,9 +138,10 @@ export struct TodoCalendarYearView {
     .padding(Tokens.spaceXs)
     .borderRadius(Tokens.radiusControl)
     .backgroundColor(Color.Transparent)
+    .geometryTransition(Motion.geometryId('todo.cal.month', this.monthGeometryKey(monthStartMs), this.env.reduceMotion))
     .accessibilityText(this.monthAccessibility(new Date(monthStartMs).getFullYear(), new Date(monthStartMs).getMonth(), monthStartMs))
     .onClick(() => this.onSelectMonth(monthStartMs))
-    .id('todos.calendar.year.month.' + String(new Date(monthStartMs).getFullYear()) + '-' + String(new Date(monthStartMs).getMonth() + 1))
+    .id('todos.calendar.year.month.' + this.monthGeometryKey(monthStartMs))
   }
 
   @Builder

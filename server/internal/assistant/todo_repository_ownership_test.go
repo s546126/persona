@@ -514,7 +514,7 @@ func TestRejectedDeliveryPRIsVisibleToSupervisor(t *testing.T) {
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	a := todo.Agents[0]
 	f.answerNode("git.pr", func(string, json.RawMessage) (any, error) {
-		return nil, errors.New("no pull requests found for branch fix/parser")
+		return map[string]any{}, nil
 	})
 	raw, _ := json.Marshal(map[string]any{"kind": "progress", "text": "Ready for review", "delivery_pr": artifactPR})
 	if res := s.agentTool(t.Context(), a.MachineID, a.SessionID, "report_to_supervisor", raw); !res.IsError {

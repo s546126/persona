@@ -387,12 +387,22 @@ func card(summary string) string {
 	return string(r[:cardMost]) + fmt.Sprintf("\n\n（后面还有 %d 字，卡片只显示前 %d 字）", len(r)-cardMost, cardMost)
 }
 
-// gate lets the action name of c through or answers instead of it: Deny refuses, Confirm asks the user with the
-// card's words (Describe, and who will see it) and refuses unless they allow it — or, when eligible under a hub-side
-// guarded auto-confirm policy and the extension returns a valid short-lived credential, lets it through with an
-// AutoConfirmApproval — Allow says nothing. A nil result means run it, with the very args the card was made from;
-// how it was let through comes with it.
-func gate(ctx context.Context, rules []Rule, autoConfirm []AutoConfirmPolicy, pol gatePolicy, c Connector, a Actions, name string, args json.RawMessage, ask Ask, onUsed func(ctx context.Context, id string, used int)) (*proto.ToolResult, LetThrough, *AutoConfirmApproval) {
+// gatePlan is the result of evaluating the write gate before asking the owner on the phone:
+//   - result != nil: the call was refused (or a batch wait ended without letting it through)
+//   - needsCard: the caller must obtain owner confirmation using summary and input, then apply through/batch
+//   - otherwise: the gate let the call through directly (Allow rule, ledger, live batch, or guarded auto-confirm)
+type gatePlan struct {
+	result      *proto.ToolResult
+	through     LetThrough
+	autoConfirm *AutoConfirmApproval
+	needsCard   bool
+	summary     string
+	batch       *batchKey
+}
+
+// prepareGate evaluates the write gate up to (but not including) displaying the phone approval card.
+// If needsCard is true and batch != nil, the caller owns settling or detaching *batch via pol.batches.
+func prepareGate(ctx context.Context, rules []Rule, autoConfirm []AutoConfirmPolicy, pol gatePolicy, c Connector, a Actions, name string, args json.RawMessage, onUsed func(ctx context.Context, id string, used int)) gatePlan {
 	each := confirmsEach(ctx)
 	privacy := outboundPrivacy(ctx)
 	d, rule, used := decide(rules, c.Manifest(), c.ID(), name, args, !each && privacy == nil)
@@ -412,7 +422,6 @@ func gate(ctx context.Context, rules []Rule, autoConfirm []AutoConfirmPolicy, po
 	if d == Allow && rule != nil && rule.use != nil && used > 0 && onUsed != nil && rule.use.id != "" {
 		onUsed(ctx, rule.use.id, used)
 	}
-	var through LetThrough
 	switch d {
 	case Deny:
 		text := "The hub's rules (connector_gate) do not allow " + name + "."
@@ -421,9 +430,9 @@ func gate(ctx context.Context, rules []Rule, autoConfirm []AutoConfirmPolicy, po
 			text = repeatedText(name, field)
 		}
 		res := proto.ErrorResult(proto.ToolErrorDeclined, text, 0)
-		return &res, through, nil
+		return gatePlan{result: &res}
 	case Allow:
-		through = LetThrough{Kind: ThroughRule, Rule: rule, UserRule: rule != nil && rule.fromUser}
+		return gatePlan{through: LetThrough{Kind: ThroughRule, Rule: rule, UserRule: rule != nil && rule.fromUser}}
 	case Confirm:
 		var batch *batchKey // the batch whose first card this is (write_policy_gate.go)
 		// A declared write policy may let it through without a card (the hub's ledger guard) or join a batch the user
@@ -436,42 +445,54 @@ func gate(ctx context.Context, rules []Rule, autoConfirm []AutoConfirmPolicy, po
 		}
 		if hasPolicy {
 			if t, ok := ledgerThrough(ctx, pol.ledger, c, name, w); ok {
-				return nil, t, nil
+				return gatePlan{through: t}
 			}
 		}
+		notice := ""
 		if hasPolicy && w.batchable() && pol.batches != nil && (privacy == nil || !privacy(ctx)) {
 			key := batchKey{conversation: w.conversation, connector: c.ID(), action: name, resource: w.resource}
 			for batch == nil {
 				t, wait, ok := pol.batches.take(key, batchNow())
 				switch {
 				case ok:
-					return nil, t, nil
+					return gatePlan{through: t}
 				case wait != nil:
 					batchWaiting()
 					select {
 					case <-wait.done:
 						if wait.grant.refused { // the batch's card was not allowed: this write goes with it
 							res := proto.ErrorResult(proto.ToolErrorDeclined, "The user did not allow the batch "+name+" belongs to.", 0)
-							return &res, through, nil
+							return gatePlan{result: &res}
+						}
+						if wait.grant.detached {
+							res := proto.ErrorResult(proto.ToolErrorUnanswered, prompts.RenderOutboundUnanswered(prompts.OutboundUnanswered{
+								Outcome: proto.OutcomeUnanswered, Nothing: name + " did not run"}), 0)
+							return gatePlan{result: &res}
 						}
 					case <-ctx.Done():
 						res := proto.ErrorResult(proto.ToolErrorUnanswered, prompts.RenderOutboundUnanswered(prompts.OutboundUnanswered{
 							Outcome: proto.OutcomeUnanswered, Nothing: name + " did not run"}), 0)
-						return &res, through, nil
+						return gatePlan{result: &res}
 					}
 				case pol.batches.open(key):
 					batch = &key
 				}
 			}
-			allowed, card := false, ""
-			defer func() { pol.batches.settle(*batch, allowed, card, batchNow()) }()
-			res, how, appr := cardFor(ctx, rule, autoConfirm, c, a, name, args, ask, privacy, batchNotice(ctx, name, w.resource), &card)
-			allowed = res == nil && how.Kind == ThroughCard // only the user's own answer to the card opens a batch
-			return res, how, appr
+			notice = batchNotice(ctx, name, w.resource)
 		}
-		return cardFor(ctx, rule, autoConfirm, c, a, name, args, ask, privacy, "", nil)
+		plan := prepareCardFor(ctx, rule, autoConfirm, c, a, name, args, privacy, notice)
+		if plan.needsCard {
+			plan.batch = batch
+			return plan
+		}
+		if batch != nil {
+			// Describe failed or guarded auto-confirm let the call through without a card: close the pending batch
+			// without opening a user-approved batch grant.
+			pol.batches.settle(*batch, false, "", batchNow())
+		}
+		return plan
 	}
-	return nil, through, nil
+	return gatePlan{}
 }
 
 // gatePolicy is what the gate needs for write policies (write_policy_gate.go): the hub's ledger guard and the
@@ -481,39 +502,37 @@ type gatePolicy struct {
 	batches *batchGrants
 }
 
-// cardFor is the gate's Confirm: guarded auto-confirm when it applies, else the card on the phone, which ends with
-// notice when there is one (a batch's). cardID, when not nil, gets the id of the card shown (TellAskCard).
-func cardFor(ctx context.Context, rule *Rule, autoConfirm []AutoConfirmPolicy, c Connector, a Actions, name string, args json.RawMessage,
-	ask Ask, privacy func(context.Context) bool, notice string, cardID *string) (*proto.ToolResult, LetThrough, *AutoConfirmApproval) {
-	var through LetThrough
-	{
-		var (
-			act     Action
-			summary string
-			err     error
-		)
-		// Guarded conditional auto-confirm requires ALL of:
-		//  1. no explicit Confirm rule in connector_gate (rule == nil)
-		//  2. not a ConfirmEach conversation (health / space / restricted)
-		//  3. verified owner assistant caller (OwnerCallerOf)
-		//  4. connector supporting ApprovalActions and carrying a hub-verified ExtensionIdentity
-		//  5. an enabled hub-side AutoConfirmPolicy matching that extension, connector and exact action
-		//  6. a valid, unexpired, TTL-bounded AutoConfirmGrant returned from negotiated actions.describe
-		// If any condition is unmet, fall back to the ordinary phone confirmation card.
-		if rule == nil && !confirmsEach(ctx) && OwnerCallerOf(ctx) {
-			if aa, ok := a.(ApprovalActions); ok {
-				if ic, ok := c.(IdentifiedConnector); ok {
-					if ident, ok := ic.ExtensionIdentity(); ok {
-						if match, ok := matchAutoConfirmPolicy(autoConfirm, ident, c.ID(), name); ok {
-							var grant *AutoConfirmGrant
-							act, summary, grant, err = aa.DescribeWithApproval(ctx, name, args, match.protocol)
-							if err != nil {
-								res := proto.TextResult(err.Error(), true)
-								return &res, through, nil
-							}
-							summary = card(summary)
-							if validateAutoConfirmGrant(grant, autoConfirmNow(), match.maxTTL) && (privacy == nil || !privacy(ctx)) {
-								through = LetThrough{
+// prepareCardFor evaluates guarded auto-confirm and otherwise describes the action for an approval card.
+func prepareCardFor(ctx context.Context, rule *Rule, autoConfirm []AutoConfirmPolicy, c Connector, a Actions, name string, args json.RawMessage,
+	privacy func(context.Context) bool, notice string) gatePlan {
+	var (
+		act     Action
+		summary string
+		err     error
+	)
+	// Guarded conditional auto-confirm requires ALL of:
+	//  1. no explicit Confirm rule in connector_gate (rule == nil)
+	//  2. not a ConfirmEach conversation (health / space / restricted)
+	//  3. verified owner assistant caller (OwnerCallerOf)
+	//  4. connector supporting ApprovalActions and carrying a hub-verified ExtensionIdentity
+	//  5. an enabled hub-side AutoConfirmPolicy matching that extension, connector and exact action
+	//  6. a valid, unexpired, TTL-bounded AutoConfirmGrant returned from negotiated actions.describe
+	// If any condition is unmet, fall back to the ordinary phone confirmation card.
+	if rule == nil && !confirmsEach(ctx) && OwnerCallerOf(ctx) {
+		if aa, ok := a.(ApprovalActions); ok {
+			if ic, ok := c.(IdentifiedConnector); ok {
+				if ident, ok := ic.ExtensionIdentity(); ok {
+					if match, ok := matchAutoConfirmPolicy(autoConfirm, ident, c.ID(), name); ok {
+						var grant *AutoConfirmGrant
+						act, summary, grant, err = aa.DescribeWithApproval(ctx, name, args, match.protocol)
+						if err != nil {
+							res := proto.TextResult(err.Error(), true)
+							return gatePlan{result: &res}
+						}
+						summary = card(summary)
+						if validateAutoConfirmGrant(grant, autoConfirmNow(), match.maxTTL) && (privacy == nil || !privacy(ctx)) {
+							return gatePlan{
+								through: LetThrough{
 									Kind:    ThroughAutoConfirm,
 									Summary: summary,
 									AutoConfirm: &AutoConfirmAudit{
@@ -524,53 +543,37 @@ func cardFor(ctx context.Context, rule *Rule, autoConfirm []AutoConfirmPolicy, c
 										Protocol:        match.protocol,
 										OwnerAuthorized: true,
 									},
-								}
-								return nil, through, &AutoConfirmApproval{
+								},
+								autoConfirm: &AutoConfirmApproval{
 									Mode:      ApprovalModeAutoConfirm,
 									Token:     grant.Token,
 									ExpiresAt: grant.ExpiresAt,
-								}
+								},
 							}
-							// Missing, malformed, expired or over-TTL grant: fall back to the phone card using the
-							// same Describe result without calling Describe a second time.
-							goto confirmCard
 						}
+						// Missing, malformed, expired or over-TTL grant: fall back to the phone card using the
+						// same Describe result without calling Describe a second time.
+						goto confirmCard
 					}
 				}
 			}
 		}
-		act, summary, err = a.Describe(ctx, name, args)
-		if err != nil {
-			res := proto.TextResult(err.Error(), true)
-			return &res, through, nil
-		}
-		summary = card(summary)
-	confirmCard:
-		through = LetThrough{Kind: ThroughCard, Summary: summary}
-		if act.Visible != "" {
-			summary += "\n\n谁会看到：" + act.Visible
-		}
-		if notice != "" {
-			summary += "\n\n" + notice
-		}
-		askCtx, told := withAskOutcome(ctx)
-		askCtx, shown := withAskCard(askCtx)
-		allowed := ask != nil && ask(askCtx, summary, args)
-		if cardID != nil {
-			*cardID = *shown
-		}
-		if !allowed {
-			if outcome := *told; ask != nil && outcome != "" && outcome != proto.OutcomeDeclined {
-				// Nobody answered the card (TellAskOutcome): not the user's decline, and never told as one.
-				res := proto.ErrorResult(proto.ToolErrorUnanswered, prompts.RenderOutboundUnanswered(prompts.OutboundUnanswered{
-					Outcome: outcome, Nothing: name + " did not run"}), 0)
-				return &res, through, nil
-			}
-			res := proto.ErrorResult(proto.ToolErrorDeclined, "The user declined "+name+".", 0)
-			return &res, through, nil
-		}
 	}
-	return nil, through, nil
+	act, summary, err = a.Describe(ctx, name, args)
+	if err != nil {
+		res := proto.TextResult(err.Error(), true)
+		return gatePlan{result: &res}
+	}
+	summary = card(summary)
+confirmCard:
+	through := LetThrough{Kind: ThroughCard, Summary: summary}
+	if act.Visible != "" {
+		summary += "\n\n谁会看到：" + act.Visible
+	}
+	if notice != "" {
+		summary += "\n\n" + notice
+	}
+	return gatePlan{through: through, needsCard: true, summary: summary}
 }
 
 func matches(pattern, s string) bool {

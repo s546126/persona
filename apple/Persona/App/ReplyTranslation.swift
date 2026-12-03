@@ -213,6 +213,53 @@ nonisolated enum ReplyTranslationText {
         return out + suffix
     }
 
+    /// What starts a line of a block's translation in `selectableBilingual` (`ReplyText` lays it out in the translation's
+    /// size and ink, under its block): a private-use character, in no reply. A heading's has its own; a mark with no words
+    /// after it is the room of a translation still to come.
+    static let translationLine: Character = "\u{E001}"
+    static let headingTranslationLine: Character = "\u{E002}"
+
+    /// Original and Translation as Select Text lays it out over the reply (#21598): the reply with each block's mark (the
+    /// space it draws before it, as the chat's), then the lines of the block's translation as its slot shows them
+    /// (`ReplyTranslationSlotView`): what came so far, the room of one still to come while it runs, nothing for a block
+    /// that keeps its source. A table cell's after a line break in the cell (its table is a picture there, copied as its
+    /// Markdown, as Copy has it). Each piece on its line of the original, as `bilingualPieces`.
+    static func selectableBilingual(_ blocks: [ReplyTranslationBlock], suffix: String, running: Bool,
+                                    state: (String) -> ReplyTranslationBlockState) -> [Piece] {
+        pieces(blocks, suffix: suffix) { block in
+            let s = state(block.id)
+            let shows = !s.kept && !s.text.isEmpty
+            if block.kind == "cell" { return .text(shows ? block.source + "<br>" + s.text : block.source) }
+            guard shows || (running && !s.kept) else { return .text(block.source + slot(block.id)) }
+            let mark = String(block.kind == "heading" ? headingTranslationLine : translationLine)
+            let lines = shows ? s.text.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty } : [""]
+            return .text(block.source + slot(block.id) + lines.map { "\n" + mark + $0 }.joined())
+        }
+    }
+
+    /// The reply as Select Text lays it out: all of `pieces`, or for an answer drawn in parts (`parts`: the lines of the
+    /// original they start on) each part's pieces cut as the chat cuts them, a blank line between two, with the lines of
+    /// that text its parts start on (a part with nothing to show starts past the part before it).
+    static func selectable(_ pieces: [Piece], parts: [Int]) -> (text: String, parts: [Int]) {
+        guard !parts.isEmpty else { return (joined(pieces), []) }
+        var text = "", starts: [Int] = [], line = 0
+        for (n, start) in parts.enumerated() {
+            let shown = part(pieces, lines: start..<(n + 1 < parts.count ? parts[n + 1] : Int.max))
+            guard !shown.isEmpty else {
+                starts.append(text.isEmpty ? line : line + 1)
+                continue
+            }
+            if !text.isEmpty {
+                text += "\n\n"
+                line += 2
+            }
+            starts.append(line)
+            text += shown
+            line += shown.reduce(0) { $1 == "\n" ? $0 + 1 : $0 }
+        }
+        return (text, starts)
+    }
+
     static func joined(_ pieces: [Piece]) -> String { pieces.map(\.text).joined() }
 
     /// The pieces on lines `lines` of the original, as `AnswerParts` cuts a long answer: trailing blank lines dropped.
@@ -356,6 +403,16 @@ final class ReplyTranslationEntry {
         guard let blocks else { return text }
         if inPlace { return ReplyTranslationText.joined(translatedPieces()) }
         return ReplyTranslationText.copiedBilingual(blocks, suffix: suffix) { state($0) }
+    }
+
+    /// What Select Text lays out over the reply while this shows (#21598): the words as drawn, in place or under each
+    /// block. parts: the lines of the original an answer drawn in parts starts each part on (empty: drawn whole);
+    /// returned, the lines of this text they start on.
+    func selectable(parts: [Int]) -> (text: String, parts: [Int]) {
+        if let whole { return (whole, parts.isEmpty ? [] : [0]) } // an older hub's: all of it in the first part
+        let pieces = inPlace ? translatedPieces()
+            : ReplyTranslationText.selectableBilingual(blocks ?? [], suffix: suffix, running: running) { state($0) }
+        return ReplyTranslationText.selectable(pieces, parts: parts)
     }
 
     /// Switches how this reply's translation shows (bilingual or in place): display only, nothing to do with audio.
@@ -588,6 +645,13 @@ final class ReplyTranslationRow {
     fileprivate(set) var entry: ReplyTranslationEntry?
 
     init(key: String) { self.key = key }
+
+    /// Its translation of `text` while that shows instead of the words (`ReplyTranslationSwitch`), and what Select Text
+    /// lays out then (`selectableInLift`); nil: the words show.
+    func shown(for text: String) -> ReplyTranslationEntry? {
+        guard let entry, entry.visible, entry.target == ReplyTranslations.target, entry.text == text else { return nil }
+        return entry
+    }
 }
 
 /// The app's reply translations: one per hub, target and exact text (showing, hiding, switching how it shows or opening

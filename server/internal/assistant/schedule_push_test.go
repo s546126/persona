@@ -102,6 +102,8 @@ func TestScheduleToolsTakePush(t *testing.T) {
 	ctx := context.Background()
 	setSettings(t, h, func(v *Settings) { v.Main, v.MachineID = "main", "server" })
 	tool := func(session, name string, args map[string]any) (string, error) {
+		attestScheduleOwner(t, h, "server", session)
+		args["user_requested"] = true
 		raw, _ := json.Marshal(args)
 		return h.runTool(ctx, "server", session, name, raw)
 	}
@@ -208,6 +210,8 @@ func TestNewRecurringTasksDefaultToPushAsked(t *testing.T) {
 	setSettings(t, h, func(v *Settings) { v.Main, v.MachineID = "main", "server" })
 	tool := func(session, name string, args map[string]any) string {
 		t.Helper()
+		attestScheduleOwner(t, h, "server", session)
+		args["user_requested"] = true
 		raw, _ := json.Marshal(args)
 		out, err := h.runTool(ctx, "server", session, name, raw)
 		if err != nil {
@@ -353,7 +357,8 @@ func TestExistingTasksWithoutPushFieldPreserveEveryRunBehavior(t *testing.T) {
 	}
 
 	// 4. Editing a legacy task via schedule_routine (with id, omitting push) keeps pushEvery.
-	raw, _ := json.Marshal(map[string]any{"id": "legacy_daily", "time": "09:30"})
+	attestScheduleOwner(t, h, "server", "main-1")
+	raw, _ := json.Marshal(map[string]any{"id": "legacy_daily", "time": "09:30", "user_requested": true})
 	if _, err := h.runTool(ctx, "server", "main-1", "schedule_routine", raw); err != nil {
 		t.Fatalf("schedule_routine edit legacy_daily: %v", err)
 	}
@@ -389,7 +394,9 @@ func TestExistingTasksWithoutPushFieldPreserveEveryRunBehavior(t *testing.T) {
 	sc.runs = append(sc.runs, ScheduleRun{RefID: "legacy_interval", SessionID: "own-legacy-interval", Status: runOK})
 	sc.mu.Unlock()
 	raw, _ = json.Marshal(map[string]any{"title": "旧巡检", "prompt": "查一下 v2", "every": "30m"})
-	if _, err := h.runTool(ctx, "server", "own-legacy-interval", "schedule_followup", raw); err != nil {
+	if _, err := withConsentApproved(t, h, func() (string, error) {
+		return h.runTool(ctx, "server", "own-legacy-interval", "schedule_followup", raw)
+	}); err != nil {
 		t.Fatalf("scheduleOwn legacy_interval: %v", err)
 	}
 	if got, _ := taskByID(h, "legacy_interval"); got.Push != pushEvery {
@@ -418,7 +425,9 @@ func TestScheduleOwnKeepsPush(t *testing.T) {
 	tool := func(args map[string]any) {
 		t.Helper()
 		raw, _ := json.Marshal(args)
-		if _, err := h.runTool(ctx, "server", "run-1", "schedule_followup", raw); err != nil {
+		if _, err := withConsentApproved(t, h, func() (string, error) {
+			return h.runTool(ctx, "server", "run-1", "schedule_followup", raw)
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -625,7 +634,15 @@ func TestRenewingAQuietTaskKeepsIt(t *testing.T) {
 			t.Fatalf("the run's message says how it pushes: %s", sent)
 		}
 		raw, _ := json.Marshal(map[string]any{"prompt": sent, "at": "30m", "new_conversation": true})
-		if _, err := h.runTool(ctx, "server", "run-1", "schedule_followup", raw); err != nil {
+		var err error
+		if !continued {
+			_, err = withConsentApproved(t, h, func() (string, error) {
+				return h.runTool(ctx, "server", "run-1", "schedule_followup", raw)
+			})
+		} else {
+			_, err = h.runTool(ctx, "server", "run-1", "schedule_followup", raw)
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
 		sc.mu.Lock()

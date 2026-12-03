@@ -784,7 +784,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 // A supervisor can release a revised brief for the same work that was waiting for the owner or failed automatic
 // admission. Keep that plan's card and use the newly authorized prompt.
 func (s *Service) pendingPlanForRelease(ctx context.Context, release *TaskPlan) *TaskPlan {
-	if len(release.Tasks) != 1 || !canReusePendingCard(release.Tasks[0]) {
+	if len(release.Tasks) == 0 || slices.ContainsFunc(release.Tasks, func(t PlanTask) bool { return !canReusePendingCard(t) }) {
 		return nil
 	}
 	plans, err := s.automaticReleasePlans(ctx, release.Conversation)
@@ -793,8 +793,9 @@ func (s *Service) pendingPlanForRelease(ctx context.Context, release *TaskPlan) 
 	}
 	var pending *TaskPlan
 	for _, plan := range plans {
-		if len(plan.Tasks) != 1 || (plan.State != planOpen && !failedAutomaticRelease(plan)) ||
-			!samePendingWork(plan.Tasks[0], release.Tasks[0]) {
+		// A batch waiting for the owner's Start keeps its own controls.
+		singleOpen := plan.State == planOpen && len(plan.Tasks) == 1
+		if (!singleOpen && !failedAutomaticRelease(plan)) || !slices.EqualFunc(plan.Tasks, release.Tasks, samePendingWork) {
 			continue
 		}
 		if pending != nil {
@@ -806,7 +807,9 @@ func (s *Service) pendingPlanForRelease(ctx context.Context, release *TaskPlan) 
 }
 
 func failedAutomaticRelease(plan *TaskPlan) bool {
-	return plan.State == planStarted && len(plan.Tasks) == 1 && plan.Tasks[0].automaticStartFailed && plan.Tasks[0].TodoID == ""
+	return plan.State == planStarted && len(plan.Tasks) > 0 && !slices.ContainsFunc(plan.Tasks, func(t PlanTask) bool {
+		return !t.automaticStartFailed || t.TodoID != "" || t.Skipped || t.CoveredBy != nil
+	})
 }
 
 func canReusePendingCard(t PlanTask) bool {

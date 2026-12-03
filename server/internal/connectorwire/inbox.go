@@ -2,7 +2,10 @@ package connectorwire
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Tier is the inbox's tier a connector's rules decide for a thing (InboxThing.Tier).
@@ -92,7 +95,104 @@ type InboxThing struct {
 	// OwnerPromise is an observation from the built-in Lark CLI pilot. The
 	// assistant consumes it before admitting an ordinary Inbox item.
 	OwnerPromise *OwnerPromise `json:"owner_promise,omitempty"`
+	// OwnerResponse is what the user did in the source after the thread's newest incoming messages, reported as
+	// evidence: the hub decides whether it settles the item (docs/assistant/inbox.md "Handled elsewhere"). Optional;
+	// a hub that does not know it behaves as before.
+	OwnerResponse *OwnerResponse `json:"owner_response,omitempty"`
+	// Channel is the conversation of the connector the thing came from (a chat, a mailbox, a webhook), when one
+	// connector fronts several: the item keeps and lists it, so the apps can group by it and an Inbox scope can name
+	// it (docs/assistant/inbox.md "Channels and scopes"). Optional; one that does not hold (ThingChannel.Usable) is none.
+	Channel *ThingChannel `json:"channel,omitempty"`
 }
+
+// OwnerResponseKind is what the user did in the source (OwnerResponse.Kind): a closed set. A kind this hub does not
+// know is not evidence (Known).
+type OwnerResponseKind string
+
+// Kinds of an OwnerResponse.
+const (
+	OwnerResponseReply    OwnerResponseKind = "reply"    // the user wrote the thread's newest messages (with Done: DoneReplied)
+	OwnerResponseReaction OwnerResponseKind = "reaction" // the user has a reaction on one of the unanswered incoming messages (no Done)
+)
+
+// Known says whether k is one of the kinds.
+func (k OwnerResponseKind) Known() bool { return k == OwnerResponseReply || k == OwnerResponseReaction }
+
+// OwnerResponse is the user's own response in the source, as a connector saw it. Kind is OwnerResponseReply or
+// OwnerResponseReaction. Text is a reply's words (the connector may cut them), Reaction the source's key of a reaction
+// ("OK", "THUMBSUP"). On is the message replied or reacted to, when known. Position is the evidence's stable key in the
+// connector's own words (a message position, "reaction:<message>:<key>"): the same response always has the same one.
+type OwnerResponse struct {
+	Kind     OwnerResponseKind `json:"kind"`
+	Text     string            `json:"text,omitempty"`
+	Reaction string            `json:"reaction,omitempty"`
+	On       string            `json:"on,omitempty"`
+	At       time.Time         `json:"at,omitzero"`
+	Position string            `json:"position"`
+}
+
+// ThingChannel is the conversation a thing came from within its connector: ID is stable for it (the connector's own,
+// compared only with the same connector's), Kind what it is and Name what people read.
+type ThingChannel struct {
+	ID   ThingChannelID   `json:"id"`
+	Kind ThingChannelKind `json:"kind"`
+	Name string           `json:"name,omitempty"`
+}
+
+// ThingChannelID is a connector's own id of one of its conversations: stable for it, compared only with ids of the
+// same connector.
+type ThingChannelID string
+
+// ThingChannelKind is what a channel is, a closed set. A kind the hub does not know is kept as ChannelOther.
+type ThingChannelKind string
+
+// The kinds of a channel.
+const (
+	ChannelDirect   ThingChannelKind = "direct"
+	ChannelGroup    ThingChannelKind = "group"
+	ChannelTopic    ThingChannelKind = "topic"
+	ChannelMail     ThingChannelKind = "mail"
+	ChannelWebhook  ThingChannelKind = "webhook"
+	ChannelSchedule ThingChannelKind = "schedule"
+	ChannelRepo     ThingChannelKind = "repo"
+	ChannelDoc      ThingChannelKind = "doc"
+	ChannelOther    ThingChannelKind = "other"
+)
+
+// Known says whether k is one of the kinds.
+func (k ThingChannelKind) Known() bool {
+	switch k {
+	case ChannelDirect, ChannelGroup, ChannelTopic, ChannelMail, ChannelWebhook, ChannelSchedule, ChannelRepo, ChannelDoc, ChannelOther:
+		return true
+	}
+	return false
+}
+
+// The most a channel's id (bytes) and name (runes) may be.
+const (
+	ChannelIDMost   = 128
+	ChannelNameMost = 80
+)
+
+// Usable gives the channel as the hub keeps it (its name trimmed, a kind it does not know as ChannelOther), and
+// whether it holds: an id of 1 to ChannelIDMost bytes without control characters and a name of at most
+// ChannelNameMost characters without control characters.
+func (c *ThingChannel) Usable() (ThingChannel, bool) {
+	if c == nil || c.ID == "" || len(c.ID) > ChannelIDMost || hasControl(string(c.ID)) {
+		return ThingChannel{}, false
+	}
+	name := strings.TrimSpace(c.Name)
+	if utf8.RuneCountInString(name) > ChannelNameMost || hasControl(name) {
+		return ThingChannel{}, false
+	}
+	kind := c.Kind
+	if !kind.Known() {
+		kind = ChannelOther
+	}
+	return ThingChannel{ID: c.ID, Kind: kind, Name: name}, true
+}
+
+func hasControl(s string) bool { return strings.ContainsFunc(s, unicode.IsControl) }
 
 // OwnerPromise carries the exact source of a hand-typed follow-up. Request
 // identifies the preceding request when the connector could verify it.

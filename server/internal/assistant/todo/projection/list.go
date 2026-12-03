@@ -111,15 +111,15 @@ func ViewsAndWaits(list []Facts, now time.Time) ([]assistantwire.TodoSummary, []
 
 // VisitRows projects the list once and supplies each row's canonical section and wait's edge when present.
 func VisitRows(list []Facts, now time.Time, visit func(int, assistantwire.TodoSummary, *assistantwire.TodoWait, string, assistantwire.TodoBlockerID)) {
-	visitRows(list, now, true, visit)
+	VisitReadRows(list, now, true, visit, nil)
 }
 
-// VisitUnrankedRows supplies the same row placements for a flat list with its own ordering.
-func VisitUnrankedRows(list []Facts, now time.Time, visit func(int, assistantwire.TodoSummary, *assistantwire.TodoWait, string, assistantwire.TodoBlockerID)) {
-	visitRows(list, now, false, visit)
-}
+// RowVisitor receives a row's view, wait, board section and blocker when present.
+type RowVisitor func(int, assistantwire.TodoSummary, *assistantwire.TodoWait, string, assistantwire.TodoBlockerID)
 
-func visitRows(list []Facts, now time.Time, ranked bool, visit func(int, assistantwire.TodoSummary, *assistantwire.TodoWait, string, assistantwire.TodoBlockerID)) {
+// VisitReadRows supplies the to-do placements and, when requested, each row's
+// own placement for Core Tasks. Both use the same related execution evidence.
+func VisitReadRows(list []Facts, now time.Time, ranked bool, visit, visitOwn RowVisitor) {
 	related := relate(list)
 	routeLinkedInteractions(related)
 	placed := make([]placement, len(related))
@@ -130,12 +130,24 @@ func visitRows(list []Facts, now time.Time, ranked bool, visit func(int, assista
 		rank(related, placed, now)
 	}
 	for i, p := range placed {
-		var blocker assistantwire.TodoBlockerID
-		if p.blocker != nil {
-			blocker = p.blocker.ID
+		visitPlacement(visit, i, p)
+		if visitOwn != nil {
+			if len(related[i].Steps) > 0 {
+				own := related[i]
+				own.Steps = nil
+				p = place(&own, now)
+			}
+			visitPlacement(visitOwn, i, p)
 		}
-		visit(i, p.TodoSummary, cloneWait(p.wait), p.boardSection, blocker)
 	}
+}
+
+func visitPlacement(visit RowVisitor, i int, p placement) {
+	var blocker assistantwire.TodoBlockerID
+	if p.blocker != nil {
+		blocker = p.blocker.ID
+	}
+	visit(i, p.TodoSummary, cloneWait(p.wait), p.boardSection, blocker)
 }
 
 // rank sets each placement's rank: its place among the rows of the same section, 0 first, by its section's rule

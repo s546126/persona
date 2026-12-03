@@ -1364,9 +1364,15 @@ export struct TodoWorkspacePage {
             .fontWeight(this.workspace.calendarOpen===(mode==='calendar') ? FontWeight.Bold : FontWeight.Normal).fontColor(Colors.ink)
         }.constraintSize({minHeight:32}).padding({left:9,right:9,top:3,bottom:3})
           .backgroundColor(this.workspace.calendarOpen===(mode==='calendar') ? Colors.surface : Color.Transparent)
+          .geometryTransition(this.workspace.calendarOpen===(mode==='calendar') ? Motion.geometryId('todos.mode', 'active', nativeEnvironment.reduceMotion) : '')
           .animation(Motion.state(nativeEnvironment.reduceMotion))
           .accessibilitySelected(this.workspace.calendarOpen===(mode==='calendar')).enabled(this.workspace.calendarReady)
-          .onClick(() => { Haptics.selection(); this.workspace.setCalendar(mode==='calendar'); }).id('todos.mode.'+mode)
+          .onClick(() => {
+            Haptics.selection();
+            Motion.run(this.getUIContext(), Motion.state(nativeEnvironment.reduceMotion), () => {
+              this.workspace.setCalendar(mode==='calendar');
+            });
+          }).id('todos.mode.'+mode)
       },(mode:string) => mode)
     }.borderRadius(Tokens.radiusCapsule).backgroundColor(Colors.control).padding(2)
   }
@@ -1508,8 +1514,17 @@ export struct TodoWorkspacePage {
     return !!drop && drop.day===day && (hour===-2 || hour===-1 && drop.minute===-1 || hour>=0 && Math.floor(drop.minute/60)===hour);
   }
 
+  private calendarMonthKey(): string {
+    const d = new Date(this.workspace.calendarAnchor);
+    return String(d.getFullYear()) + '-' + String(d.getMonth() + 1);
+  }
   private openDay(day:number):void {
-    if (Date.now()>=this.ignoreClickUntil) this.workspace.setCalendar(true,'day',day);
+    if (Date.now()>=this.ignoreClickUntil) {
+      Haptics.selection();
+      Motion.run(this.getUIContext(), Motion.sharedElement(nativeEnvironment.reduceMotion), () => {
+        this.workspace.setCalendar(true,'day',day);
+      });
+    }
   }
 
   private moveNotice():string {
@@ -1577,6 +1592,7 @@ export struct TodoWorkspacePage {
           }
         }.width('14.28%').constraintSize({minHeight:month ? 70 : 46}).padding(2).borderRadius(Tokens.radiusBadge)
           .backgroundColor(this.selectedDrop(day,-2) || todoDayKey(new Date(day))===todoDayKey(new Date(this.workspace.calendarAnchor)) ? Colors.selection : Color.Transparent)
+          .geometryTransition(Motion.geometryId('todo.cal.day', todoDayKey(new Date(day)), nativeEnvironment.reduceMotion))
           .onClick(()=>this.openDay(day)).accessibilityText(new Date(day).toLocaleDateString(this.dateLocale()))
           .id('todos.calendar.day.'+todoDayKey(new Date(day)))
       },(day:number)=>String(day))
@@ -1614,7 +1630,12 @@ export struct TodoWorkspacePage {
             .maxFontScale(Tokens.navigationTextMaxScale).fontColor(this.workspace.calendarMode===mode ? Colors.link : Colors.secondary)
             .padding({left:6,right:6}).backgroundColor(this.workspace.calendarMode===mode ? Colors.selection : Color.Transparent)
             .responseRegion({x:0,y:-6,width:'100%',height:Tokens.controlBar})
-            .accessibilitySelected(this.workspace.calendarMode===mode).onClick(() => { Haptics.selection(); this.workspace.setCalendar(true,mode); }).id('todos.calendar.mode.'+mode)
+            .accessibilitySelected(this.workspace.calendarMode===mode).onClick(() => {
+              Haptics.selection();
+              Motion.run(this.getUIContext(), Motion.sharedElement(nativeEnvironment.reduceMotion), () => {
+                this.workspace.setCalendar(true,mode);
+              });
+            }).id('todos.calendar.mode.'+mode)
         },(mode:string) => mode)
       }.width('100%')
       if (this.calendarUpMode()) Row() {
@@ -1627,7 +1648,15 @@ export struct TodoWorkspacePage {
           }
         }.constraintSize({minHeight:32}).padding({left:10,right:10}).backgroundColor(Colors.control)
           .responseRegion({x:0,y:-6,width:'100%',height:Tokens.controlBar})
-          .onClick(() => { const up=this.calendarUpMode(); if (up) { Haptics.selection(); this.workspace.setCalendar(true,up); } }).id('todos.calendar.up')
+          .onClick(() => {
+            const up=this.calendarUpMode();
+            if (up) {
+              Haptics.selection();
+              Motion.run(this.getUIContext(), Motion.sharedElement(nativeEnvironment.reduceMotion), () => {
+                this.workspace.setCalendar(true,up);
+              });
+            }
+          }).id('todos.calendar.up')
       }.width('100%')
       Row({space:5}) {
         Button({type:ButtonType.Circle}) { SymbolGlyph(Symbols.collapse).fontSize('16vp').fontColor([Colors.link]) }
@@ -1650,7 +1679,7 @@ export struct TodoWorkspacePage {
         Button({type:ButtonType.Circle}) { SymbolGlyph(Symbols.expand).fontSize('16vp').fontColor([Colors.link]) }
           .attributeModifier(ButtonStyles.chrome).accessibilityText(tr('phone_calendar_next')).onClick(() => { Haptics.selection(); this.moveCalendar(1); }).id('todos.calendar.next')
         if (!this.phoneList) Button({type:ButtonType.Circle}) { SymbolGlyph(Symbols.plus).fontSize('18vp').fontColor([Colors.link]) }
-          .attributeModifier(ButtonStyles.chrome).accessibilityText(tr('add')).onClick(() => this.calendarCreate()).id('todos.calendar.add')
+          .attributeModifier(ButtonStyles.chrome).accessibilityText(tr('add')).onClick(() => { Haptics.impactMedium(); this.calendarCreate(); }).id('todos.calendar.add')
       }.width('100%')
       if (this.workspace.error) Text(tr(this.workspace.error)).fontSize(Tokens.typeSize('secondary', this.listCompact()))
         .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.danger).id('todos.calendar.error')
@@ -1674,13 +1703,16 @@ export struct TodoWorkspacePage {
             refocusRevision: this.calendarYearRefocus,
             onSelectMonth: (monthStartMs:number) => {
               Haptics.selection();
-              this.workspace.setCalendar(true,'month',monthStartMs);
+              Motion.run(this.getUIContext(), Motion.sharedElement(nativeEnvironment.reduceMotion), () => {
+                this.workspace.setCalendar(true,'month',monthStartMs);
+              });
             }
           }).layoutWeight(1).width('100%')
         } else {
           if (this.workspace.calendarMode!=='month') this.calendarStrip()
           Scroll(this.calendarScroll) { Column() {
-            if (this.workspace.calendarMode==='month') this.calendarStrip(true)
+            if (this.workspace.calendarMode==='month') Column() { this.calendarStrip(true) }.width('100%')
+              .geometryTransition(Motion.geometryId('todo.cal.month', this.calendarMonthKey(), nativeEnvironment.reduceMotion))
             else this.calendarTimeline()
             Button({buttonStyle:ButtonStyleMode.TEXTUAL}) {
               Text(tr('flow_todo_no_due')+' '+String(this.workspace.items.filter((i:TodoWorkspaceItem)=>!Number.isFinite(i.due)).length))
@@ -1705,7 +1737,7 @@ export struct TodoWorkspacePage {
                 const next = evaluateCalendarPinchStep(this.workspace.calendarMode, ev.scale);
                 if (next) {
                   this.calendarPinchCommitted = true;
-                  Haptics.selection();
+                  Haptics.tick();
                   Motion.run(this.getUIContext(), Motion.layout(nativeEnvironment.reduceMotion), () => {
                     this.workspace.setCalendar(true, next);
                     this.calendarPinchScale = 1;
@@ -1759,7 +1791,7 @@ export struct TodoWorkspacePage {
                 disabled: !!this.liftedId || this.workspace.calendarMode==='year'
               });
               if (step !== 0) {
-                Haptics.selection();
+                Haptics.tick();
                 this.moveCalendar(step);
               }
               Motion.run(this.getUIContext(), Motion.layout(nativeEnvironment.reduceMotion), () => { this.calendarPanOffset = 0; });
@@ -1831,9 +1863,15 @@ export struct TodoWorkspacePage {
               .fontWeight(mode==='list' ? 600 : FontWeight.Normal).maxLines(1)
           }.constraintSize({minHeight:27}).padding({left:8,right:8}).backgroundColor(mode==='list' ?
             Colors.systemControls ? $r('app.color.phone_filter_segment_fill') : Colors.surface : Color.Transparent)
+            .geometryTransition(mode==='list' ? Motion.geometryId('todos.mode', 'active', nativeEnvironment.reduceMotion) : '')
             .responseRegion({ x: 0, y: -8, width: '100%', height: Tokens.controlBar })
             .animation(Motion.state(nativeEnvironment.reduceMotion))
-            .accessibilitySelected(mode==='list').enabled(this.workspace.calendarReady).onClick(() => { Haptics.selection(); this.workspace.setCalendar(mode==='calendar'); }).id('todos.mode.'+mode)
+            .accessibilitySelected(mode==='list').enabled(this.workspace.calendarReady).onClick(() => {
+              Haptics.selection();
+              Motion.run(this.getUIContext(), Motion.state(nativeEnvironment.reduceMotion), () => {
+                this.workspace.setCalendar(mode==='calendar');
+              });
+            }).id('todos.mode.'+mode)
         },(mode:string) => mode)
       }.constraintSize({minHeight:31}).padding(2).borderRadius(Tokens.radiusCapsule).backgroundColor(Colors.control)
       Blank().layoutWeight(1)
@@ -1926,7 +1964,7 @@ export struct TodoWorkspacePage {
           .attributeModifier(ButtonStyles.chrome).accessibilityText(tr('todo_filter_status') + ' · ' + this.statusOptions()[this.statusIndex()].value + ' · ' + this.groupOptions()[Math.max(0, this.groupIndex())].value)
           .bindMenu(this.listFilters).id('todos.filters')
         }
-        if (!this.phoneList) Button({ type: ButtonType.Circle }) { SymbolGlyph(Symbols.plus).fontSize(Tokens.symbolFont).fontColor([Colors.link]) }.attributeModifier(ButtonStyles.chrome).accessibilityText(tr('add')).onClick(() => this.workspace.startCreate()).id('todos.add')
+        if (!this.phoneList) Button({ type: ButtonType.Circle }) { SymbolGlyph(Symbols.plus).fontSize(Tokens.symbolFont).fontColor([Colors.link]) }.attributeModifier(ButtonStyles.chrome).accessibilityText(tr('add')).onClick(() => { Haptics.impactMedium(); this.workspace.startCreate(); }).id('todos.add')
       }.padding({ left: Tokens.inset, right: Tokens.inset, top: Tokens.inset, bottom: Tokens.gap })
       Search({value:this.workspace.search,placeholder:tr('todo_search')})
         .textFont({size:Tokens.cappedFontVp('bodyUi', nativeEnvironment.fontScale, this.listCompact())})
@@ -2075,7 +2113,7 @@ export struct TodoWorkspacePage {
     }.width('100%').constraintSize({minHeight:this.detailFooterHeight()}).padding({left:10,right:10}).backgroundColor(handoff && !this.workspace.hasActiveSubtasks(this.workspace.selected) ? Colors.action : Colors.surface)
       .border({width:handoff && !this.workspace.hasActiveSubtasks(this.workspace.selected) ? 0 : PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(nativeEnvironment.dark),radius:this.detailFooterHeight()/2})
       .shadow(PhoneStyle.cardElevation(nativeEnvironment.dark)).enabled(this.workspace.detailEditable() && !this.workspace.saving)
-      .onClick(() => { if (handoff) { Haptics.tap(); this.onCreateAgent(this.workspace.todoResource(this.workspace.selected)); } else this.changeCompletion(); })
+      .onClick(() => { if (handoff) { Haptics.impactMedium(); this.onCreateAgent(this.workspace.todoResource(this.workspace.selected)); } else { Haptics.impactMedium(); this.changeCompletion(); } })
       .id(handoff ? 'todo.handToAgent' : 'todo.toggleDone')
   }
 
@@ -2246,7 +2284,7 @@ export struct TodoWorkspacePage {
       Row({ space: Tokens.gap }) {
         Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('save')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('save', true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('save')).bindTips(tr('save'))
           .enabled(!this.workspace.saving && !this.workspace.targetGone && !!this.workspace.titleDraft.trim())
-          .onClick(() => this.workspace.save().catch(() => undefined)).id('todos.save')
+          .onClick(() => { Haptics.impactMedium(); this.workspace.save().catch(() => undefined); }).id('todos.save')
       }.width('100%').justifyContent(FlexAlign.End)
     }.padding(Tokens.page).width('100%')
   }

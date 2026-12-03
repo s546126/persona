@@ -537,7 +537,8 @@ func TestCronInTheTools(t *testing.T) {
 		}
 	}
 	before := time.Now()
-	out, err := h.toolScheduleRoutine(ctx, "", "", json.RawMessage(`{"title":"月报","prompt":"写月报","cron":"0 10 1 * *"}`))
+	attestScheduleOwner(t, h, "server", "s1")
+	out, err := h.toolScheduleRoutine(ctx, "server", "s1", json.RawMessage(`{"title":"月报","prompt":"写月报","cron":"0 10 1 * *","user_requested":true}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -560,7 +561,7 @@ func TestCronInTheTools(t *testing.T) {
 		t.Fatalf("list_followups: %s", h.describeSchedule(ctx, ""))
 	}
 	// Back to a time of day by id; a bad expression changes nothing and says why.
-	if _, err := h.toolScheduleRoutine(ctx, "", "", json.RawMessage(`{"id":"`+r.ID+`","time":"09:00"}`)); err != nil {
+	if _, err := h.toolScheduleRoutine(ctx, "server", "s1", json.RawMessage(`{"id":"`+r.ID+`","time":"09:00","user_requested":true}`)); err != nil {
 		t.Fatal(err)
 	}
 	if r2, _ := taskByID(h, r.ID); r2.Repeat != repeatDaily || r2.Cron != "" || r2.Time != "09:00" {
@@ -577,7 +578,7 @@ func TestCronInTheTools(t *testing.T) {
 	}
 
 	// A repeating follow-up on cron, into this conversation.
-	out, err = h.toolScheduleFollowup(ctx, "server", "s1", json.RawMessage(`{"prompt":"看看 CI","title":"CI","cron":"*/30 9-18 * * 1-5"}`))
+	out, err = h.toolScheduleFollowup(ctx, "server", "s1", json.RawMessage(`{"prompt":"看看 CI","title":"CI","cron":"*/30 9-18 * * 1-5","user_requested":true}`))
 	if err != nil || !strings.Contains(out, "on cron `*/30 9-18 * * 1-5`") || !strings.Contains(out, "It repeats by itself") {
 		t.Fatalf("follow-up: %q %v", out, err)
 	}

@@ -89,13 +89,24 @@ func (d *parkWatchReplyDevices) CallNode(ctx context.Context, id, method string,
 }
 
 func TestParkWatchChangedStillWakesAfterAgentReply(t *testing.T) {
-	s, _, task := newSupervisedService(t)
-	holdDigest(s)
 	st := &parkWatchTestStore{memStore: &memStore{}}
-	s.setStore(func() Store { return st })
 	d := &parkWatchReplyDevices{fleetDevs: newFleetDevs(), hash: strings.Repeat("a", 64)}
-	s.devs = d
+	s, _ := newQuietServiceWithOpts(t, st, heldSuperviseTimings(), Options{Devices: d})
 	now := time.Now().UTC()
+	task := Todo{
+		ID:        "todo_watch_reply",
+		Title:     "Watch build status",
+		Origin:    "conv1",
+		CreatedAt: now,
+		UpdatedAt: now,
+		Agents:    []TodoAgent{{MachineID: "box", SessionID: "s1", Cwd: "/code/app"}},
+		Supervision: &Supervision{
+			Supervisor:    "conv1",
+			DoneWhen:      []string{"Build completes"},
+			ExpectMinutes: 30,
+		},
+	}
+	putTodo(s, task)
 	spec := &parkWatch{Machine: "box", Command: "gh run list", Trigger: "changed", Interval: 60, Timeout: 10}
 	_, _, err := s.updateSupervision(t.Context(), task.ID, func(v *Supervision) bool {
 		v.State = reviewParked

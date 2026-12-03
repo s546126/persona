@@ -1307,3 +1307,71 @@ func TestUndeliveredDeleteDuringCompactionAndWhileSending(t *testing.T) {
 		t.Fatalf("still kept after in-flight send completed: %+v", q)
 	}
 }
+
+func TestUndeliveredQueuedFlagDistinguishesActiveQueueFromFailures(t *testing.T) {
+	s, f := newQuietServiceOn(t, &memStore{})
+	ctx := context.Background()
+
+	// Busy refusal: queued = true.
+	busyKept, err := s.KeepUndelivered(ctx, assistantwire.KeepUndeliveredParams{
+		MachineID: "server", SessionID: "conv-busy",
+		Params: map[string]any{"text": "busy msg", "client_msg_id": "msg-q-busy"},
+		Human:  true, Code: assistantwire.CodeConversationBusy, Lang: "en",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !busyKept.Queued || busyKept.State != proto.UndeliveredWaiting {
+		t.Fatalf("busy kept = %+v, want Queued=true waiting", busyKept)
+	}
+
+	// Message queued behind busy one (CodeUndeliveredAhead): queued = true.
+	behindKept, err := s.KeepUndelivered(ctx, assistantwire.KeepUndeliveredParams{
+		MachineID: "server", SessionID: "conv-busy",
+		Params: map[string]any{"text": "second msg", "client_msg_id": "msg-q-behind"},
+		Human:  true, Code: assistantwire.CodeUndeliveredAhead, Lang: "en",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !behindKept.Queued || behindKept.State != proto.UndeliveredWaiting {
+		t.Fatalf("behind kept = %+v, want Queued=true waiting", behindKept)
+	}
+
+	// Compacting refusal: queued = true.
+	compKept, err := s.KeepUndelivered(ctx, assistantwire.KeepUndeliveredParams{
+		MachineID: "server", SessionID: "conv-comp",
+		Params: map[string]any{"text": "comp msg", "client_msg_id": "msg-q-comp"},
+		Human:  true, Code: assistantwire.CodeConversationCompacting, Lang: "en",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !compKept.Queued || compKept.State != proto.UndeliveredWaiting {
+		t.Fatalf("compacting kept = %+v, want Queued=true waiting", compKept)
+	}
+
+	// Offline / startup failure: queued = false.
+	offlineKept, err := s.KeepUndelivered(ctx, assistantwire.KeepUndeliveredParams{
+		MachineID: "server", SessionID: "conv-off",
+		Params: map[string]any{"text": "off msg", "client_msg_id": "msg-q-off"},
+		Human:  true, Code: "machine_offline", Lang: "en",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offlineKept.Queued || offlineKept.State != proto.UndeliveredWaiting {
+		t.Fatalf("offline kept = %+v, want Queued=false waiting", offlineKept)
+	}
+
+	// When a previously queued message retries and hits machine_offline, Queued clears to false.
+	failSends(f, &rpc.Error{Code: "machine_offline", Message: "offline"})
+	s.undeliveredPass(ctx, time.Now().Add(time.Hour))
+	q := undeliveredOf(t, s, "conv-busy")
+	if len(q) != 2 {
+		t.Fatalf("conv-busy len = %d, want 2", len(q))
+	}
+	if q[0].wire().Queued {
+		t.Fatalf("after offline retry, head wire Queued = true, want false: %+v", q[0].wire())
+	}
+}

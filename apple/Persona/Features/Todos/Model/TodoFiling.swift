@@ -42,6 +42,7 @@ nonisolated enum TodoFiling {
         case .pr: (.waiting, false)
         case .other: (.todo, false)
         case .justDone: (.justFinished, false)
+        case .check: (.todo, false) // finished, seen, nobody closed it: a To do to tick (finished_seen, #19378)
         case .shelved: (.todo, true)
         case .done, .cancelled: (.done, false)
         }

@@ -443,8 +443,10 @@ private struct PadRoutes: ViewModifier {
         @Bindable var model = model
         content
             .environment(\.padRouter, router)
-            .sheet(isPresented: cover ? .constant(false) : $model.shellSettings) { settings.presentationSizing(.page) }
-            .fullScreenCover(isPresented: cover ? $model.shellSettings : .constant(false)) {
+            .sheet(isPresented: cover ? .constant(false) : $model.shellSettings,
+                   onDismiss: { model.consumePendingLinkSheet() }) { settings.presentationSizing(.page) }
+            .fullScreenCover(isPresented: cover ? $model.shellSettings : .constant(false),
+                             onDismiss: { model.consumePendingLinkSheet() }) {
                 settings
                     .environment(\.horizontalSizeClass, .compact)
                     .accessibilityAction(.escape) { model.shellSettings = false } // VoiceOver's scrub, as on a sheet

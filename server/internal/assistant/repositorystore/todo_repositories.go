@@ -485,24 +485,32 @@ func ImportTodoRepositoryLinkDetailsTx(ctx context.Context, tx pgx.Tx, id string
 	if source == "explicit" {
 		provenance = repository.LinkProvenanceExplicit
 	}
-	rows, err := repository.MergeTaskLinkDetails(cur.Repositories, pending, catalog, provenance)
+	out, changed, err = mergeTodoRepositoryLinksTx(ctx, tx, cur, pending, catalog, provenance)
 	if err != nil {
 		return out, false, err
 	}
-	if !reflect.DeepEqual(rows, cur.Repositories) {
-		if cur.Revision >= repository.MaxRevision {
-			return out, false, repository.Problem("limit")
-		}
-		cur.Repositories = rows
-		cur.Revision++
-		changed = true
-		if err := writeTodoRepositoriesTx(ctx, tx, cur); err != nil {
-			return out, false, err
-		}
-	}
-	out = cur
 	err = rememberTodoRepositoryLinksTx(ctx, tx, id, canonical, source == "legacy")
 	return out, changed && err == nil, err
+}
+
+func mergeTodoRepositoryLinksTx(ctx context.Context, tx pgx.Tx, cur repository.TaskSet, links []repository.LinkInput, catalog repository.Catalog, provenance repository.LinkProvenance) (repository.TaskSet, bool, error) {
+	rows, err := repository.MergeTaskLinkDetails(cur.Repositories, links, catalog, provenance)
+	if err != nil {
+		return cur, false, err
+	}
+	if reflect.DeepEqual(rows, cur.Repositories) {
+		return cur, false, nil
+	}
+	if cur.Revision >= repository.MaxRevision {
+		return cur, false, repository.Problem("limit")
+	}
+	next := cur
+	next.Repositories = rows
+	next.Revision++
+	if err := writeTodoRepositoriesTx(ctx, tx, next); err != nil {
+		return cur, false, err
+	}
+	return next, true, nil
 }
 
 func reportedDeliveryPRClaimed(ctx context.Context, tx pgx.Tx, id, canonicalURL string) (bool, error) {

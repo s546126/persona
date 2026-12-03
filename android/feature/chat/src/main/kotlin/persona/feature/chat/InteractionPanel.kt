@@ -103,8 +103,8 @@ internal fun InteractionPanel(
         val stoppedWork = requestBlock != null && request.isManagerWorkCard
         val localOnly = request.isLocalDiscard(requestBlock)
         if ((localOnly && onDiscardLocal != null) || stoppedWork || (request.kind == "question" && request.canCancel == true)) {
-            val canClose = busyId == null && !linkVisible && if (localOnly) onDiscardLocal != null else
-                request.id !in uncertainIds && !RequestExpiry.expired(request.expiresAt, now)
+            val canClose = !request.answerLocked && busyId == null && !linkVisible && if (localOnly) onDiscardLocal != null else
+                (request.answerDeliveryState != null || request.id !in uncertainIds) && !RequestExpiry.expired(request.expiresAt, now)
             JIconButton(PhIcons.X, stringResource(if (localOnly) R.string.chat_card_discard_local else R.string.chat_question_close), {
                 if (canClose) {
                     if (localOnly) onDiscardLocal?.invoke(request)
@@ -224,16 +224,18 @@ internal fun InteractionForm(
         while (true) { value = Instant.now(); delay(1_000) }
     }
     val expired = RequestExpiry.expired(interaction.expiresAt, now)
+    val delivery = interaction.answerDeliveryState
+    val deliveryUncertain = uncertain && delivery == null
     var password by rememberTransientSecret(interaction.id, clearWhen = expired || uncertain)
     var fieldValues by rememberTransient(interaction.id, clearWhen = expired || uncertain, empty = emptyMap<String, String>())
     // A stopped Agent cannot receive a message, but its manager can still settle explicit defer choices and dismiss
     // its own work card. Other blocked cards, including permissions, keep the original read-only behavior (#6839).
     val blocked = blockedReason != null
     val stoppedWork = blocked && interaction.isManagerWorkCard
-    val unavailable = expired || uncertain || readOnly || linkVisible
+    val unavailable = expired || deliveryUncertain || readOnly || linkVisible || interaction.answerLocked
     val context = AnswerContext(state = if (unavailable || (blocked && !stoppedWork)) "unknown" else "pending", sending = busy,
         fullPlanRead = planRead)
-    val editable = !busy && !expired && !uncertain && !readOnly && !linkVisible && (!blocked || stoppedWork)
+    val editable = !busy && !unavailable && (!blocked || stoppedWork)
     fun act(action: AnswerAction, value: AnswerDraft = draft) {
         if (RequestExpiry.expired(interaction.expiresAt, Instant.now())) return
         // A stopped card's page turn is navigation only, as on Web. AnswerBuilder may resolve Advance when every
@@ -414,12 +416,14 @@ internal fun InteractionForm(
         // Always present (empty and sizeless when idle) so a screen reader announces "Sending" / "Delivery not confirmed" after an answer;
         // the countdown stays outside, or it would be read out every minute.
         Column(Modifier.testTag("request-status").semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
-            if (uncertain) PendingBadge(PendingStatus.Unconfirmed)
-            if (!readOnly && (uncertain || busy)) Text(stringResource(if (uncertain) R.string.chat_request_uncertain else R.string.chat_request_busy),
-                style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2)
-            if (refusal != null) Text(refusal, style = PersonaTheme.type.callout, color = PersonaTheme.palette.cautionText)
+            if (deliveryUncertain) PendingBadge(PendingStatus.Unconfirmed)
+            if (!readOnly && !interaction.answerLocked && (deliveryUncertain || busy)) {
+                Text(stringResource(if (deliveryUncertain) R.string.chat_request_uncertain else R.string.chat_request_busy),
+                    style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2)
+            }
+            if (delivery == null && refusal != null) Text(refusal, style = PersonaTheme.type.callout, color = PersonaTheme.palette.cautionText)
         }
-        if (readOnly || (full && !uncertain && !busy)) Text(
+        if (readOnly || (full && delivery == null && !uncertain && !busy)) Text(
             if (readOnly) stringResource(R.string.chat_request_read_only)
             else RequestExpiry.label(interaction.expiresAt, now)?.text() ?: stringResource(R.string.chat_request_waiting),
             style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2)
@@ -542,6 +546,7 @@ internal fun InteractionForm(
                 Column(Modifier.heightIn(max = maxHeight * 0.6f).verticalScroll(rememberScrollState())) { actions() }
             }
         }
+        AnswerDeliveryLine(interaction, Modifier.padding(top = Tokens.Space.xs))
     }
     if (terminalHelp) TerminalHelpDialog { terminalHelp = false }
 }

@@ -11,7 +11,7 @@ import (
 )
 
 func ruleFixture(id, key string) proto.AssistantEntry {
-	return proto.AssistantEntry{ID: id, Type: "rule", Text: "Reply in the configured language.",
+	return proto.AssistantEntry{ID: proto.AssistantEntryID(id), Type: "rule", Text: "Reply in the configured language.",
 		Scope: proto.AssistantEntryScope{Executor: "assistant"}, By: "enkeep", Trust: "agent", Status: "active",
 		Rule: &proto.AssistantEntryRule{Rulebook: "example-book", Key: key, Group: "style", Priority: 10}}
 }
@@ -136,7 +136,7 @@ func TestWriteAssistantRuleEntry(t *testing.T) {
 	// An expired entry does not hold its key.
 	expired := ruleFixture("entry-expired", "expiry.key")
 	expiredAt := time.Now().Add(-time.Second)
-	expired.ExpiresAt = &expiredAt
+	expired.ExpiresAt = expiredAt
 	if _, err := write(RuleEntryWrite{Entry: expired}); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestWriteAssistantRuleEntry(t *testing.T) {
 	}
 	var active []string
 	for _, e := range page.Entries {
-		active = append(active, e.ID)
+		active = append(active, string(e.ID))
 	}
 	if !slices.Equal(active, []string{"entry-merged", "entry-after-expiry"}) {
 		t.Fatalf("active = %v", active)

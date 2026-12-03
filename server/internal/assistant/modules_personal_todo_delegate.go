@@ -9,7 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
-const personalTodoLinkKind = "personal_todo"
+const personalTodoLinkKind = db.PersonalTodoLinkKind
 
 func (p personalTodoPort) Delegate(ctx context.Context, id modapi.PersonalTodoID) (modapi.PersonalTodoDelegation, error) {
 	if err := p.load(ctx); err != nil {

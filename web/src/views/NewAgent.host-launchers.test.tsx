@@ -8,6 +8,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Launcher, Machine } from "../lib/types";
+import type { NewAgentPreset } from "../lib/new-agent";
 
 const state = vi.hoisted(() => ({ loaded: true, features: [] as string[], machines: [] as Machine[] }));
 vi.mock("../lib/current-assistant", async () => {
@@ -45,6 +46,7 @@ const PURPOSE = { purpose: { id: "agent.new", effective: { provider: "launcher.c
 const asked: string[] = [];
 // how the list for ?host=paseo is answered: at once, after `hold` resolves, or with a failure
 let paseoReply: "ok" | "fail" | Promise<void> = "ok";
+let paseoLaunchers = PASEO;
 
 let host: HTMLDivElement;
 let root: Root;
@@ -66,6 +68,7 @@ beforeEach(() => {
   launched.length = 0;
   asked.length = 0;
   paseoReply = "ok";
+  paseoLaunchers = PASEO;
   localStorage.clear();
   localStorage.setItem("new.machine", "box");
   localStorage.setItem("new.cwd.box", "/code/app");
@@ -84,7 +87,7 @@ beforeEach(() => {
       const reply = paseoReply;
       if (reply === "fail") return json({ error: "Paseo did not answer" }, 502);
       if (reply !== "ok") await reply;
-      return json({ launchers: PASEO, default: { provider: "claude", model: "opus" } });
+      return json({ launchers: paseoLaunchers, default: { provider: "claude", model: "opus" } });
     }
     return json({ path: "/code", entries: [] });
   }));
@@ -99,8 +102,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function open() {
-  await act(async () => root.render(<NewAgent open onClose={() => {}} />));
+async function open(preset?: NewAgentPreset) {
+  await act(async () => root.render(<NewAgent open preset={preset} onClose={() => {}} />));
   await flush();
 }
 
@@ -212,4 +215,65 @@ describe("New Agent's list follows Open in (#19313)", () => {
     expect(q('[data-testid="start-host"]')).toBeNull();
     expect(listsAsked()).toEqual(["/api/v1/machines/box/launchers"]);
   });
+});
+
+const continuation: NewAgentPreset = {
+  machineId: "box",
+  cwd: "/code/checkout",
+  host: "paseo",
+  launcher: "claude-sub",
+  forwards: [{ id: "source", kind: "context", title: "Checkout review", url: "persona://session/box/source", text: "Continue this work." }],
+  continuation: { todo: { id: "checkout", title: "Improve checkout" } },
+};
+
+it("opens from a read-only Agent with its folder, host-specific launcher, source link and to-do", async () => {
+  await open(continuation);
+  expect(listsAsked()).toEqual(["/api/v1/machines/box/launchers?host=paseo"]);
+  expect(engine("Paseo").getAttribute("aria-checked")).toBe("true");
+  expect(button("Box").getAttribute("aria-pressed")).toBe("true");
+  expect(q("[data-new-agent-forward]")?.textContent).toContain("Checkout review");
+  expect(q("[data-new-agent-continuation-todo]")?.textContent).toContain("Improve checkout");
+  expect(launched).toHaveLength(0);
+  start();
+  expect(launched).toHaveLength(1);
+  expect(launched[0]).toMatchObject({
+    machineId: "box", cwd: "/code/checkout", launcher: "claude-sub", host: "paseo", todoId: "checkout",
+    text: expect.stringContaining('url="persona://session/box/source"'),
+  });
+});
+
+it.each([false, true])("counts the source context as a Codex first message (removed: %s)", async (removed) => {
+  paseoLaunchers = PASEO.map((entry) => entry.name === "codex-cpa" ? { ...entry, prompt_optional: false } : entry);
+  await open({ ...continuation, launcher: "codex-cpa" });
+  expect(button(t("newagent.start")).disabled).toBe(false);
+
+  if (removed) {
+    act(() => q<HTMLButtonElement>("[data-new-agent-forward] button")!.click());
+    const reason = q('[data-testid="new-agent-start-reason"]');
+    expect(reason?.getAttribute("data-blocker-code")).toBe("prompt_required");
+    expect(button(t("newagent.start")).getAttribute("aria-describedby")).toBe(reason?.id);
+    expect(button(t("newagent.start")).disabled).toBe(true);
+    return;
+  }
+
+  start();
+  expect(launched).toHaveLength(1);
+  expect(launched[0]).toMatchObject({ launcher: "codex-cpa", inlinePrompt: true, todoId: "checkout",
+    text: expect.stringContaining('url="persona://session/box/source"'),
+  });
+});
+
+it("keeps an offline source selected and uses the fallback computer's folder and host only after a choice", async () => {
+  state.machines[0] = { ...state.machines[0], online: false };
+  state.machines.push({ id: "other", name: "Other computer", online: true, engine_hosts: ["orca"], engine_default: "orca" });
+  localStorage.setItem("new.machine", "other");
+  localStorage.setItem("new.cwd.other", "/other/project");
+  await open(continuation);
+  expect(button("Box").getAttribute("aria-pressed")).toBe("true");
+  expect(button(t("newagent.start")).disabled).toBe(true);
+  act(() => button("Other computer").click());
+  await flush();
+  start();
+  expect(launched).toHaveLength(1);
+  expect(launched[0]).toMatchObject({ machineId: "other", cwd: "/other/project", todoId: "checkout", host: undefined });
 });

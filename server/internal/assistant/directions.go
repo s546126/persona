@@ -357,6 +357,10 @@ func (s *Service) directionsSync(ctx context.Context) {
 	if !s.todosLoaded() {
 		return // the projects come from the todos: the next publish after they load compares again
 	}
+	if err := s.repairDirectionLeaders(ctx); err != nil {
+		s.logf("reconcile direction leaders: %v", err)
+		return
+	}
 	cfg := s.settings(ctx)
 	titles, ok := s.conversationTitles()
 	if !ok {
@@ -366,12 +370,28 @@ func (s *Service) directionsSync(ctx context.Context) {
 	pnames, pok := s.projectNames(ctx)
 	now := time.Now().UTC()
 	tell := s.todoEventsOn()
+	var deleted map[string]deletedConversation
+	if len(cfg.Leaders) != 0 {
+		var err error
+		if deleted, err = s.deletedConversationsSnapshot(ctx); err != nil {
+			return
+		}
+	}
 	leaderMachines := make(map[string]string, len(cfg.Leaders))
 	for _, id := range cfg.Leaders {
 		if id == "" || id == cfg.Main {
 			continue
 		}
-		leaderMachines[id] = s.directionMachine(ctx, cfg, id)
+		host := s.directionMachine(ctx, cfg, id)
+		// Routing may fall back to the manager. Never record a deleted location as this
+		// direction's host: a later reconciliation would mistake that guess for deletion proof.
+		if len(deleted) != 0 && slices.ContainsFunc(s.physicalAliases(host), func(alias string) bool {
+			row, ok := lookupRuntimeListID(deleted, alias, id)
+			return ok && !row.Hidden
+		}) {
+			continue
+		}
+		leaderMachines[id] = host
 	}
 
 	b.mu.Lock()

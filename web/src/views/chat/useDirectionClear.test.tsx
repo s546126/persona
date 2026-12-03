@@ -90,6 +90,7 @@ it("confirms the shown turn and polls the same clear request until it is accepte
     { ...posts[0], confirmation_token: "proof" },
   ]);
   expect(onCleared).toHaveBeenCalledWith({ epoch: 5, history: "after", clear_floor_seq: 8, clear_floor_at: at });
+  expect(toast).toHaveBeenLastCalledWith(expect.any(String), "ok");
   expect(controls.busy).toBe(false);
 });
 
@@ -104,7 +105,41 @@ it.each([
   await act(async () => { await vi.dynamicImportSettled(); });
   expect(reads).toBe(2);
   expect(onRefresh).toHaveBeenCalledOnce();
-  expect(toast).toHaveBeenLastCalledWith(expect.stringContaining(copy), "error");
+  expect(controls.error).toContain(copy);
   expect(onCleared).not.toHaveBeenCalled();
   expect(getAsk()).toBeNull();
+});
+
+it("surfaces the server message on 409 segment_turn_unverified and clears it on dismiss", async () => {
+  const serverMessage = "这台电脑无法安全地只中断这一轮。请等对话结束。";
+  replies = [{
+    status: 409,
+    body: {
+      epoch: 2,
+      code: "segment_turn_unverified",
+      message: serverMessage,
+      state: { status: "unknown", reason: "segment_turn_unverified" },
+    },
+  }];
+  await render();
+  await act(async () => { expect(await controls.clear()).toBe(false); });
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(controls.error).toContain(serverMessage);
+  expect(onCleared).not.toHaveBeenCalled();
+  await act(async () => { controls.dismissError(); });
+  expect(controls.error).toBeUndefined();
+});
+
+it("surfaces the server message on non-409 non-2xx responses and falls back when message is blank", async () => {
+  const serverMessage = "暂时无法清理对话，请重试。";
+  replies = [{ status: 503, body: { code: "segment_clear_unavailable", message: serverMessage } }];
+  await render();
+  await act(async () => { expect(await controls.clear()).toBe(false); });
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(controls.error).toContain(serverMessage);
+
+  replies = [{ status: 409, body: { code: "segment_turn_unverified", message: "   " } }];
+  await act(async () => { expect(await controls.clear()).toBe(false); });
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(controls.error).toContain("HTTP 409");
 });

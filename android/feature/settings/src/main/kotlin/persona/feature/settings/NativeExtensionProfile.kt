@@ -37,7 +37,7 @@ internal object NativeExtensionProfile {
                         if (point.jsonObject.keys.any { it in setOf("open", "high", "low", "close", "volume") }) gaps.add("$path.points.ohlc")
                     }
                     if (isAction && "reply" in value) gaps.add("$path.reply")
-                    if (isAction && value["open"]?.jsonPrimitive?.content?.let { !ExtensionViewText.isHttps(it) } == true) gaps.add("$path.open")
+                    if (isAction && value["open"]?.jsonPrimitive?.content?.let { ExtensionViewText.openTarget(it) == null } == true) gaps.add("$path.open")
                     if ("gauge" in value && "image" in value) gaps.add("$path.image")
                     if ("src" in value || "image" in value) {
                         val src = (value["src"] ?: value["image"]) as? JsonObject

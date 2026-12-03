@@ -40,11 +40,22 @@ type todoBoardItemMeta struct {
 	itemType    string
 }
 
+type todoBoardOptions struct {
+	foldChildren        bool
+	includeOpenChildren bool
+	listCounts          *assistantwire.TodoCounts // Legacy rollup. When nil, count all tasks in their own buckets.
+}
+
 // buildTodoBoardProjectionWithOptions deterministically computes the complete server-owned board projection tree
 // for GET /api/v1/todos under todos_v2=true from the projected rows and their list counts.
 func buildTodoBoardProjectionWithOptions(items []listedTodo, directions map[string]string, foldChildren bool, listCounts assistantwire.TodoCounts) *assistantwire.TodoBoardProjection {
+	return projectTodoBoard(items, directions, todoBoardOptions{foldChildren: foldChildren, listCounts: &listCounts})
+}
+
+func projectTodoBoard(items []listedTodo, directions map[string]string, options todoBoardOptions) *assistantwire.TodoBoardProjection {
 	metaByID := make(map[string]*todoBoardItemMeta, len(items))
 	orderedIDs := make([]string, 0, len(items))
+	legacy := options.listCounts != nil
 
 	for _, item := range items {
 		if item.ID == "" {
@@ -55,10 +66,15 @@ func buildTodoBoardProjectionWithOptions(items []listedTodo, directions map[stri
 		}
 		sec, sub := classifyBoardSection(item)
 		rank := math.MaxInt
-		needsYou := sec == boardSectionNeedsYou && !item.Quiet
+		needsYou := sec == boardSectionNeedsYou
 		if item.View != nil {
 			rank = item.View.Rank
-			needsYou = projectionViewNeedsYou(*item.View, item.Quiet)
+		}
+		if legacy {
+			needsYou = needsYou && !item.Quiet
+			if item.View != nil {
+				needsYou = projectionViewNeedsYou(*item.View, item.Quiet)
+			}
 		}
 		itemType := strings.TrimSpace(item.ItemType)
 		if itemType == "" {
@@ -76,12 +92,17 @@ func buildTodoBoardProjectionWithOptions(items []listedTodo, directions map[stri
 		orderedIDs = append(orderedIDs, item.ID)
 	}
 
-	// Board section totals for display include folded rows. Summary counts follow the list's direct-parent rollup,
-	// independently of whether the user folds children on the board.
+	// The legacy board summary follows the list's direct-parent rollup even when folding is disabled.
 	countedBySection := make(map[assistantwire.TodoBoardSectionKey]int, len(assistantwire.TodoBoardSectionKeys))
 	for _, id := range orderedIDs {
 		m := metaByID[id]
 		parent := metaByID[m.item.PartOf]
+		if !legacy {
+			if parent != nil && parent != m {
+				addBoardChildSummary(parent, m)
+			}
+			continue
+		}
 		if parent != nil {
 			m.carried = todoBoardCarried(m.item, parent.item, parent.section)
 		}
@@ -95,13 +116,16 @@ func buildTodoBoardProjectionWithOptions(items []listedTodo, directions map[stri
 		return compareBoardMeta(metaByID[a], metaByID[b])
 	})
 
-	// Resolve cycle-safe top-level ancestor goal and whether each child surfaces as a blocker.
+	// Resolve the ancestor that carries hidden descendants and the children that surface as blockers.
 	foldedChildren := make(map[string][]wireids.TodoID)
 	surfacedChildren := make(map[string][]wireids.TodoID)
-	if foldChildren {
+	if options.foldChildren {
 		for _, id := range orderedIDs {
 			m := metaByID[id]
-			rootID := resolveBoardRootGoalID(id, metaByID)
+			if options.includeOpenChildren && !isBoardClosedSection(m.section) {
+				continue
+			}
+			rootID := resolveBoardFoldTarget(id, metaByID, options.includeOpenChildren)
 			if rootID == "" {
 				continue
 			}
@@ -129,7 +153,7 @@ func buildTodoBoardProjectionWithOptions(items []listedTodo, directions map[stri
 	for _, id := range orderedIDs {
 		m := metaByID[id]
 		rawBySection[m.section]++
-		// Folded non-surfaced children live inside their top-level parent entry.
+		// Folded non-surfaced children live inside their ancestor's entry.
 		if m.rootGoalID != "" && !m.surfaced {
 			continue
 		}
@@ -137,6 +161,12 @@ func buildTodoBoardProjectionWithOptions(items []listedTodo, directions map[stri
 			TodoID:       wireids.TodoID(id),
 			ChildSummary: m.item.ChildSummary,
 			ParentTitle:  m.item.ParentTitle,
+		}
+		if options.includeOpenChildren && isBoardOpenSection(m.section) {
+			parent := metaByID[m.item.PartOf]
+			if parent != nil && parent != m && parent.directionID == m.directionID && isBoardOpenSection(parent.section) {
+				entry.PartOf = wireids.TodoID(parent.item.ID)
+			}
 		}
 		if fc := foldedChildren[id]; len(fc) > 0 {
 			entry.FoldedChildIds = fc
@@ -159,7 +189,18 @@ func buildTodoBoardProjectionWithOptions(items []listedTodo, directions map[stri
 		})
 	}
 
-	counts := boardCountsFromSections(countedBySection, listCounts)
+	var counts assistantwire.TodoBoardCounts
+	if legacy {
+		counts = boardCountsFromSections(countedBySection, *options.listCounts)
+	} else {
+		listCounts := assistantwire.TodoCounts{NeedsYou: rawBySection[boardSectionNeedsYou]}
+		for _, group := range statusGroups {
+			if isBoardOpenSection(group.Key) {
+				listCounts.Open += group.TotalCount
+			}
+		}
+		counts = boardCountsFromSections(rawBySection, listCounts)
+	}
 
 	// 2. Build direction_groups.
 	dirBuckets := make(map[string][]*todoBoardItemMeta)
@@ -285,6 +326,26 @@ func boardCountsFromSections(sections map[assistantwire.TodoBoardSectionKey]int,
 	}
 }
 
+func addBoardChildSummary(parent, child *todoBoardItemMeta) {
+	if parent.item.ChildSummary == nil {
+		parent.item.ChildSummary = &assistantwire.TodoChildSummary{}
+	}
+	sum := parent.item.ChildSummary
+	sum.Total++
+	if isBoardClosedSection(child.section) {
+		sum.Done++
+	}
+	if isBoardOpenSection(child.section) {
+		sum.Open++
+	}
+	switch child.section {
+	case boardSectionNeedsYou:
+		sum.NeedsYou++
+	case boardSectionInProgress, boardSectionPendingReview:
+		sum.Working++
+	}
+}
+
 func todoBoardCarried(row, parent listedTodo, parentSection assistantwire.TodoBoardSectionKey) bool {
 	// A canonical parent does not carry its step's own action.
 	return todoCarriedByParent(row.Todo, !isBoardClosedSection(parentSection)) &&
@@ -374,9 +435,9 @@ func classifyBoardSection(t listedTodo) (section assistantwire.TodoBoardSectionK
 	}
 }
 
-// resolveBoardRootGoalID walks part_of to the highest ancestor present in metaByID.
-// Returns "" for top-level items, orphan children, self-references, or cycles.
-func resolveBoardRootGoalID(id string, metaByID map[string]*todoBoardItemMeta) string {
+// resolveBoardFoldTarget walks part_of to the root of the folded group. In the direction tree the group ends
+// at the first nonterminal ancestor or direction boundary.
+func resolveBoardFoldTarget(id string, metaByID map[string]*todoBoardItemMeta, directionTree bool) string {
 	start := metaByID[id]
 	if start == nil {
 		return ""
@@ -396,8 +457,15 @@ func resolveBoardRootGoalID(id string, metaByID map[string]*todoBoardItemMeta) s
 		if node == nil {
 			return ""
 		}
+		if directionTree && node.directionID != start.directionID {
+			return ""
+		}
 		next := strings.TrimSpace(node.item.PartOf)
-		if next == "" || next == cur || metaByID[next] == nil {
+		ancestor := metaByID[next]
+		if next == "" || next == cur || ancestor == nil {
+			return cur
+		}
+		if directionTree && (!isBoardClosedSection(node.section) || ancestor.directionID != node.directionID) {
 			return cur
 		}
 		cur = next

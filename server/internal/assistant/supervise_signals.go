@@ -165,10 +165,11 @@ type superviseSignal struct {
 	Unlinked []unlinkedPane `json:"unlinked,omitempty"`
 	Minutes  int
 	// A report's (sigReport): its kind (progress, question, blocked, done), evidence and the step it is on.
-	SourcePermission proto.SourcePermission
-	Report           string
-	Evidence         []string
-	Step, Steps      int
+	DeliveryAssociationPR string // exact PR whose association failure is rechecked before delivery
+	SourcePermission      proto.SourcePermission
+	Report                string
+	Evidence              []string
+	Step, Steps           int
 	// no_progress: the tool calls the hub saw in the stretch, and how many were waits or repeats (supervise_progress.go).
 	Calls, Waits int
 	// Orphan: why nobody works on it (sigOrphaned): orphanError, orphanClosed or orphanOffline.
@@ -317,7 +318,14 @@ func (g superviseSignal) id() string {
 		return id
 	}
 	if g.Kind == sigReport || g.Kind == sigCheck {
-		return g.Todo + "|" + g.Kind + ":" + g.Report
+		id := g.Todo + "|" + g.Kind + ":" + g.Report
+		if g.Kind == sigReport && g.DeliveryAssociationPR != "" {
+			return id + "@delivery-association:" + normalizePRKey(g.DeliveryAssociationPR)
+		}
+		if g.Kind == sigReport && strings.HasPrefix(g.Key, "missing-delivery-pr:") {
+			return id + "@missing-delivery-pr"
+		}
+		return id
 	}
 	if g.Kind == sigAsk || g.Kind == sigAgentSendReplies { // each recipient is an entry of its own
 		return g.Todo + "|" + g.Kind + "@" + g.To
@@ -431,6 +439,15 @@ type superviseBook struct {
 	// inboxReminders answers the Inbox's side of a queued reminder's recheck (supervise_digest.go); the Inbox module
 	// sets it when it registers (inbox_module.go), before any digest runs.
 	inboxReminders inboxReminderReader
+	// investigationWakes bounds repeated supervisor wakes when owner Pass/Close/Delete
+	// hits the same unconfirmed or stale investigation findings version. Protected by mu.
+	investigationWakes map[string]investigationWakeRecord
+}
+
+type investigationWakeRecord struct {
+	key string
+	at  time.Time
+	seq uint64
 }
 
 func (b *superviseBook) init() {

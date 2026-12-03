@@ -57,7 +57,7 @@ func TestSendRulebookViewSkipsWhatWasConfirmedAndFollowsExpiry(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	expires := now.Add(10 * time.Minute)
 	temporary := exampleRule("e-2", "style", "temp", 1, "Temporary rule.")
-	temporary.ExpiresAt = &expires
+	temporary.ExpiresAt = expires
 	entries := []proto.AssistantEntry{exampleRule("e-1", "style", "keep", 1, "Lasting rule."), temporary}
 	cfg := viewRulebook()
 

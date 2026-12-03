@@ -309,6 +309,7 @@ go server/internal/teamdocs core
 go server/internal/terminalmaintenance core
 go server/internal/testhome core
 go server/internal/textfmt core
+go server/internal/textlang core
 go server/internal/tmux core
 go server/internal/tokenuse core
 go server/internal/toolcli core

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -155,7 +157,14 @@ func (s *Service) criterionReviewRoutes() {
 			return
 		}
 		s.reviewDismissals.actions.acquire(id)
-		defer s.reviewDismissals.actions.release(id)
+		actionHeld := true
+		releaseAction := func() {
+			if actionHeld {
+				actionHeld = false
+				s.reviewDismissals.actions.release(id)
+			}
+		}
+		defer releaseAction()
 		task, ok := s.todoNow(id)
 		if !ok {
 			apierr.Write(w, http.StatusNotFound, db.ErrTodoNotFound)
@@ -252,18 +261,77 @@ func (s *Service) criterionReviewRoutes() {
 			return
 		}
 		delivery := "none"
+		supervisorNotified := false
+		var handoffSig *superviseSignal
 		if in.Action == "return" {
-			text := prompts.RenderCriterionRework(in.Criterion, strings.TrimSpace(in.Reason), string(s.lang(r.Context())))
-			if _, err := s.sendToTask(r.Context(), task, text); err != nil {
+			reason := strings.TrimSpace(in.Reason)
+			text := prompts.RenderCriterionRework(in.Criterion, reason, string(s.lang(r.Context())))
+			if _, sendErr := s.sendToTask(r.Context(), task, text); sendErr != nil {
 				delivery = "failed"
-				s.logf("task %s: criterion return recorded, Agent delivery failed: %v", id, err)
+				s.logf("task %s: criterion return recorded, Agent delivery failed: %v", id, sendErr)
+				if cur, ok := s.todoNow(id); ok {
+					sig := superviseSignal{
+						Todo:    id,
+						Kind:    sigIdle,
+						Key:     criterionReturnHandoffKey(in.Revision),
+						Handoff: true,
+						Detail:  criterionReturnHandoffDetail(in.Criterion, reason, sendErr, s.botLang(r.Context())),
+					}
+					if s.canHandoffCriterionReturn(r.Context(), cur, sig) {
+						if cur.Supervision.state(cur) == reviewUserCheck {
+							ask, hasAsk := s.askCopy(id)
+							if reopenErr := s.reopenTodo(r.Context(), id); reopenErr != nil {
+								s.logf("task %s: criterion return reopen user_check: %v", id, reopenErr)
+							} else if hasAsk && !decideAsk(&ask) && !ask.Conclusion {
+								s.answeredInWords(r.Context(), id, ask.AskedAt)
+								s.askChanged(r.Context())
+							}
+						}
+						handoffSig = &sig
+					}
+				}
 			} else {
 				delivery = "sent"
 			}
 		}
 		current, _ := s.todoNow(id)
-		apierr.WriteJSON(w, map[string]any{"todo": s.withBrief(formatTodo(current)), "delivery": delivery})
+		releaseAction()
+		if handoffSig != nil {
+			if s.signalReplacing(nil, *handoffSig) {
+				supervisorNotified = true
+			} else {
+				s.logf("task %s: criterion return supervisor handoff signal was not persisted", id)
+			}
+		}
+		reply := map[string]any{"todo": s.withBrief(formatTodo(current)), "delivery": delivery}
+		if supervisorNotified {
+			reply["supervisor_notified"] = true
+		}
+		apierr.WriteJSON(w, reply)
 	})
+}
+
+func (s *Service) canHandoffCriterionReturn(ctx context.Context, t Todo, sig superviseSignal) bool {
+	if t.DoneAt != nil || t.Supervision == nil {
+		return false
+	}
+	if t.Supervision.Supervisor == "" && t.Origin == "" && s.settings(ctx).Main == "" {
+		return false
+	}
+	return s.supervisionAllowed(ctx, sig) && !s.reporterStopped(ctx, t.Origin)
+}
+
+func criterionReturnHandoffKey(revision string) string {
+	return "criterion-return|" + revision
+}
+
+func criterionReturnHandoffDetail(criterion, reason string, sendErr error, l i18n.Lang) string {
+	return fmt.Sprintf(
+		"Owner returned criterion %q (%s), but delivery to the task Agent failed (%s). Take over: inspect the task, start or resume a worker if needed, and verify the returned criterion.",
+		clip(oneLine(criterion), 200),
+		clip(oneLine(reason), 300),
+		decisionNotDeliveredReason(sendErr, l),
+	)
 }
 
 // observeCriterionPR adds reference facts without changing delivery roles or the supervision activity clock.

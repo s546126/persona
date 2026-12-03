@@ -52,6 +52,9 @@ nonisolated struct SecretHandoffRequest: Sendable {
     var prompt: String
     /// A browser fill's website (`site`, #20352): the card fills a sign-in on that site, not an Agent's start.
     var site: String
+    /// An app's fill (`app`, its bundle id `app_id`, #20352): computer_run fills a sign-in in that app on the Mac.
+    var app: String
+    var appID: String
     /// What an Agent's hand-off starts through (`launcher`, `launcher_kind`, #20563): shown as it is.
     var launcher: String
     var launcherKind: LauncherKind?
@@ -61,7 +64,8 @@ nonisolated struct SecretHandoffRequest: Sendable {
         case provider, claude, script, function, alias, shell
     }
 
-    var isFill: Bool { !site.isEmpty }
+    var isFill: Bool { !site.isEmpty || isAppFill }
+    var isAppFill: Bool { !app.isEmpty }
 
     init(_ input: JSONValue?) {
         func text(_ v: JSONValue?) -> String { v?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
@@ -78,6 +82,8 @@ nonisolated struct SecretHandoffRequest: Sendable {
         cwd = text(input?["cwd"])
         prompt = text(input?["prompt"])
         site = text(input?["site"])
+        app = text(input?["app"])
+        appID = text(input?["app_id"])
         launcher = text(input?["launcher"])
         launcherKind = launcher.isEmpty ? nil : LauncherKind(rawValue: text(input?["launcher_kind"]))
     }
@@ -207,6 +213,13 @@ nonisolated extension Interaction {
     /// A manager's work card on an Agent (`persona_triage`). Its put-off choices and its dismiss send nothing to the Agent,
     /// so they stay open once the Agent has stopped and the rest of the card can't be answered (#6839, web #6753).
     var isManagerWork: Bool { kind == .question && toolName == "persona_triage" }
+
+    /// A prose-only Assistant fallback card ("Waiting for your reply in the conversation"):
+    /// manager-generated `persona_triage` question with no tool call, no subagent/side fold marker,
+    /// and no invented choices.
+    var isConversationReplyFallback: Bool {
+        isManagerWork && (toolUseID ?? "").isEmpty && foldedAs == nil && foldedSide == nil && (questions?.first?.options.isEmpty == true)
+    }
 
     /// A choice that only clears the card on the hub: a manager work card's single-choice option marked `defer`.
     func isLocalChoice(_ option: QuestionOption, in question: Question) -> Bool {

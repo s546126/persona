@@ -115,6 +115,8 @@ data class SettingsServices(
     val assistant: AssistantRepository? = null,
     /** Selected hub assistant settings API (`GET`/`PUT /api/v1/assistant`); null in demo or older call sites. */
     val assistantManagement: AssistantManagement? = null,
+    /** External source bindings and channel default policies; null resolves from Hilt when paired. */
+    val externalSources: ExternalSourcesApi? = null,
 )
 
 fun EntryProviderScope<NavKey>.settingsEntries(navigator: Navigator, services: SettingsServices? = null) {
@@ -163,6 +165,7 @@ internal fun SettingsServices.forAssistant(assistant: persona.core.contracts.api
         sent = sent?.forManager(id),
         standing = standing?.forManager(id),
         assistantManagement = assistantManagement?.forManager(id),
+        externalSources = externalSources?.forManager(id),
         // Its extensions and their source subscriptions (`/api/v1/subscriptions…`, answered by its own extension manager).
         extensions = extensions?.pinned(ManagerPins.of(listOf(listOf("extensions"), listOf("plugins"), listOf("subscriptions")), id)),
     )

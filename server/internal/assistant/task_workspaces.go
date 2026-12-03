@@ -22,7 +22,7 @@ import (
 type taskWorkspaceStore interface {
 	TaskWorkspace(context.Context, string, string) (*taskworkspace.Record, error)
 	BeginTaskWorkspace(context.Context, string, string, string, ...*taskworkspace.Record) (*taskworkspace.Record, error)
-	MutateTaskWorkspace(context.Context, string, string, int64, string, string) (*taskworkspace.Record, error)
+	MutateTaskWorkspace(context.Context, string, string, int64, string, string, ...time.Time) (*taskworkspace.Record, error)
 	SaveTaskWorkspaceResult(context.Context, string, string, int64, taskworkspace.Record) (*taskworkspace.Record, error)
 }
 type BackendWorkspaceInspection struct {
@@ -267,13 +267,18 @@ func (s *Service) CancelBackendWorkspace(ctx context.Context, id, op string) (*t
 	}
 	return r, nil
 }
-func (s *Service) CleanupBackendWorkspace(ctx context.Context, id, op string, force, deleteBranch bool) (*taskworkspace.Record, error) {
+func (s *Service) CleanupBackendWorkspace(ctx context.Context, id, op string, force, deleteBranch bool, closedBefore ...time.Time) (*taskworkspace.Record, error) {
 	st, r, err := s.backendWorkspace(ctx, id, op)
 	if err != nil {
 		return r, err
 	}
 	if r.State == "removed" {
 		return r, nil
+	}
+	if len(closedBefore) > 0 && (r.NodeOperationID == "" || r.NodeOperationID == r.OperationID) {
+		if _, err := s.inspectCrossHostWorkspace(ctx, r); err != nil {
+			return r, err
+		}
 	}
 	if slices.ContainsFunc(r.Uses, func(use string) bool { return strings.HasPrefix(use, "launch_") }) {
 		if err := s.releaseStoppedBackendUses(ctx, r, ""); err != nil {
@@ -292,7 +297,7 @@ func (s *Service) CleanupBackendWorkspace(ctx context.Context, id, op string, fo
 		if owned == nil || owned.WorkspaceID != r.WorkspaceID || owned.NodeOperationID != "" && owned.NodeOperationID != owned.OperationID {
 			return r, taskworkspace.Failure("identity_mismatch", "cleanup", r.OperationID, "", r.Plan.RootPath)
 		}
-		physical, err := s.CleanupBackendWorkspace(ctx, id, owned.OperationID, force, deleteBranch)
+		physical, err := s.CleanupBackendWorkspace(ctx, id, owned.OperationID, force, deleteBranch, closedBefore...)
 		if err != nil {
 			return r, err
 		}
@@ -300,7 +305,7 @@ func (s *Service) CleanupBackendWorkspace(ctx context.Context, id, op string, fo
 			r.Error = physical.Error
 			return r, nil
 		}
-		r, err = st.MutateTaskWorkspace(ctx, id, r.OperationID, r.Revision, "cleanup", "")
+		r, err = st.MutateTaskWorkspace(ctx, id, r.OperationID, r.Revision, "cleanup", "", closedBefore...)
 		if err != nil {
 			return r, err
 		}
@@ -311,7 +316,7 @@ func (s *Service) CleanupBackendWorkspace(ctx context.Context, id, op string, fo
 		result.Error = nil
 		return st.SaveTaskWorkspaceResult(ctx, id, r.OperationID, r.Revision, result)
 	}
-	r, err = st.MutateTaskWorkspace(ctx, id, r.OperationID, r.Revision, "cleanup", "")
+	r, err = st.MutateTaskWorkspace(ctx, id, r.OperationID, r.Revision, "cleanup", "", closedBefore...)
 	if err != nil {
 		return r, err
 	}

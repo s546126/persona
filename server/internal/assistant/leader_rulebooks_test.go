@@ -48,7 +48,7 @@ func TestFitRulebookSnapshotKeepsHardLines(t *testing.T) {
 	// An expired rule is not active and never counts as left out.
 	expired := exampleRule("x-1", "safety", "gone", 99, "Expired hard line.")
 	past := now.Add(-time.Minute)
-	expired.ExpiresAt = &past
+	expired.ExpiresAt = past
 	entries = append(entries, expired)
 
 	// Within the size: the whole rendering, nothing left out.

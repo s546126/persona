@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // The manager carries the extensions, the connectors and the bots too (internal/extmgr, docs/extensions/extensions.md "Who owns what"):
@@ -156,6 +157,7 @@ func (s *Service) SetExtensions(e ExtensionTools) {
 	}
 	s.transcriptionReadinessReset()
 	s.setMemorySources(e) // the memory extensions' entries (memory_extension_source.go)
+	s.setExtensionPreparedExecutor(e)
 }
 
 // AskCard is askHub for the extensions in this process: a card of theirs (a mail send, Cua's apps, persona_settings),
@@ -171,30 +173,44 @@ func (s *Service) AskPreparedCard(ctx context.Context, ix proto.Interaction, op 
 	return s.waitPreparedCard(ctx, ix, op)
 }
 
+func (b *BusHub) applyPreparedHub(ctx context.Context, interactionID string, r proto.Resolution) (string, error) {
+	out, err := buswire.Call(ctx, b.client, assistantwire.FleetApprovalApplyMethod,
+		assistantwire.FleetApprovalApply{InteractionID: wireids.InteractionID(interactionID), Resolution: r})
+	if err != nil {
+		return "", busError(err)
+	}
+	if out.Stale {
+		return "", approvalops.ErrStale
+	}
+	return out.Text, nil
+}
+
+func (b *BusHub) discardPreparedHub(ctx context.Context, interactionID, status string) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	_, _ = buswire.Call(ctx, b.client, assistantwire.FleetApprovalDiscardMethod,
+		assistantwire.FleetApprovalDiscard{
+			InteractionID: wireids.InteractionID(interactionID),
+			Status:        assistantwire.FleetApprovalDiscardStatus(status),
+		})
+}
+
 // askPreparedHub coordinates a hub-owned retained setting. Only its opaque ID
 // and replacement scope are public; the apply closure remains in the hub.
 func (b *BusHub) askPreparedHub(ctx context.Context, ix proto.Interaction, replacement string) (approvalops.Outcome, error) {
 	ix.SenderOptions, ix.DefaultSender = nil, ""
+	deniedText := "The user declined the change: nothing changed."
+	unansweredText := prompts.RenderSettingUnanswered()
 	op := approvalops.Operation{
 		Replacement: replacement,
-		Denied:      "The user declined the change: nothing changed.",
-		Unanswered:  prompts.RenderSettingUnanswered(),
+		Denied:      deniedText,
+		Unanswered:  unansweredText,
+		Durable:     buildHubSettingDurable(ix, replacement, deniedText, unansweredText),
 		Apply: func(ctx context.Context, r proto.Resolution) (string, error) {
-			out, err := buswire.Call(ctx, b.client, assistantwire.FleetApprovalApplyMethod,
-				assistantwire.FleetApprovalApply{InteractionID: ix.ID, Resolution: r})
-			if err != nil {
-				return "", busError(err)
-			}
-			if out.Stale {
-				return "", approvalops.ErrStale
-			}
-			return out.Text, nil
+			return b.applyPreparedHub(ctx, ix.ID, r)
 		},
 		Discard: func(ctx context.Context, status string) {
-			ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			defer cancel()
-			_, _ = buswire.Call(ctx, b.client, assistantwire.FleetApprovalDiscardMethod,
-				assistantwire.FleetApprovalDiscard{InteractionID: ix.ID, Status: status})
+			b.discardPreparedHub(ctx, ix.ID, status)
 		},
 	}
 	return b.svc.waitPreparedCard(ctx, ix, op)

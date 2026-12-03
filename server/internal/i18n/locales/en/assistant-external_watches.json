@@ -1,0 +1,17 @@
+{
+  "source_mail": "Mail",
+  "source_lark": "Lark",
+  "source_github": "GitHub",
+  "source_subscription": "Subscription",
+  "from": "From: {sender}",
+  "create_watch": "Create watch \"{title}\" on {source}.",
+  "resume_watch": "Resume watch \"{title}\" on {source}.",
+  "on_match_notify": "When matched: send a direct notification (no model run).",
+  "on_match_wake": "When matched: wake a conversation to read and follow up.",
+  "standing": "Stays active until you pause or delete it.",
+  "one_shot": "Triggers once, then turns off automatically.",
+  "filter_senders": "Senders: {value}.",
+  "filter_keywords": "Keywords: {value}.",
+  "filter_mentions": "Mentions: {value}.",
+  "declined": "You declined the watch rule change."
+}

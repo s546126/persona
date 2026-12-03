@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"regexp"
 	"runtime"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -49,14 +49,14 @@ const (
 
 var (
 	// securityIdentityLine matches `  1) <40 hex> "Apple Development: ... (TEAMID)"`.
-	securityIdentityLine = regexp.MustCompile(`^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"([^"]+)"`)
+	securityIdentityLine = lazyre.New(`^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"([^"]+)"`)
 	// codesignIdentifier matches `Identifier=a.out` (codesign -dv prints key=value; the fixed identifier is
 	// com.nwverse.* for a configured signer).
-	codesignIdentifier = regexp.MustCompile(`(?m)^Identifier[=:]\s*(.+?)\s*$`)
+	codesignIdentifier = lazyre.New(`(?m)^Identifier[=:]\s*(.+?)\s*$`)
 	// codesignSignature matches `Signature=adhoc` for a linker/ad-hoc signature.
-	codesignSignature = regexp.MustCompile(`(?m)^Signature[=:]\s*(.+?)\s*$`)
+	codesignSignature = lazyre.New(`(?m)^Signature[=:]\s*(.+?)\s*$`)
 	// codesignFlags carries the CodeDirectory flags line, e.g. `flags=0x20002(adhoc,linker-signed)`.
-	codesignFlags = regexp.MustCompile(`flags=0x[0-9a-fA-F]+\(([^)]*)\)`)
+	codesignFlags = lazyre.New(`flags=0x[0-9a-fA-F]+\(([^)]*)\)`)
 )
 
 // probe is the platform-independent core so the parsing and decision logic is testable on every host.

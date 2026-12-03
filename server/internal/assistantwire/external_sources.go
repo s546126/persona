@@ -76,7 +76,48 @@ type ExternalBindingID string
 const (
 	ExternalTargetDirection ExternalTargetKind = "direction"
 	ExternalTargetTodo      ExternalTargetKind = "todo"
+	ExternalTargetWatch     ExternalTargetKind = "watch"
 )
+
+type ExternalWatchID string
+type ExternalWatchAction string
+type ExternalWatchStatus string
+type ExternalWatchMachineID string
+type ExternalWatchSessionID string
+
+const (
+	ExternalWatchActionNotify ExternalWatchAction = "notify"
+	ExternalWatchActionWake   ExternalWatchAction = "wake"
+
+	ExternalWatchActive    ExternalWatchStatus = "active"
+	ExternalWatchPaused    ExternalWatchStatus = "paused"
+	ExternalWatchCompleted ExternalWatchStatus = "completed"
+)
+
+// ExternalWatchInput defines a deterministic watch rule over an external source.
+type ExternalWatchInput struct {
+	Title           string                 `json:"title,omitempty"`
+	ExternalRef     ExternalRef            `json:"external_ref"`
+	PreFilter       ExternalPreFilter      `json:"pre_filter"`
+	OnMatch         ExternalWatchAction    `json:"on_match"`
+	OneShot         bool                   `json:"one_shot,omitempty"`
+	Instruction     string                 `json:"instruction,omitempty"`
+	MachineID       ExternalWatchMachineID `json:"machine_id,omitempty"`
+	SessionID       ExternalWatchSessionID `json:"session_id,omitempty"`
+	NewConversation bool                   `json:"new_conversation,omitempty"`
+	Space           string                 `json:"space,omitempty"`
+}
+
+// ExternalWatch is a persisted deterministic watch rule.
+type ExternalWatch struct {
+	ID ExternalWatchID `json:"id"`
+	ExternalWatchInput
+	Status          ExternalWatchStatus `json:"status"`
+	TriggerCount    int                 `json:"trigger_count,omitempty"`
+	LastTriggeredAt time.Time           `json:"last_triggered_at,omitzero"`
+	CreatedAt       time.Time           `json:"created_at"`
+	UpdatedAt       time.Time           `json:"updated_at"`
+}
 
 type ExternalForwardMode string
 type ExternalActionRole string
@@ -230,17 +271,18 @@ type ExternalInboxItemID string
 
 // ExternalInboxEvent is the durable routing input for one observed source event.
 type ExternalInboxEvent struct {
-	Key      string              `json:"key"`
-	Ref      ExternalRef         `json:"ref"`
-	EventID  ExternalEventID     `json:"event_id"`
-	Path     []ExternalRef       `json:"path"`
-	InboxID  ExternalInboxItemID `json:"inbox_id"`
-	Cursor   string              `json:"cursor"`
-	Title    string              `json:"title"`
-	Summary  string              `json:"summary"`
-	Senders  []string            `json:"senders,omitempty"`
-	Mentions []string            `json:"mentions,omitempty"`
-	URL      string              `json:"url,omitempty"`
+	Key       string              `json:"key"`
+	Ref       ExternalRef         `json:"ref"`
+	EventID   ExternalEventID     `json:"event_id"`
+	Path      []ExternalRef       `json:"path"`
+	InboxID   ExternalInboxItemID `json:"inbox_id"`
+	Cursor    string              `json:"cursor"`
+	Title     string              `json:"title"`
+	Summary   string              `json:"summary"`
+	Senders   []string            `json:"senders,omitempty"`
+	Mentions  []string            `json:"mentions,omitempty"`
+	URL       string              `json:"url,omitempty"`
+	WatchOnly bool                `json:"watch_only,omitempty"`
 }
 
 // ExternalInboxTarget names a recipient selected from the effective bindings.
@@ -280,4 +322,5 @@ type ExternalRoutingConfiguration struct {
 	Lookup   ExternalBindingLookup
 	Policies []ExternalScopedPolicy
 	Bindings []ExternalBinding
+	Watches  []ExternalWatch
 }

@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { initI18n, t, type Lang } from "../i18n";
 import type { AssistantNotification, InteractionHistoryRecord } from "../lib/notifications-timeline";
 import type { Todo } from "../lib/todos";
 import type { Interaction, Machine, Session } from "../lib/types";
@@ -265,5 +266,72 @@ describe("Notifications unified inbox timeline view", () => {
     const rows = [...host.querySelectorAll<HTMLElement>("[data-notification-row]")];
     expect(rows.map((el) => el.dataset.notificationRow)).toEqual(["ntf:run:r_legacy"]);
     expect(rows[0].querySelector<HTMLAnchorElement>("[data-notification-primary-link]")?.getAttribute("href")).toBe("/persona/sched-legacy?machine=mac-1");
+  });
+
+  it("shows localized plain-language held reasons in en, zh-Hans, and ja, falls back on unknown reasons, and hides them when not held", async () => {
+    const cases: { id: string; held: boolean; held_reason?: string; key?: string }[] = [
+      { id: "ntf_not_owner", held: true, held_reason: "decision_gate_not_owner_action", key: "notifications.held_reason_not_owner_action" },
+      { id: "ntf_quote_unverified", held: true, held_reason: "decision_gate_quote_unverified", key: "notifications.held_reason_quote_unverified" },
+      { id: "ntf_quote_used", held: true, held_reason: "decision_gate_quote_used", key: "notifications.held_reason_quote_used" },
+      { id: "ntf_ln_p1", held: true, held_reason: "ln_p1_held", key: "notifications.held_reason_briefing" },
+      { id: "ntf_ln_p2", held: true, held_reason: "ln_p2_silent", key: "notifications.held_reason_silent" },
+      { id: "ntf_ln_dedup", held: true, held_reason: "ln_dedup_12h", key: "notifications.held_reason_dedup_12h" },
+      { id: "ntf_attn_fragment", held: true, held_reason: "attn_fragment_batch", key: "notifications.held_reason_fragment_batch" },
+      { id: "ntf_attn_immersive", held: true, held_reason: "attn_immersive_held", key: "notifications.held_reason_immersive" },
+      { id: "ntf_attn_quiet", held: true, held_reason: "attn_quiet_held", key: "notifications.held_reason_quiet" },
+      { id: "ntf_attn_deep", held: true, held_reason: "attn_deep_deferred", key: "notifications.held_reason_deep_deferred" },
+      { id: "ntf_unknown", held: true, held_reason: "future_unknown_gate", key: "notifications.held_reason_generic" },
+      { id: "ntf_empty_reason", held: true, held_reason: "", key: "notifications.held_reason_generic" },
+      { id: "ntf_not_held", held: false, held_reason: "decision_gate_not_owner_action" },
+    ];
+    const notifications: AssistantNotification[] = cases.map((c, index) => ({
+      id: c.id,
+      kind: "notify_user",
+      title: `Notice ${index}`,
+      at: `2026-12-01T12:${String(index).padStart(2, "0")}:00Z`,
+      held: c.held,
+      held_reason: c.held_reason,
+      ack: { state: "unhandled" },
+    }));
+
+    const forbidden = /\b(decision[_ ]?gate|held_reason|owner_quote|ln_p[0-9]|attn_|P[012])\b/i;
+
+    try {
+      for (const lang of ["en", "zh-Hans", "ja"] as Lang[]) {
+        await initI18n(lang);
+        apiMock.mockImplementation(async (path: string) => {
+          if (path.startsWith("/assistant/notifications")) return { notifications };
+          if (path.startsWith("/interactions/history")) return { interactions: [] };
+          throw new Error(`unexpected api call: ${path}`);
+        });
+
+        await act(async () => {
+          root.render(<Notifications onToggleSidebar={() => {}} />);
+        });
+        await flush();
+
+        for (const c of cases) {
+          const row = host.querySelector<HTMLElement>(`[data-notification-row="ntf:${c.id}"]`)!;
+          expect(row).not.toBeNull();
+          const reasonEl = row.querySelector<HTMLElement>("[data-notification-held-reason]");
+          if (!c.held) {
+            expect(reasonEl).toBeNull();
+          } else {
+            expect(reasonEl).not.toBeNull();
+            const expectedText = t(c.key!);
+            expect(expectedText).not.toBe(c.key);
+            expect(reasonEl!.textContent).toBe(expectedText);
+            expect(reasonEl!.textContent).not.toMatch(forbidden);
+          }
+        }
+
+        await act(async () => {
+          root.unmount();
+        });
+        root = createRoot(host);
+      }
+    } finally {
+      await initI18n("zh-Hans");
+    }
   });
 });

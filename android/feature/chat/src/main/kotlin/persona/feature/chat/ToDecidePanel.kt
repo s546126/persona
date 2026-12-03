@@ -97,7 +97,8 @@ internal fun ToDecidePanel(
     val select = { step: Int -> state.select(ids, index + step) }
     val noSkip = request.toDecideSkipReason()
     val requestBlock = resolveRequestApprovalBlockedReason(request, blocked)
-    val canAnswer = requestBlock == null && !busy && !uncertain && !linkVisible && !RequestExpiry.expired(request.expiresAt, now)
+    val canAnswer = requestBlock == null && !busy && !request.answerLocked &&
+        (!uncertain || request.answerDeliveryState != null) && !linkVisible && !RequestExpiry.expired(request.expiresAt, now)
     val skip = if (canAnswer && noSkip == null) AnswerBuilder.build(request, AnswerAction.CancelQuestion, AnswerDraft()).resolution else null
     val editor: @Composable (Boolean) -> Unit = { fullPage ->
         RequestEditor(request, machine, busy, uncertain, full = fullPage, linkVisible = linkVisible,
@@ -112,7 +113,7 @@ internal fun ToDecidePanel(
                 stringResource(R.string.chat_to_decide_skip), { skip?.let(currentAnswer) }, enabled = skip != null,
             )
             if (onDiscardLocal != null && request.isLocalDiscard(requestBlock)) JTextButton(
-                stringResource(R.string.chat_card_discard_local), onDiscardLocal, enabled = !busy && !linkVisible,
+                stringResource(R.string.chat_card_discard_local), onDiscardLocal, enabled = !busy && !linkVisible && !request.answerLocked,
             )
             JTextButton(stringResource(R.string.chat_request_collapse_full), collapse)
         }

@@ -161,6 +161,10 @@ type fleetBook struct {
 
 	askMu sync.Mutex
 	asked map[string]*askedOne // the assistant's own questions and cards on the phone (by interaction id)
+	// preparedEnded: when each prepared approval's card last left the pending map (under mu). A snapshot taken before
+	// the owner answered can still list the card; within askAgainAfter it must not put the answered card back
+	// (reconcilePhoneAsks, #21671).
+	preparedEnded map[string]time.Time
 
 	// reanswered: the "Change answer" messages sent to agents, by interaction and answers (fleet_delegate.go): each goes once.
 	reanswered map[string]bool

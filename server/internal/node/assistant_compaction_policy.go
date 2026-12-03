@@ -44,6 +44,10 @@ type assistantCompaction struct {
 	// probe holds the kept probe already read for an unmanaged Claude launcher so
 	// cache-proxy setup can resolve its effective proxy environment without re-probing.
 	probe *Probe
+	// origin and originKnown carry the start's attested origin so Inbox AI-twin starts disable auto-memory even before
+	// session state is read.
+	origin      string
+	originKnown bool
 }
 
 // codexLimit is the model_auto_compact_token_limit a Codex start passes: a managed launcher's declared window (capped
@@ -146,6 +150,7 @@ func settingsCompaction(arg, cwd, home string) (window, capacity int) {
 // where a profile, the environment and settings disagree).
 func (n *Node) assistantCompactionPolicy(launcher, cwd, settings string, execution modelExecution) assistantCompaction {
 	var c assistantCompaction
+	c.origin, c.originKnown = execution.Origin, execution.OriginKnown
 	declare := func(window, capacity int) {
 		c.window, c.capacity = smallerCapacity(c.window, window), smallerCapacity(c.capacity, capacity)
 	}
@@ -467,9 +472,15 @@ func (n *Node) assistantCompactionSettings(id, cwd, settings string, c assistant
 	}
 	s["skillOverrides"] = overrides
 	n.assistantUserSetup(s, cwd, c.profile) // a private profile: ~/.claude's instructions out, the user's skill switches in
-	// One memory whichever profile the conversation runs in (memory_merge.go): Claude Code takes the directory from
-	// --settings before the profile's own settings. A guest keeps none (guestSettingsFile turns auto memory off).
-	if dir := n.conversationMemoryDir(id, cwd); dir != "" {
+	// Inbox AI-twin conversations never use shared auto-memory (CLAUDE_CODE_DISABLE_AUTO_MEMORY=1, no
+	// autoMemoryDirectory) so untrusted external messages cannot pollute memory or trigger approval cards (#21454).
+	if c.origin == originInbox || (!c.originKnown && n.assistantOrigin(id) == originInbox) {
+		delete(s, "autoMemoryDirectory")
+		env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+		s["env"] = env
+	} else if dir := n.conversationMemoryDir(id, cwd); dir != "" {
+		// One memory whichever profile the conversation runs in (memory_merge.go): Claude Code takes the directory from
+		// --settings before the profile's own settings. A guest keeps none (guestSettingsFile turns auto memory off).
 		s["autoMemoryDirectory"] = dir
 	}
 

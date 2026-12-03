@@ -294,9 +294,6 @@ func workCard(machine string, c proto.Session, w proto.WorkState, id string) pro
 	if c.Agent != "" && c.Agent != "claude" {
 		ix.Agent, ix.AgentLabel = c.Agent, c.AgentLabel
 	}
-	if w.By == conversationReplyBy {
-		ix.Private = true // Inferred prose must never grant a supervisor decision rights.
-	}
 	return markWorkCardDefers(ix)
 }
 
@@ -729,8 +726,16 @@ func autoContinueSource() *proto.MessageSource {
 }
 
 func (s *Service) workSendWait(machine, sid string) time.Duration {
-	if row, ok := s.nodeSession(machine, sid); ok && row.CanRefreshTerminalLauncher() {
-		return proto.LauncherRefreshSendWait
+	if row, ok := s.nodeSession(machine, sid); ok {
+		if row.CanRefreshTerminalLauncher() {
+			return proto.LauncherRefreshSendWait
+		}
+		if row.Agent == "agy" {
+			return 2 * time.Minute
+		}
+	}
+	if strings.HasPrefix(sid, "agy-") {
+		return 2 * time.Minute
 	}
 	return 30 * time.Second
 }

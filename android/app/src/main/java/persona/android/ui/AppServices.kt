@@ -173,11 +173,16 @@ class AppServices @Inject constructor(
                     override suspend fun resolveOutcome(id: String, resolution: Resolution, handoffCard: Boolean) =
                         try { interactions.resolveOutcome(id, resolution, handoffCard) }
                         catch (cancelled: CancellationException) { throw cancelled }
-                        catch (error: Exception) { feedback.failure(error, true); throw error }
+                        catch (error: Exception) { answerFailure(error); throw error }
                     override suspend fun resolveOccurrence(interaction: Interaction, resolution: Resolution, handoffCard: Boolean) =
                         try { interactions.resolveOccurrence(interaction, resolution, handoffCard) }
                         catch (cancelled: CancellationException) { throw cancelled }
-                        catch (error: Exception) { feedback.failure(error, true); throw error }
+                        catch (error: Exception) { answerFailure(error); throw error }
+
+                    private fun answerFailure(error: Exception) {
+                        // Codex delivery has its own card status and a closure notice from the center.
+                        if (error !is CodexAnswerGoneException && error !is CodexAnswerUnconfirmedException) feedback.failure(error, true)
+                    }
                 }
                 // Share the group stack's single TasksStore so shell badges, To-dos and chat cards never run
                 // duplicate concurrent /api/v1/todos reads for the same hub. A new hub builds a new GroupStack
@@ -336,6 +341,8 @@ internal class OnlyWithRoute(private val delegate: KnowledgeRepository, private 
     override suspend fun entry(kind: KnowledgeKind, id: String) = routed { delegate }.entry(kind, id)
     override suspend fun update(kind: KnowledgeKind, id: String, update: KnowledgeUpdate) = routed { delegate }.update(kind, id, update)
     override suspend fun handOff(id: String, request: MeetingHandoffRequest) = routed { delegate }.handOff(id, request)
+    override suspend fun topicsCurationEnabled() = routed { delegate }.topicsCurationEnabled()
+    override suspend fun setTopicsCurationEnabled(enabled: Boolean) = routed { delegate }.setTopicsCurationEnabled(enabled)
 }
 
 @Module

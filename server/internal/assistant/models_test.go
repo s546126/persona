@@ -718,7 +718,8 @@ func TestScheduleToolsSetATasksOwnModel(t *testing.T) {
 		t.Fatalf("no task %q", title)
 		return Task{}
 	}
-	tool("schedule_routine", `{"title":"巡检","prompt":"看看","time":"09:00","launcher":"cheap","model":"cheap-model","effort":"low"}`)
+	attestScheduleOwner(t, s, "server", "main")
+	tool("schedule_routine", `{"title":"巡检","prompt":"看看","time":"09:00","launcher":"cheap","model":"cheap-model","effort":"low","user_requested":true}`)
 	rt := task("巡检")
 	if b, err := s.resolveModel(ctx, "task."+rt.ID); err != nil ||
 		b != (ModelBinding{Provider: "launcher.cheap", Model: "cheap-model", Effort: "low"}) {
@@ -731,7 +732,7 @@ func TestScheduleToolsSetATasksOwnModel(t *testing.T) {
 	}
 	// An unknown launcher creates no task that cannot run.
 	if _, err := s.runTool(ctx, "server", "main", "schedule_routine",
-		json.RawMessage(`{"title":"坏的","prompt":"看看","time":"10:00","launcher":"no-such-launcher"}`)); err == nil {
+		json.RawMessage(`{"title":"坏的","prompt":"看看","time":"10:00","launcher":"no-such-launcher","user_requested":true}`)); err == nil {
 		t.Fatal("an unknown launcher was accepted")
 	}
 	if _, ok := func() (Task, bool) {

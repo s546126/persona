@@ -1,15 +1,14 @@
 # PICO Vibe Lab / PICO Store publishing configuration for Persona on PICO Space Pro.
-# Validate and publish with `pico-release-cli` (or `pico-cli tool exec pico-release`).
-# Local publishing assets under `assets/` and `.vibelab/` stay untracked; fill `app.id` via `add` or `init --from-app`.
+# Publish with the PICO Vibe Lab release client for your region (npm `@picoxr/pico-release-cli-us` or `-row`); see its `--help` for commands.
+# Local publishing assets under `assets/` and `.vibelab/` stay untracked; fill `app.id` with the release client.
 
 app:
   name: Persona
-  slogan: Spatial cockpit for your personal SuperAgent and live coding agents.
+  slogan: Your assistant and Agent sessions on PICO Space Pro.
   description: >-
     Persona brings your self-hosted personal SuperAgent and coding agents into PICO OS 6
-    Shared Space. Keep your everyday assistant chat centered at a comfortable reading distance,
-    switch cleanly between Assistant and Agents, and open live agent terminals, pending approvals,
-    and floating remote desktop windows beside your main workspace.
+    Shared Space. Continue an existing conversation from your paired computer or start a new one.
+    Open terminal output, permission requests and remote screens when you need them.
 
     Core capabilities:
     - Multi-window spatial cockpit with Cloud Crystal materials and viewpoint-following navigation

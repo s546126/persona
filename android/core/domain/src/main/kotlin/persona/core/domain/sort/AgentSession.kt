@@ -99,7 +99,7 @@ data class AgentSession(
      */
     fun heldAsFinished(): AgentSession =
         copy(heldFinished = true, session = session.copy(work = (session.work ?: WorkState()).copy(justFinished = true),
-            view = session.view?.copy(phase = AgentPhase.Done, reason = ReasonJustFinished(), rank = 32)))
+            view = session.view?.copy(phase = AgentPhase.Done, reason = ReasonJustFinished(), rank = 22)))
 
     companion object {
         fun fromJson(value: JsonObject) = AgentSession(

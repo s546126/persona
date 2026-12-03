@@ -1167,7 +1167,8 @@ internal class AgentsViewModel(
     }
     fun answer(interaction: Interaction, action: AnswerAction, draft: AnswerDraft = AnswerDraft(), fullPlanRead: Boolean = false) {
         val latest = interactions.pending.value.firstOrNull { it.id == interaction.id } ?: return
-        if (latest != interaction || latest.expired(Instant.now()) || RequestDeliveries.locks(_delivery.value[interaction.id])) return
+        if (latest != interaction || latest.answerLocked || latest.expired(Instant.now()) ||
+            RequestDeliveries.locks(_delivery.value[interaction.id])) return
         if (page.value.sessions.firstOrNull { it.key == latest.sessionKey }?.canAnswerInteraction(latest) == false) {
             _notice.value = AgentText(R.string.agents_notice_approve_blocked); return
         }
@@ -1185,6 +1186,10 @@ internal class AgentsViewModel(
                     ResolveOutcome()
                 } ?: interactions.resolveOccurrence(latest, resolution,
                     handoffCard = (latest.isSecretHandoff || latest.secretRun?.delivery == "env") && resolution.allow == true)
+                if (outcome.queued) {
+                    _delivery.update { it - latest.id }
+                    return@launch
+                }
                 _delivery.update { it + (interaction.id to RequestDelivery.Sent) }
                 val effective = if (outcome.already) outcome.resolution else resolution
                 // The notice outlives the card: it keeps the answer without a password card's typed value (#1581).
@@ -1194,6 +1199,11 @@ internal class AgentsViewModel(
             } catch (e: CancellationException) {
                 _delivery.update { it + (interaction.id to RequestDelivery.Unknown) }
                 throw e
+            } catch (_: CodexAnswerUnconfirmedException) {
+                _delivery.update { it - latest.id }
+                _haptics.tryEmit(Haptic.Error)
+            } catch (_: CodexAnswerGoneException) {
+                _delivery.update { it - latest.id }
             } catch (e: Exception) {
                 if (latest.isCommandInputPermission) {
                     val problem = classifyInteractionFailure(e, keepUnconfirmedReason = true)

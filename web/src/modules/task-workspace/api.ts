@@ -1,6 +1,7 @@
 // HTTP client, scoped snapshot cache, and pure helpers for the Task Workspace module
 // (/api/v1/modules/task-workspace/*, #19908 P4-6). Kept inside src/modules/task-workspace so
 // zero bytes ship on the first screen or while the module is off.
+import type { TaskSummary } from "../../features/tasks";
 import { api, ApiError, credentialOwner, enc, onCredentialChange, pastHub } from "../../lib/api";
 import { currentHeaders, MANAGER_HEADER } from "../../lib/manager-choice";
 import {
@@ -35,6 +36,7 @@ export interface WorkspaceBoardQuery {
   manager?: string;
   direction?: string;
   repository?: string;
+  includeOpenChildren?: boolean;
   stale?: boolean;
   staleHours?: number;
   signal?: AbortSignal;
@@ -72,6 +74,8 @@ export interface WorkspaceHierarchyLink {
 
 export interface WorkspaceHierarchy extends WorkspaceHierarchyLink {
   children: string[];
+  parent?: TaskSummary;
+  child_items?: TaskSummary[];
 }
 
 export type WorkspaceDecisionCauseKind =
@@ -478,8 +482,10 @@ export async function fetchWorkspaceBoard(opts: WorkspaceBoardQuery = {}): Promi
   const query: Record<string, string> = {};
   const dir = opts.direction?.trim();
   const repo = opts.repository?.trim();
+  const includeOpenChildren = opts.includeOpenChildren ?? true;
   if (dir) query.direction = dir;
   if (repo) query.repository = repo;
+  if (includeOpenChildren) query.include_open_children = "true";
   if (opts.stale) {
     query.stale = "true";
     if (opts.staleHours !== undefined && Number.isFinite(opts.staleHours) && opts.staleHours > 0) {
@@ -495,7 +501,7 @@ export async function fetchWorkspaceBoard(opts: WorkspaceBoardQuery = {}): Promi
   });
   const board = normalizeBoard(raw);
   const owner = opts.owner ?? credentialOwner();
-  if (!dir && !repo && !opts.stale && owner === credentialOwner()) {
+  if (!dir && !repo && !opts.stale && includeOpenChildren && owner === credentialOwner()) {
     mergeSnapshot(owner, opts.manager, { board });
   }
   return board;
@@ -560,6 +566,8 @@ export async function fetchWorkspaceHierarchy(
     task_id: res.task_id || taskId,
     part_of: res.part_of || "",
     children: Array.isArray(res.children) ? res.children : [],
+    ...(res.parent && typeof res.parent === "object" ? { parent: res.parent } : {}),
+    ...(Array.isArray(res.child_items) ? { child_items: res.child_items } : {}),
   };
 }
 
@@ -994,6 +1002,149 @@ export function buildRepositoryOptions(
     }
   }
   return [...byId.values()].sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/**
+ * Projects a full workspace board down to a single direction scope for the right-hand
+ * Direction Workspace Canvas without removing sibling directions from the left rail tree.
+ */
+export function scopeBoardToDirection(
+  board: TodoBoardProjection | null | undefined,
+  directionId: string,
+): TodoBoardProjection | null {
+  if (!board) return null;
+  const dir = directionId.trim();
+  if (!dir) return board;
+
+  const matchedGroup = board.direction_groups.find((g) => g.direction_id?.trim() === dir);
+  const scopedIds = new Set<string>(matchedGroup?.todo_ids ?? []);
+
+  const closedKeys = new Set<string>(["done", "cancelled"]);
+  let openTotal = 0;
+  const countByKey = new Map<string, number>();
+
+  const status_groups = board.status_groups.map((group) => {
+    const entries = group.entries.filter((entry) => scopedIds.has(entry.todo_id));
+    let totalCount = entries.length;
+    if (group.key === "done" && matchedGroup) {
+      totalCount = Math.max(entries.length, matchedGroup.counts.done);
+    }
+    countByKey.set(group.key, totalCount);
+    if (!closedKeys.has(group.key)) {
+      openTotal += totalCount;
+    }
+    return {
+      ...group,
+      total_count: totalCount,
+      visible_count: entries.length,
+      entries,
+    };
+  });
+
+  const direction_groups = matchedGroup ? [matchedGroup] : [];
+  const project_groups = (board.project_groups ?? []).filter(
+    (pg) => pg.direction_id?.trim() === dir || pg.todo_ids.some((tid) => scopedIds.has(tid)),
+  );
+  const pending_decisions = (board.pending_decisions ?? []).filter((item) => scopedIds.has(item.todo_id));
+
+  const needsYou = matchedGroup ? matchedGroup.counts.needs_you : (countByKey.get("needs_you") ?? 0);
+  const inProgress = matchedGroup ? matchedGroup.counts.in_progress : (countByKey.get("in_progress") ?? 0);
+  const pendingReview = matchedGroup ? matchedGroup.counts.pending_review : (countByKey.get("pending_review") ?? 0);
+  const waiting = matchedGroup ? matchedGroup.counts.waiting : (countByKey.get("waiting") ?? 0);
+  const done = matchedGroup ? matchedGroup.counts.done : (countByKey.get("done") ?? 0);
+  const minOpen = needsYou + inProgress + pendingReview + waiting;
+
+  return {
+    ...board,
+    status_groups,
+    direction_groups,
+    project_groups,
+    pending_decisions,
+    counts: {
+      needs_you: needsYou,
+      can_wait: countByKey.get("can_wait") ?? 0,
+      in_progress: inProgress,
+      pending_review: pendingReview,
+      waiting,
+      todo: countByKey.get("todo") ?? 0,
+      someday: countByKey.get("someday") ?? 0,
+      done,
+      cancelled: countByKey.get("cancelled") ?? 0,
+      open_total: Math.max(openTotal, minOpen),
+    },
+  };
+}
+
+/**
+ * Collects the set of task IDs belonging to a selected direction scope (`null` when viewing the
+ * global workspace). Combines `direction_groups` from both the active filtered board and the
+ * cached unfiltered board, plus visible status-group entries of the direction-filtered board.
+ */
+export function collectDirectionScopedTaskIds(
+  directionId: string,
+  board: TodoBoardProjection | null | undefined,
+  unfilteredBoard?: TodoBoardProjection | null,
+): ReadonlySet<string> | null {
+  const dir = directionId.trim();
+  if (!dir) return null;
+  const ids = new Set<string>();
+  const addFromBoard = (source: TodoBoardProjection | null | undefined) => {
+    if (!source) return;
+    for (const dg of source.direction_groups ?? []) {
+      if (dg.direction_id?.trim() === dir) {
+        for (const tid of dg.todo_ids ?? []) ids.add(tid);
+      }
+    }
+  };
+  addFromBoard(unfilteredBoard);
+  addFromBoard(board);
+  return ids;
+}
+
+/** Filters pending decision groups to tasks inside the active direction scope. */
+export function filterDecisionGroupsByTasks(
+  data: WorkspaceDecisionGroups,
+  scopedTaskIds: ReadonlySet<string> | null | undefined,
+): WorkspaceDecisionGroups {
+  if (!scopedTaskIds) return data;
+  const groups: WorkspaceDecisionGroup[] = [];
+  let totalPending = 0;
+  for (const group of data.groups) {
+    const items = group.items.filter((item) => scopedTaskIds.has(item.task_id));
+    if (items.length === 0) continue;
+    groups.push({ ...group, items, count: items.length });
+    totalPending += items.length;
+  }
+  return { groups, total_pending: totalPending };
+}
+
+/** Filters active write-scope conflicts to pairs touching at least one task in the active scope. */
+export function filterWriteConflictsByTasks(
+  conflicts: readonly WorkspaceWriteConflict[],
+  scopedTaskIds: ReadonlySet<string> | null | undefined,
+): WorkspaceWriteConflict[] {
+  if (!scopedTaskIds) return [...conflicts];
+  return conflicts.filter((c) => scopedTaskIds.has(c.task_a) || scopedTaskIds.has(c.task_b));
+}
+
+/** Filters the read-only merge train snapshot to pull requests belonging to tasks in the active scope. */
+export function filterMergeTrainByTasks(
+  snapshot: WorkspaceMergeTrainSnapshot,
+  scopedTaskIds: ReadonlySet<string> | null | undefined,
+): WorkspaceMergeTrainSnapshot {
+  if (!scopedTaskIds) return snapshot;
+  const repos: WorkspaceMergeTrainRepoQueue[] = [];
+  for (const repo of snapshot.repos) {
+    const head = repo.head && scopedTaskIds.has(repo.head.todo_id) ? repo.head : undefined;
+    const queue = repo.queue.filter((item) => scopedTaskIds.has(item.todo_id));
+    if (!head && queue.length === 0) continue;
+    repos.push({ repo_key: repo.repo_key, ...(head ? { head } : {}), queue });
+  }
+  const byTodo: Record<string, WorkspaceMergeTrainTodoBadge> = {};
+  for (const [tid, badge] of Object.entries(snapshot.by_todo)) {
+    if (scopedTaskIds.has(tid)) byTodo[tid] = badge;
+  }
+  return { repos, by_todo: byTodo };
 }
 
 /** Extracts lightweight workspace metadata for a single task from the board projection and catalogs. */

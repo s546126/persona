@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -320,6 +321,10 @@ type PlanTask struct {
 	// good, so the slot stays counted through the metrics/ledger gap. Never serialized (admission.go).
 	admissionRelease      func()
 	admissionClaimMachine string
+	// launchAttempted, when non-nil, records that this start attempted a node launch or reached an
+	// unconfirmed no-replay outcome. Completion hooks use it to tell a pre-launch early return apart
+	// from an unconfirmed node launch. Never serialized.
+	launchAttempted *atomic.Bool
 }
 
 // Keep the default protection unless the owner opted into instructions only. Spawned helpers keep their caller's mode.
@@ -518,6 +523,10 @@ type tasksState struct {
 	todoVersion    uint64
 	overlapCache   map[string]planOverlapCache
 	overlapRefresh map[string]uint64
+	// admissionClaimsRecovered records that startup recovery has swept persisted stale admission-queue claims once.
+	admissionClaimsRecovered atomic.Bool
+	// admissionDispatching tracks admission-queue retries currently in flight in this process (by todo ID), under mu.
+	admissionDispatching map[string]int
 }
 
 func newTasksState() tasksState {
@@ -538,13 +547,22 @@ func newTasksState() tasksState {
 
 // ---- plans and the feed: storage ----
 
+func clonePlan(p *TaskPlan) *TaskPlan {
+	return planFromRow(db.TaskPlanRow{
+		ID:           p.ID,
+		Conversation: p.Conversation,
+		Tasks:        marshalPlanTasks(p.Tasks),
+		State:        p.State,
+		CreatedAt:    p.CreatedAt,
+		UpdatedAt:    p.UpdatedAt,
+	})
+}
+
 func (s *Service) savePlan(ctx context.Context, p *TaskPlan) error {
 	st := s.store()
 	if st == nil {
 		s.tasks.mu.Lock()
-		cp := *p
-		cp.Tasks = append([]PlanTask(nil), p.Tasks...)
-		s.tasks.plans[p.ID] = &cp
+		s.tasks.plans[p.ID] = clonePlan(p)
 		s.tasks.mu.Unlock()
 		return nil
 	}
@@ -564,9 +582,7 @@ func (s *Service) loadPlan(ctx context.Context, id string) (*TaskPlan, error) {
 		if p == nil {
 			return nil, errPlanNotFound
 		}
-		cp := *p
-		cp.Tasks = append([]PlanTask(nil), p.Tasks...)
-		return &cp, nil
+		return clonePlan(p), nil
 	}
 	row, err := st.TaskPlan(ctx, id)
 	if errors.Is(err, db.ErrTaskPlanNotFound) {
@@ -594,9 +610,7 @@ func (s *Service) conversationPlans(ctx context.Context, conversation string) ([
 		defer s.tasks.mu.Unlock()
 		for _, plan := range s.tasks.plans {
 			if plan.Conversation == conversation {
-				cp := *plan
-				cp.Tasks = append([]PlanTask(nil), plan.Tasks...)
-				plans = append(plans, &cp)
+				plans = append(plans, clonePlan(plan))
 			}
 		}
 	}
@@ -663,9 +677,7 @@ func (s *Service) movePlanVersion(ctx context.Context, p *TaskPlan, from string,
 		if cur == nil || cur.State != from || previous != nil && !cur.UpdatedAt.Equal(*previous) {
 			return false, nil
 		}
-		cp := *p
-		cp.Tasks = append([]PlanTask(nil), p.Tasks...)
-		s.tasks.plans[p.ID] = &cp
+		s.tasks.plans[p.ID] = clonePlan(p)
 		return true, nil
 	}
 	raw := marshalPlanTasks(p.Tasks)

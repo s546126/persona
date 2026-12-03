@@ -17,6 +17,9 @@ import { Button, copyText, cx, Dialog, Menu, Spinner, toast } from "../../ui/ato
 import { Icon } from "../../ui/icons";
 import { REPLY_BAR_FADE_MS, REPLY_BAR_LINGER_MS } from "../../ui/motion";
 import { isNoHover } from "../../ui/media-query";
+import { mediaMatches, NARROW } from "../../lib/viewport";
+import { addContext, newContext } from "../../lib/links";
+import { openPanel } from "../../lib/panel";
 import type { ForwardPick } from "../../lib/forward";
 import type { Action } from "./MessageActions";
 import { TurnUsage } from "./TurnUsage";
@@ -55,8 +58,40 @@ export function moreActions(itemId: string | undefined, fork: ((itemId: string) 
   return [{ key: "fork", label: t(chat ? "chat-messageactions.fork_chat" : "chat-messageactions.fork"), icon: "fork", onSelect: () => fork(itemId) }];
 }
 
+/** "Send to main chat" on a reply in a Persona conversation's side chat (lib/side-chat.ts isAside): the reply goes into
+ *  the composer of the conversation it was asked from as quoted context ("Use as context"'s card), never sent by itself.
+ *  The side chat is read-only; this is how what it found gets back. On a narrow screen the panel closes so the composer
+ *  it went to is in view. `load`: the reply's full text, when what shows is cut short or translated. */
+export function sendToParentActions(text: string, chat: ChatActions | null, load?: () => string | Promise<string>): Action[] {
+  const parent = chat?.parent;
+  if (!chat || !parent || !text.trim()) return [];
+  const label = parent.main ? t("chat-teampanel.send_to_main")
+    : parent.title ? t("chat-teampanel.send_to_chat", { title: parent.title }) : t("chat-teampanel.send_to_parent");
+  const title = t("chat-messageactions.context_title", { title: chat.title });
+  return [{
+    key: "send-parent", label, icon: "forward",
+    onSelect: () => {
+      void Promise.resolve(load ? load() : text).catch(() => text).then((value) => {
+        addContext(parent.draftKey, newContext("context", title, "", value || text));
+        if (mediaMatches(NARROW)) openPanel(null);
+        toast(t("chat-teampanel.sent_to_parent"), "ok");
+      });
+    },
+  }];
+}
+
 /** Selection is opened from a message action, never drawn on the first screen. */
-export function SelectMessageText({ open, onClose, text }: { open: boolean; onClose: () => void; text: string }) {
+export function SelectMessageText({ open, onClose, text, load }: { open: boolean; onClose: () => void; text: string; load?: () => Promise<string> }) {
+  const [loaded, setLoaded] = useState<{ src: string; text: string } | null>(null);
+  useEffect(() => {
+    if (!open || !load) return;
+    let active = true;
+    void load().then((resolved) => {
+      if (active) setLoaded({ src: text, text: resolved });
+    }, () => {});
+    return () => { active = false; };
+  }, [open, load, text]);
+  const shown = loaded?.src === text ? loaded.text : text;
   return (
     <Dialog
       open={open}
@@ -65,11 +100,11 @@ export function SelectMessageText({ open, onClose, text }: { open: boolean; onCl
       footer={
         <>
           <Button tone="quiet" onClick={onClose}>{t("chat-messageactions.done")}</Button>
-          <Button tone="primary" onClick={() => { void copyText(text); onClose(); }}>{t("chat-messageactions.copy_all")}</Button>
+          <Button tone="primary" onClick={() => { void copyText(shown); onClose(); }}>{t("chat-messageactions.copy_all")}</Button>
         </>
       }
     >
-      <div className="max-h-[50vh] overflow-y-auto text-sm leading-relaxed whitespace-pre-wrap text-ink select-text [overflow-wrap:anywhere]">{text}</div>
+      <div className="max-h-[50vh] overflow-y-auto text-sm leading-relaxed whitespace-pre-wrap text-ink select-text [overflow-wrap:anywhere]">{shown}</div>
     </Dialog>
   );
 }
@@ -226,6 +261,7 @@ export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, r
   const extras = [
     ...useStarAction(star, text, ts, Boolean(isUser), loadStar),
     ...moreActions(itemId, chat?.fork, chat?.assistant),
+    ...(isUser ? [] : sendToParentActions(text, chat, loadStar)),
     ...rewindActions(messageId, rewindText, rewind && { block: rewindBlock, code: rewind.code, assistant: rewind.assistant ?? chat?.assistant, allowImageOnly: Boolean(imageOnly && rewind.editInPlace), run: rewind.run }),
     ...(isUser && chat?.canCompose && !chat?.viewingHistory ? savePromptActions(text) : []),
     ...deleteActions(onDelete),
@@ -262,11 +298,11 @@ async function copyQuietly(text: string): Promise<boolean> {
  *  Select have their own controls); no ⋯ without any others. `pinned`: show the bar at rest on the latest finished reply.
  *  `usage`: what the exchange used (lib/turn-usage.ts
  *  usageKey), `usageMs` its work time, `persona` a Persona conversation's plain cost. */
-export function ReplyBar({ text, copy, ts, itemId, more: actions, pinned, usage, usageMs, ttftMs, persona, translation, star, loadStar }: { star?: StarOrigin; loadStar?: () => Promise<string>; text: string; copy?: () => string; ts?: string; itemId?: string; more: Action[]; pinned?: boolean; usage?: string; usageMs?: number; ttftMs?: number; persona?: boolean; translation?: ReplyTranslation }) {
+export function ReplyBar({ text, copy, ts, itemId, more: actions, pinned, usage, usageMs, ttftMs, persona, translation, star, loadStar }: { star?: StarOrigin; loadStar?: () => Promise<string>; text: string; copy?: () => string | Promise<string>; ts?: string; itemId?: string; more: Action[]; pinned?: boolean; usage?: string; usageMs?: number; ttftMs?: number; persona?: boolean; translation?: ReplyTranslation }) {
   const chat = useChatActions();
   const branch = moreActions(itemId, chat?.fork, chat?.assistant)[0];
   const starActions = useStarAction(star, text, ts, false, loadStar);
-  const more = [...actions.filter((a) => a.key !== "copy" && a.key !== "select"), ...starActions];
+  const more = [...actions.filter((a) => a.key !== "copy" && a.key !== "select"), ...sendToParentActions(text, chat, copy), ...starActions];
   const ref = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState(false);
   const [visible, setVisible] = useState(false);
@@ -332,7 +368,8 @@ export function ReplyBar({ text, copy, ts, itemId, more: actions, pinned, usage,
         aria-label={copyLabel}
         title={copyLabel}
         onClick={async () => {
-          if (await copyQuietly(copy?.() ?? text)) setCopied(true);
+          const value = copy?.() ?? text;
+          if (await copyQuietly(typeof value === "string" ? value : await value)) setCopied(true);
         }}
         className={cx(BUTTON, !copied && "hover:text-ink")}
       >

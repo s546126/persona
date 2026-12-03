@@ -288,7 +288,9 @@ final class AppModel {
     /// Pending interactions by `uid` (the hub's id, with the group for another group).
     private(set) var interactions: [String: Interaction] = [:] {
         didSet {
-            saveSnapshot(); countBadges(); withdrawSettled(oldValue.filter { interactions[$0.key] == nil })
+            let settled = oldValue.filter { interactions[$0.key] == nil }
+            for uid in settled.keys { answerDeliveryChangedAt[uid] = nil }
+            saveSnapshot(); countBadges(); withdrawSettled(settled)
             PermissionDiff.prewarm(interactions.lazy.filter { oldValue[$0.key] == nil }.map(\.value))
             lookUpCardSessions()
         }
@@ -462,6 +464,8 @@ final class AppModel {
     }
     /// When each group's whole list of pending interactions was last asked for (NotificationWithdrawal.stale).
     @ObservationIgnored var interactionsListedAt: [String: Date] = [:]
+    /// A snapshot requested earlier cannot undo a newer delivery update for the same card (#21586).
+    @ObservationIgnored private var answerDeliveryChangedAt: [String: Date] = [:]
     /// Interactions ended locally (answered, cancelled or gone), by `uid`: neither the full list nor a card frame brings
     /// them back (#1688, #1521). By `uid`, not the hub's id: another group's card with the same id is another card.
     @ObservationIgnored var endedInteractionIDs: Set<String> = []
@@ -602,6 +606,8 @@ final class AppModel {
     /// A to-do, knowledge entry or computer a link opened where no screen handles links itself (`HubLinkSheet`), over
     /// everything.
     var linkSheet: HubLinkSheet?
+    /// A root `HubLinkSheet` queued while `shellSettings` is dismissing so UIKit doesn't drop the presentation (#14617).
+    var pendingLinkSheet: HubLinkSheet?
     /// A pairing link from outside the app waiting for the user's Connect (`PairConfirmation`, #9929).
     var pairToConfirm: PairConfirmation?
     /// A refused send's Open Terminal (a dialog holds that session's terminal, #3752): its chat opens the terminal
@@ -1334,7 +1340,10 @@ final class AppModel {
         guard let link = link(group) else { return }
         link.live.disconnect()
         #if os(iOS)
-        if group == hub?.group { refreshStarred(reset: true) }
+        if group == hub?.group {
+            refreshStarred(reset: true)
+            refreshAssistantNotifications(reset: true)
+        }
         #endif
         link.live.connect(registry.primary(group)?.config ?? new)
         pushWatchConfigs()
@@ -1568,7 +1577,10 @@ final class AppModel {
         guard let hubLink = self.link(group) else { return }
         hubLink.live.disconnect()
         #if os(iOS)
-        if group == hub?.group { refreshStarred(reset: true) }
+        if group == hub?.group {
+            refreshStarred(reset: true)
+            refreshAssistantNotifications(reset: true)
+        }
         #endif
         hubLink.live.connect(registry.primary(group)?.config ?? savedConfig)
         pushWatchConfigs()
@@ -1718,6 +1730,7 @@ final class AppModel {
         registry = HubRegistry()
         #if os(iOS)
         refreshStarred(reset: true)
+        refreshAssistantNotifications(reset: true)
         #endif
         // A later pairing's first snapshot must invalidate even when it has the same assistant scope.
         lastAssistantLauncherSignature = nil
@@ -3474,6 +3487,7 @@ final class AppModel {
         if group == hub?.group {
             #if os(iOS)
             refreshStarred()
+            refreshAssistantNotifications()
             #endif
             // The hub's version and whether an update is out or under way (an older hub has no such page: nil).
             Task { hubUpdate = try? await api?.hubUpdate() }
@@ -3621,6 +3635,14 @@ final class AppModel {
         endedInteractionOccurrences = endedInteractionOccurrences.filter { keep($0.key) }
     }
 
+    private func noteAnswerDelivery(_ ix: Interaction, replacing previous: Interaction) {
+        guard ix.answerDelivery != previous.answerDelivery else { return }
+        answerDeliveryChangedAt[ix.uid] = .now
+        if ix.answerDeliveryState?.blocksAnswer == true, case .failed? = answerAttempts.progress(ix.uid) {
+            answerAttempts.finishEvent(ix.uid, occurrence: ix.createdAtWire)
+        }
+    }
+
     /// One group's pending interactions (the other groups' stay). `askedAt`: when the hub was asked for this list; the
     /// pushes delivered before then that it does not have are over (#3513).
     func replaceInteractions(_ group: String, _ list: [Interaction], askedAt: Date? = nil) {
@@ -3631,8 +3653,21 @@ final class AppModel {
             if let current = all[ix.uid] ?? interactions[ix.uid] {
                 // A reconnect snapshot may carry a newer same-ID occurrence than
                 // the last live card; an older snapshot never replaces a newer one.
-                all[ix.uid] = laterOccurrence(occurrence(ix), than: occurrence(current)) ? ix : current
+                if laterOccurrence(occurrence(ix), than: occurrence(current)) {
+                    answerDeliveryChangedAt[ix.uid] = ix.answerDelivery == nil ? nil : .now
+                    all[ix.uid] = ix
+                } else {
+                    var updated = current
+                    if sameOccurrence(occurrence(ix), occurrence(current)),
+                       (askedAt ?? .distantFuture) >= (answerDeliveryChangedAt[ix.uid] ?? .distantPast) {
+                        updated.answerDelivery = ix.answerDelivery
+                        updated.canQueueAnswer = ix.canQueueAnswer
+                        noteAnswerDelivery(updated, replacing: current)
+                    }
+                    all[ix.uid] = updated
+                }
             } else {
+                if ix.answerDelivery != nil { answerDeliveryChangedAt[ix.uid] = .now }
                 all[ix.uid] = ix
             }
         }
@@ -4107,6 +4142,14 @@ final class AppModel {
             #if os(iOS)
             if isHub { StarredStore.shared.invalidate(manager: manager) }
             #endif
+        case .assistantNotifications(let manager):
+            #if os(iOS)
+            if isHub { AssistantNotificationsStore.shared.invalidate(manager: manager) }
+            #endif
+        case .pushGrading(let enabled):
+            #if os(iOS)
+            if isHub { AssistantNotificationsStore.shared.handlePushGradingChanged(enabled: enabled) }
+            #endif
         case .conversationTopics(let conversation, let version):
             ConversationTopicsStore.shared.invalidate(
                 conversation: conversation,
@@ -4278,6 +4321,11 @@ final class AppModel {
                 break // a delayed older live event cannot replace the newer pending occurrence
             }
             let announces = Self.announcesInteraction(ix, replacing: interactions[ix.uid])
+            if let current = interactions[ix.uid], sameOccurrence(occurrence(ix), occurrence(current)) {
+                noteAnswerDelivery(ix, replacing: current)
+            } else {
+                answerDeliveryChangedAt[ix.uid] = ix.answerDelivery == nil ? nil : .now
+            }
             interactions[ix.uid] = ix
             noteScreenCard(ix, live: true)
             if announces { Haptics.attention() }
@@ -4343,6 +4391,8 @@ final class AppModel {
         case .todos: "todos"
         case .savedPrompts: "assistant_saved_prompts"
         case .starredMessages: "assistant_starred"
+        case .assistantNotifications: "assistant_notifications"
+        case .pushGrading: "push_grading"
         case .conversationTopics: "conversation_topics"
         case .assistantSettings: "assistant_settings"
         case .textLookupChanged: "text_lookup_changed"
@@ -4444,7 +4494,8 @@ final class AppModel {
     func resolve(_ ix: Interaction, _ r: Resolution, handoffCard: Bool = false) async {
         // To the hub of the interaction's own group (docs/protocol/multi-hub.md「Connections and routing」).
         // A stopped Agent's work card still takes the answers that send it nothing: put off, or dismissed (#6839).
-        guard canAnswer(ix) || ix.isLocalResolution(r), let api = api(ix.group) else { return }
+        guard (interactions[ix.uid] ?? ix).answerDeliveryState?.blocksAnswer != true,
+              canAnswer(ix) || ix.isLocalResolution(r), let api = api(ix.group) else { return }
         if let phrase = r.ownerApprovalPhrase {
             guard ix.ownerApprovalPhrase == phrase else { return }
         }
@@ -4466,6 +4517,7 @@ final class AppModel {
         // text stay for a retry (#6279). Every other card goes at once and comes back if its answer fails.
         let keepsCard = ix.kind == .question || r.ownerApprovalPhrase != nil
         let attemptOccurrence = ix.createdAtWire
+        let startedAt = Date.now
         guard let op = answerAttempts.begin(ix.uid, r, occurrence: attemptOccurrence) else { return } // its answer is on the way: a second tap sends nothing
         if !keepsCard {
             markEndedInteraction(ix)
@@ -4482,6 +4534,18 @@ final class AppModel {
             interactions[ix.uid] = nil
             return true
         }
+        func awaitingDelivery(_ delivery: AnswerDelivery) -> Bool {
+            guard answerAttempts.finish(ix.uid, op: op), let current = interactions[ix.uid],
+                  sameOccurrence(occurrence(ix), occurrence(current)) else { return false }
+            // An HTTP receipt can arrive after the live delivery update or after the card closed (#18270).
+            if (answerDeliveryChangedAt[ix.uid] ?? .distantPast) <= startedAt, current.answerDelivery != delivery.rawValue {
+                var updated = current
+                updated.answerDelivery = delivery.rawValue
+                noteAnswerDelivery(updated, replacing: current)
+                interactions[ix.uid] = updated
+            }
+            return true
+        }
         do {
             if let phrase = r.ownerApprovalPhrase {
                 _ = try await OpRetry.untilDelivered { () async throws -> Bool in
@@ -4494,11 +4558,16 @@ final class AppModel {
             }
             let res = try await OpRetry.untilDelivered {
                 try await api.resolve(ix.id, r, opID: op, occurrence: attemptOccurrence,
-                                      handoffCard: (handoff || env) && handoffCard, secretRunEnv: env && handoffCard)
+                                      handoffCard: (handoff || env) && handoffCard, secretRunEnv: env && handoffCard,
+                                      canQueue: ix.canQueueAnswer == true)
             }
             guard answerAttempts.owns(ix.uid, op: op) else { return }
             guard !hasLaterOccurrence(ix) else {
                 answerAttempts.finish(ix.uid, op: op)
+                return
+            }
+            if res.status == AnswerDelivery.queued.rawValue {
+                _ = awaitingDelivery(.queued)
                 return
             }
             if res.already == true, let existing = res.resolution, existing.answeredBy == AssistantAnswer.assistant, ix.kind == .question {
@@ -4528,6 +4597,12 @@ final class AppModel {
             putBack(ix, occurrence: attemptOccurrence)
             Haptics.attention()
             toast = Toast(String(localized: "The dialog in the terminal changed, so no keys were pressed. Check the new one and answer again."), style: .error)
+        } catch let e as APIError where e.status == 409 && (e.code == AnswerDelivery.unconfirmed.rawValue || e.code == "answer_unconfirmed") {
+            guard awaitingDelivery(.unconfirmed) else { return }
+            show(e)
+        } catch let e as APIError where e.code == "codex_answer_gone" {
+            guard over() else { return }
+            toast = Toast(String(localized: "The answer could not be delivered because the Agent ended or the question is no longer open."), style: .error)
         } catch let e as APIError where e.status == 410 {
             guard answerAttempts.owns(ix.uid, op: op) else { return }
             let reason = Answered.endedText(e.fields["status"])
@@ -4535,8 +4610,8 @@ final class AppModel {
             toast = Toast(reason, style: .error)
         } catch {
             guard answerAttempts.owns(ix.uid, op: op) else { return }
-            if hasLaterOccurrence(ix) {
-                // The old answer's failure belongs to an occurrence that is no longer shown.
+            if hasLaterOccurrence(ix) || interactions[ix.uid]?.answerDeliveryState?.blocksAnswer == true {
+                // A replacement or a delivery update already superseded this request's failure.
                 answerAttempts.finish(ix.uid, op: op)
             } else if keepsCard, answering.putsBack(ix.uid, occurrence: attemptOccurrence), interactions[ix.uid] != nil, !error.isOffline, !error.isQuiet {
                 // The card shows the error and Retry itself.
@@ -6044,6 +6119,7 @@ final class AppModel {
         ConversationTopicsStore.shared.forget()
         #if os(iOS)
         refreshStarred(reset: true)
+        refreshAssistantNotifications(reset: true)
         refreshPageVisibility()
         #endif
         followScope()
@@ -6090,6 +6166,7 @@ final class AppModel {
         relistAssistant()
         #if os(iOS)
         refreshStarred(reset: switched)
+        refreshAssistantNotifications(reset: switched)
         #endif
         if switched {
             if let a = assistantCurrent, let s = session(a), s.assistant, !s.inSpace, !assistantShows(s.manager) { assistantCurrent = assistantMain }

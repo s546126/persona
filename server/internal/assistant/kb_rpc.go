@@ -79,6 +79,8 @@ func (s *Service) kbRPCRequest(ctx context.Context, method string, raw json.RawM
 		return handleKBRPC(ctx, assistantwire.KBProviderCheckpointMethod, method, raw, s.kbProviderCheckpointRPC)
 	case assistantwire.MethodKBProviderSentMarkers:
 		return handleKBRPC(ctx, assistantwire.KBProviderSentMarkersMethod, method, raw, s.kbProviderSentMarkersRPC)
+	case assistantwire.MethodKBBodylessItems:
+		return handleKBRPC(ctx, assistantwire.KBBodylessItemsMethod, method, raw, s.kbBodylessItemsRPC)
 	case assistantwire.MethodKBList:
 		return handleKBRPC(ctx, assistantwire.KBListMethod, method, raw, s.kbListRPC)
 	case assistantwire.MethodKBRecent:
@@ -177,6 +179,54 @@ func (s *Service) kbListRPC(ctx context.Context, list assistantwire.KBListParams
 		tags = []string{}
 	}
 	return &assistantwire.KBListResult{Items: items, Tags: tags, Total: total, NextOffset: next}, nil
+}
+
+func (s *Service) kbBodylessItemsRPC(ctx context.Context, p assistantwire.KBBodylessItemsParams) (*assistantwire.KBBodylessItemsResult, error) {
+	const method = assistantwire.MethodKBBodylessItems
+	if p.Limit < 0 || p.Limit > 2000 {
+		return nil, kbInvalidParams(method, "limit must be between 0 and 2000")
+	}
+	if p.Limit == 0 {
+		p.Limit = 500
+	}
+	var kinds []string
+	if len(p.Kinds) == 0 {
+		kinds = []string{kb.KindDoc, kb.KindMeeting}
+	} else {
+		for _, k := range p.Kinds {
+			switch k.String() {
+			case kb.KindDoc, kb.KindMeeting, kb.KindEvent:
+				if !slices.Contains(kinds, k.String()) {
+					kinds = append(kinds, k.String())
+				}
+			default:
+				return nil, kbInvalidParams(method, "kinds must be docs, meetings or events")
+			}
+		}
+	}
+	e, err := s.kbGet(ctx)
+	if err != nil {
+		return nil, kbRPCError(err)
+	}
+	found := e.BodylessItems(kinds, strings.TrimSpace(p.ExcludeSource), p.Limit)
+	out := make([]assistantwire.KBBodylessItem, 0, len(found))
+	for _, it := range found {
+		row := assistantwire.KBBodylessItem{
+			Kind:   assistantwire.KBEntityKind(it.Kind),
+			ID:     assistantwire.KBEntityID(it.ID),
+			Source: it.Source,
+			URL:    it.URL,
+		}
+		at := it.At
+		if at.IsZero() {
+			at = it.Seen
+		}
+		if !at.IsZero() {
+			row.At = at.UTC().Format(time.RFC3339)
+		}
+		out = append(out, row)
+	}
+	return &assistantwire.KBBodylessItemsResult{Items: out}, nil
 }
 
 func (s *Service) kbRecentRPC(ctx context.Context, recent assistantwire.KBRecentParams) (*assistantwire.KBRecentResult, error) {

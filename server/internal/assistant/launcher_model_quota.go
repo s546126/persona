@@ -162,18 +162,23 @@ func (r *LauncherHealth) recordModelCooldown(result healthResult, at time.Time) 
 	}
 }
 
-// Wake at a model's cooldown boundary instead of waiting for the next general five-minute tick.
-func (s *Service) healthRoundDelay(now time.Time) time.Duration {
+// Wake at an upcoming recovery boundary instead of waiting for the next general tick. Overdue work is left to
+// regular rounds so an unreachable or busy computer cannot cause a tight loop.
+func (s *Service) healthRoundDelay(now time.Time, interval time.Duration) time.Duration {
 	delay := healthTick
 	book := &s.health
 	book.mu.Lock()
 	defer book.mu.Unlock()
-	consider := func(c modelQuotaCooldown) {
-		if wait := c.CheckedAt.Add(c.delay()).Sub(now); wait > 0 && wait < delay {
-			delay = wait
+	consider := func(at time.Time) {
+		if wait := at.Sub(now); wait > 0 {
+			delay = min(delay, max(time.Second, wait))
 		}
 	}
 	for _, h := range book.recs {
+		for probe := range h.probeRecords {
+			consider(probe.quotaResetRetryAt())
+			consider(probe.transientRetryAt(now, interval))
+		}
 		if !h.agyQuota() || h.State == healthOK {
 			continue
 		}
@@ -182,10 +187,10 @@ func (s *Service) healthRoundDelay(now time.Time) time.Duration {
 			if len(h.limitModels()) > 0 {
 				failures = 1
 			}
-			consider(modelQuotaCooldown{Failures: failures, CheckedAt: h.CheckedAt})
+			consider(h.CheckedAt.Add((modelQuotaCooldown{Failures: failures}).delay()))
 		} else {
 			for _, c := range h.ModelCooldowns {
-				consider(c)
+				consider(c.CheckedAt.Add(c.delay()))
 			}
 		}
 	}

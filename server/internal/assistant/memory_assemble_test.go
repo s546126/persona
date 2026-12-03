@@ -23,7 +23,7 @@ type memEntrySource struct {
 func entryIDList(entries []proto.AssistantEntry) []string {
 	ids := make([]string, len(entries))
 	for i, entry := range entries {
-		ids[i] = entry.ID
+		ids[i] = string(entry.ID)
 	}
 	return ids
 }
@@ -196,7 +196,7 @@ func TestMemoryStandingNeverCarriesSensitiveFromElsewhere(t *testing.T) {
 	if got := entryIDList(a.Entries); !slices.Equal(got, []string{"entry-qa-plain", "entry-qa-main"}) {
 		t.Errorf("main standing = %s, want the personal general entry and the main track's", got)
 	}
-	if strings.Contains(strings.Join(entryIDList(a.Entries), ","), entryQAFinance.ID) || len(a.Sensitive) != 0 {
+	if strings.Contains(strings.Join(entryIDList(a.Entries), ","), string(entryQAFinance.ID)) || len(a.Sensitive) != 0 {
 		t.Errorf("main standing carries sensitive entries: %+v", a)
 	}
 	// Even when the main conversation was tagged finance: a standing channel never carries elsewhere's sensitive ones.
@@ -204,12 +204,12 @@ func TestMemoryStandingNeverCarriesSensitiveFromElsewhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, _ = s.standingMemory(ctx, "qa-main")
-	if strings.Contains(strings.Join(entryIDList(a.Entries), ","), entryQAFinance.ID) {
+	if strings.Contains(strings.Join(entryIDList(a.Entries), ","), string(entryQAFinance.ID)) {
 		t.Errorf("main standing, tagged finance, carries %s", entryQAFinance.ID)
 	}
 	// In its own track (scene 1) it is carried; the main track's entry, finance by now and from elsewhere, is not.
 	a, _ = s.standingMemory(ctx, "qa-finance-1")
-	if got := entryIDList(a.Entries); !slices.Equal(got, []string{"entry-qa-finance", "entry-qa-plain"}) || !slices.Equal(a.Sensitive, []string{entryQAFinance.ID}) {
+	if got := entryIDList(a.Entries); !slices.Equal(got, []string{"entry-qa-finance", "entry-qa-plain"}) || !slices.Equal(a.Sensitive, []string{string(entryQAFinance.ID)}) {
 		t.Errorf("qa-finance standing = %s (sensitive %v)", got, a.Sensitive)
 	}
 }
@@ -218,7 +218,7 @@ func TestMemoryStandingNeverCarriesSensitiveFromElsewhere(t *testing.T) {
 func TestMemoryStandingBudget(t *testing.T) {
 	var entries []proto.AssistantEntry
 	for i := range 4 {
-		entries = append(entries, proto.AssistantEntry{ID: "entry-" + strconv.Itoa(i), Text: strings.Repeat("q", 600)})
+		entries = append(entries, proto.AssistantEntry{ID: proto.AssistantEntryID("entry-" + strconv.Itoa(i)), Text: strings.Repeat("q", 600)})
 	}
 	a := assembleEntries(entries, assembleFor{Role: assembleStanding, SpaceKnown: true}, func(proto.AssistantEntry) infoUse { return infoUse{Known: true} })
 	if got := entryIDList(a.Entries); !slices.Equal(got, []string{"entry-2", "entry-3"}) {
@@ -239,12 +239,12 @@ func TestMemoryRecallFollowsTheConversationsCategories(t *testing.T) {
 	}
 	a := s.recallMemory(ctx, "qa-main", src.entries)
 	// The main track's entry takes its conversation's categories (finance now): it is in its own track, so it stays.
-	if got := entryIDList(a.Entries); !slices.Equal(got, []string{"entry-qa-finance", "entry-qa-plain", "entry-qa-main"}) || !slices.Equal(a.Sensitive, []string{entryQAFinance.ID, entryQAMain.ID}) {
+	if got := entryIDList(a.Entries); !slices.Equal(got, []string{"entry-qa-finance", "entry-qa-plain", "entry-qa-main"}) || !slices.Equal(a.Sensitive, []string{string(entryQAFinance.ID), string(entryQAMain.ID)}) {
 		t.Errorf("recall with finance = %s (sensitive %v)", got, a.Sensitive)
 	}
 	// While a turn of the conversation waits to be tagged its categories are not known: nothing sensitive is recalled.
 	s.infoTagWaiting.set("qa-main", true)
-	if got := entryIDList(s.recallMemory(ctx, "qa-main", src.entries).Entries); strings.Contains(strings.Join(got, ","), entryQAFinance.ID) {
+	if got := entryIDList(s.recallMemory(ctx, "qa-main", src.entries).Entries); strings.Contains(strings.Join(got, ","), string(entryQAFinance.ID)) {
 		t.Errorf("recall while a turn waits = %s", got)
 	}
 	s.infoTagWaiting.set("qa-main", false)
@@ -285,7 +285,7 @@ func TestMemoryHandOffCarriesOnlyWhatTheTaskMatches(t *testing.T) {
 	}
 	s.noteHandOffMemory(ctx, "todo-qa-1", carried)
 	ids, sensitive := handOffMemoryOf(s, "todo-qa-1")
-	if !slices.Equal(ids, []string{entryQAFinance.ID, entryQAMain.ID}) || !slices.Equal(sensitive, []string{entryQAFinance.ID}) {
+	if !slices.Equal(ids, []string{string(entryQAFinance.ID), string(entryQAMain.ID)}) || !slices.Equal(sensitive, []string{string(entryQAFinance.ID)}) {
 		t.Errorf("the brief lists %v (sensitive %v)", ids, sensitive)
 	}
 	// A start tried again with the same entries notes nothing more.
@@ -303,18 +303,18 @@ func TestMemoryHandOffCarriesOnlyWhatTheTaskMatches(t *testing.T) {
 	worker := task
 	worker.Parent = "qa-leader-task"
 	for name, tk := range map[string]PlanTask{"unconfirmed": unconfirmed, "general plan": general, "leader worker": worker} {
-		if a := s.handOffMemory(ctx, tk, "qa-machine"); !slices.Equal(entryIDList(a.Entries), []string{entryQAMain.ID}) || len(a.Sensitive) != 0 {
+		if a := s.handOffMemory(ctx, tk, "qa-machine"); !slices.Equal(entryIDList(a.Entries), []string{string(entryQAMain.ID)}) || len(a.Sensitive) != 0 {
 			t.Errorf("%s hand-off = %s (sensitive %v), want only the general entry", name, entryIDList(a.Entries), a.Sensitive)
 		}
 	}
 	// A plan confirmed for health carries no finance entry, and no unknown health one either.
 	health := task
 	health.MemoryTopic = []string{categoryHealth}
-	if a := s.handOffMemory(ctx, health, "qa-machine"); !slices.Equal(entryIDList(a.Entries), []string{entryQAMain.ID}) || len(a.Sensitive) != 0 {
+	if a := s.handOffMemory(ctx, health, "qa-machine"); !slices.Equal(entryIDList(a.Entries), []string{string(entryQAMain.ID)}) || len(a.Sensitive) != 0 {
 		t.Errorf("hand-off confirmed for health = %s (sensitive %v)", entryIDList(a.Entries), a.Sensitive)
 	}
 	// Another computer gets no personal entry; a task whose words bear on nothing (or only on common words) gets nothing.
-	if got := entryIDList(s.handOffMemory(ctx, task, "qa-other").Entries); !slices.Equal(got, []string{entryQAMain.ID}) {
+	if got := entryIDList(s.handOffMemory(ctx, task, "qa-other").Entries); !slices.Equal(got, []string{string(entryQAMain.ID)}) {
 		t.Errorf("hand-off to another computer = %s", got)
 	}
 	s.memoryEntries = &memEntrySource{entries: []proto.AssistantEntry{entryQAMain}}
@@ -335,7 +335,7 @@ func TestMemoryAssemblyReadsTheNewest(t *testing.T) {
 	s, _, _, _ := memoryAssembleService(t)
 	var entries []proto.AssistantEntry
 	for i := range memoryAssemblePages*200 + 5 {
-		entries = append(entries, proto.AssistantEntry{ID: "entry-" + strconv.Itoa(i), Text: "qa: placeholder",
+		entries = append(entries, proto.AssistantEntry{ID: proto.AssistantEntryID("entry-" + strconv.Itoa(i)), Text: "qa: placeholder",
 			Scope: proto.AssistantEntryScope{Executor: "any"}, Status: "active"})
 	}
 	s.memoryEntries = &memEntrySource{entries: entries}
@@ -367,10 +367,10 @@ func TestMemoryInboxCarriesNoSensitiveEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(a.Sensitive) != 0 || strings.Contains(strings.Join(entryIDList(a.Entries), ","), entryQAFinance.ID) {
+	if len(a.Sensitive) != 0 || strings.Contains(strings.Join(entryIDList(a.Entries), ","), string(entryQAFinance.ID)) {
 		t.Errorf("Inbox carries sensitive entries: %+v", a)
 	}
-	if got := entryIDList(a.Entries); !slices.Equal(got, []string{entryQAMain.ID}) {
+	if got := entryIDList(a.Entries); !slices.Equal(got, []string{string(entryQAMain.ID)}) {
 		t.Errorf("Inbox = %s, want the general entry the message bears on", got)
 	}
 }
@@ -396,13 +396,13 @@ func TestMemoryDecisionsQueryIsARecall(t *testing.T) {
 		}
 		return strings.Join(entryIDList(out.Entries), ",")
 	}
-	if got := query(); got != entryQAMain.ID {
+	if got := query(); got != string(entryQAMain.ID) {
 		t.Errorf("decisions in main = %s", got)
 	}
 	if err := s.tagConversation(ctx, "qa-main", []string{categoryFinance}, infoTaggedByModel, ""); err != nil {
 		t.Fatal(err)
 	}
-	if got := query(); got != entryQAFinance.ID+","+entryQAMain.ID {
+	if got := query(); got != string(entryQAFinance.ID)+","+string(entryQAMain.ID) {
 		t.Errorf("decisions in main tagged finance = %s", got)
 	}
 	if got := s.recallMemory(ctx, "qa-main", nil).Entries; got != nil {
@@ -434,7 +434,7 @@ func (m *entriesMemStore) AppendAssistantEntry(_ context.Context, e proto.Assist
 
 func (m *entriesMemStore) AssistantEntry(_ context.Context, id string) (proto.AssistantEntry, error) {
 	for _, e := range m.entries {
-		if e.ID == id {
+		if string(e.ID) == id {
 			return e, nil
 		}
 	}

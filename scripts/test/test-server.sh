@@ -12,7 +12,7 @@ D=".cache/persona-test-$(basename "$PWD")"
 python3 scripts/persona_identity.py --service hub --prefix scripts/deploy/db.sh | ssh "$H" 'bash -s' >/dev/null
 # toolriskadapt's TestEveryPhoneToolHasAClass reads the Android app's phone tool declarations from this directory.
 PHONETOOLS=android/platform/phonetools/src/main/kotlin/persona/platform/phonetools
-ssh "$H" "mkdir -p ~/$D/sdk ~/$D/schema ~/$D/scripts/mock ~/$D/scripts/deploy ~/$D/scripts/ci ~/$D/scripts/release ~/$D/web/src/i18n ~/$D/integrations/antigravity/test ~/$D/$PHONETOOLS"
+ssh "$H" "mkdir -p ~/$D/sdk ~/$D/schema ~/$D/scripts/mock ~/$D/scripts/deploy ~/$D/scripts/ci ~/$D/scripts/release ~/$D/web/src/i18n ~/$D/integrations/antigravity/test ~/$D/integrations/claude-code-plugin/hooks ~/$D/$PHONETOOLS"
 rsync -a --delete --exclude bin server/ "$H":"$D/server/"
 # Go's local SDK replacement must keep the same sibling path as in this checkout, including embedded schemas.
 rsync -a --delete sdk/go/ "$H":"$D/sdk/go/"
@@ -33,6 +33,9 @@ rsync -a --delete spec/ "$H":"$D/spec/"
 # The Antigravity pane tests (internal/node agypane_test.go) replay the integration's recorded wake fixtures from
 # ../../../integrations/antigravity/test/fixtures (#11841).
 rsync -a --delete integrations/antigravity/test/fixtures/ "$H":"$D/integrations/antigravity/test/fixtures/"
+# The node's slash-command policy test (internal/node ccplugin_slash_test.go) reads the Claude Code plugin's copy of
+# the policy from ../../../integrations/claude-code-plugin/hooks/slash-commands.ts (#21062).
+rsync -a integrations/claude-code-plugin/hooks/slash-commands.ts "$H":"$D/integrations/claude-code-plugin/hooks/slash-commands.ts"
 # Hub inbox list tests read this shared mock fixture from ../../../scripts/mock.
 rsync -a scripts/mock/inbox_events.json "$H":"$D/scripts/mock/inbox_events.json"
 # The domain rule tests (archguard TestDomainLayers, each package's TestDomainRules) read the wire-types baseline's

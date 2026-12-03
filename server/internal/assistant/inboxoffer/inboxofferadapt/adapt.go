@@ -168,6 +168,13 @@ func (h *Handoff) Computer(name string, online bool, sessions []proto.Session) {
 func (h *Handoff) Offers(lang string, allConversations bool) assistantwire.InboxHandoffOffers {
 	p := presetWriter{lang: i18n.Lang(lang)}
 	inboxoffer.NewMenu().Accept(&p)
+	out := h.Targets(allConversations)
+	out.Presets = p.presets
+	return out
+}
+
+// Targets ranks the available Agents and conversations for any hand-off.
+func (h *Handoff) Targets(allConversations bool) assistantwire.InboxHandoffOffers {
 	records := slices.Clone(h.records)
 	slices.SortStableFunc(records, func(a, b target) int {
 		return cmp.Or(cmp.Compare(a.session.MachineID, b.session.MachineID), cmp.Compare(a.session.SessionID, b.session.SessionID))
@@ -182,7 +189,7 @@ func (h *Handoff) Offers(lang string, allConversations bool) assistantwire.Inbox
 	inboxoffer.Pick(candidates).Accept(&t)
 	c := conversationWriter{records: records, all: allConversations}
 	inboxoffer.PickConversations(candidates).Accept(&c)
-	out := assistantwire.InboxHandoffOffers{Presets: p.presets, Targets: t.targets, More: t.more, Conversations: c.conversations}
+	out := assistantwire.InboxHandoffOffers{Targets: t.targets, More: t.more, Conversations: c.conversations}
 	if len(c.conversations) != 0 {
 		more := c.more
 		out.MoreConversations = &more

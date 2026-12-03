@@ -379,6 +379,11 @@ func (s *Service) editTodoChecked(ctx context.Context, id string, e db.TodoEdit,
 	} else if e.SetResponsible && e.Responsible != nil && e.Responsible.Kind == db.ResponsibleSession && e.Responsible.SessionID != "" {
 		fencedSessions = [][2]string{{e.Responsible.MachineID, e.Responsible.SessionID}}
 	}
+	var staleChecked []TodoAgent
+	var staleGone bool
+	if e.Done != nil && *e.Done && cur.DoneAt == nil {
+		staleChecked, staleGone = s.probeConfirmedStaleWorkers(ctx, cur)
+	}
 	// The idle-close fence is checked with the to-do writer held. Waiting releases it before taking the ledger
 	// writer, so terminal review and guarded park can still enter in to-do → ledger order.
 	if err := s.lockTodoWritingForSessions(ctx, fencedSessions); err != nil {
@@ -406,7 +411,7 @@ func (s *Service) editTodoChecked(ctx context.Context, id string, e db.TodoEdit,
 	}
 	if e.Done != nil && *e.Done {
 		if current, ok := s.todoNow(id); ok && current.DoneAt == nil {
-			if err := s.investigationCloseError(ctx, current); err != nil {
+			if err := s.investigationCloseErrorWithProbe(ctx, current, staleChecked, staleGone); err != nil {
 				unlock()
 				return Todo{}, err
 			}

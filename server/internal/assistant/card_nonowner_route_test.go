@@ -507,6 +507,101 @@ func TestAgentQuestionNonOwnerRoutedAndSixClassesStillPush(t *testing.T) {
 	}
 }
 
+func TestInternalAgentQuestionFailsClosedWithoutReviewer(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	setSettings(t, e.s, func(v *Settings) {
+		v.Main, v.BackgroundSupervisor, v.Leaders = "", "", []string{"lead1"}
+	})
+	ix := askQuestion("ix_no_reviewer_question", "standalone-q")
+	ix.ToolName = "AskUserQuestion"
+	done := e.raise(ix)
+	waitFor(t, "no-reviewer question held in the app", func() bool {
+		_, shown := e.shown(ix.ID)
+		return shown && len(workEventsOf(e.s, "ask_internal_unavailable")) == 1
+	})
+	if e.pushesOf(ix.ID) != 0 {
+		t.Fatal("no-reviewer question pushed to the owner")
+	}
+	if got := e.lastShown(ix.ID); got.Delegating {
+		t.Fatal("no-reviewer question still looks held by a supervisor")
+	}
+	if _, pending := e.s.pendingIx(ix.ID); !pending {
+		t.Fatal("no-reviewer question disappeared from the app")
+	}
+	events := workEventsOf(e.s, "ask_internal_unavailable")
+	if len(events) != 1 || events[0]["reason"] != "reviewer_unavailable" {
+		t.Fatalf("no-reviewer audit = %+v", events)
+	}
+	if err := e.s.resolve(ix.ID, proto.Resolution{Dismiss: true}); err != nil {
+		t.Fatal(err)
+	}
+	answerOf(t, done)
+}
+
+func TestManualAgentQuestionWithoutAssistantKeepsOwnerPush(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	setSettings(t, e.s, func(v *Settings) {
+		v.Main, v.BackgroundSupervisor, v.Leaders = "", "", nil
+	})
+	ix := askQuestion("ix_manual_no_assistant", "standalone-q")
+	ix.ToolName = "AskUserQuestion"
+	done := e.raise(ix)
+	waitFor(t, "manual question owner push", func() bool { return e.pushesOf(ix.ID) == 1 })
+	if got := e.lastShown(ix.ID); got.Delegating {
+		t.Fatal("a manual question should not look held by a supervisor")
+	}
+	if events := workEventsOf(e.s, "ask_internal_unavailable"); len(events) != 0 {
+		t.Fatalf("a manual question should not be marked internally unavailable: %+v", events)
+	}
+	if err := e.s.resolve(ix.ID, proto.Resolution{Dismiss: true}); err != nil {
+		t.Fatal(err)
+	}
+	answerOf(t, done)
+}
+
+func TestCloseUnavailableInternalReviewerFailsClosed(t *testing.T) {
+	for _, tc := range []struct {
+		name, to, home, reason string
+	}{
+		{name: "empty target", to: "", home: "server", reason: "reviewer_unavailable"},
+		{name: "empty home", to: "reviewer1", home: "", reason: "reviewer_unavailable"},
+		{name: "self loop", to: "standalone-q", home: "server", reason: "reviewer_self"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newRouteEnv(t, nil, true)
+			ix := askQuestion("ix_unavailable_reviewer", "standalone-q")
+			ix.ToolName = "AskUserQuestion"
+			e.s.record(ix)
+			e.hold(ix)
+			e.s.fleet.mu.Lock()
+			done := e.s.fleet.interactions[ix.ID].done
+			e.s.fleet.mu.Unlock()
+			if !e.s.closeUnavailableInternalReviewer(ix, cardAgentQuestion, tc.to, tc.home) {
+				t.Fatal("unavailable reviewer was not recognized")
+			}
+			select {
+			case r := <-done:
+				t.Fatalf("unavailable reviewer completed the question instead of holding it: %+v", r)
+			default:
+			}
+			if e.pushesOf(ix.ID) != 0 {
+				t.Fatal("unavailable-reviewer question pushed to the owner")
+			}
+			if got := e.lastShown(ix.ID); got.Delegating {
+				t.Fatal("unavailable-reviewer question still looks held by a supervisor")
+			}
+			events := workEventsOf(e.s, "ask_internal_unavailable")
+			if len(events) != 1 || events[0]["reason"] != tc.reason {
+				t.Fatalf("unavailable reviewer audit = %+v", events)
+			}
+			if err := e.s.resolve(ix.ID, proto.Resolution{Dismiss: true}); err != nil {
+				t.Fatal(err)
+			}
+			<-done
+		})
+	}
+}
+
 // Source 3 (agent_reply): reply reminders go to the task's supervisor (when supervised) or to the
 // main conversation (when unsupervised), and never push to the owner.
 func TestAgentReplyGoesToSupervisorOrMainNotOwner(t *testing.T) {

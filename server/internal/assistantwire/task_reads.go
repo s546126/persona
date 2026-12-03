@@ -89,7 +89,7 @@ func (f TaskListFilter) Matches(phase CoreTaskPhase) bool {
 	case TaskListFilterActive:
 		return !closed
 	case TaskListFilterNeedsYou:
-		return phase == CoreTaskPhaseNeedsYou
+		return phase == CoreTaskPhaseNeedsYou || phase == CoreTaskPhasePendingReview
 	case TaskListFilterClosed:
 		return closed
 	default:

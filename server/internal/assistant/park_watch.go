@@ -368,25 +368,28 @@ func (s *Service) parkAgentWatch(ctx context.Context, t Todo, machine, session s
 	}
 	s.todos.writing.Lock()
 	defer s.todos.writing.Unlock()
+	var admissionErr error
 	_, changed, err := s.updateSupervision(ctx, t.ID, func(v *Supervision) bool {
 		current, ok := s.taskOf(ctx, machine, session)
 		if !ok || current.ID != t.ID || current.DoneAt != nil {
 			return false
 		}
-		count := 1
-		if previous := v.parking(); previous != nil {
-			count = max(1, previous.Parks) + 1
-			if count > 1+maxReparks {
-				return false
-			}
+		var reading *parkWaitReading
+		reading, admissionErr = v.nextParkReading(p, nil)
+		if admissionErr != nil {
+			return false
 		}
+		p.Count, p.waitReading = reading.Count, reading
 		p.Evidence.RecordedBy = "agent:" + session
-		v.Reviews = append(v.Reviews, TaskReview{At: now.UTC(), Verdict: reviewParked, Reason: p.Reason, Until: p.Until, WaitingOn: parkExternalEvent, Evidence: p.Evidence, Parks: count})
+		v.Reviews = append(v.Reviews, TaskReview{At: now.UTC(), Verdict: reviewParked, Reason: p.Reason, Until: p.Until, WaitingOn: parkExternalEvent, Evidence: p.Evidence, Parks: reading.Count, WaitReading: reading})
 		v.State = reviewParked
 		return true
 	})
 	if err != nil {
 		return "", err
+	}
+	if admissionErr != nil {
+		return "", admissionErr
 	}
 	if !changed {
 		return "", errors.New("task changed or consecutive parking limit reached")

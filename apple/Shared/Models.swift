@@ -2110,6 +2110,8 @@ nonisolated struct UndeliveredMessage: Codable, Hashable, Sendable, Identifiable
     var nextAt: Date? = nil
     var error: String? = nil
     var deleteOnly: Bool? = nil
+    /// True when waiting behind active conversation work (busy, compacting, or earlier queued messages).
+    var queued: Bool? = nil
     /// An Agent message held by its computer's manager. Its error is the complete status line.
     var computer: String? = nil
 
@@ -2123,11 +2125,12 @@ nonisolated struct UndeliveredMessage: Codable, Hashable, Sendable, Identifiable
 
     /// The hub's names (`proto.UndeliveredMessage`): one enum, #10775 (`delete_only`) and #10440 (`next_at`) each added one.
     private enum CodingKeys: String, CodingKey {
-        case id, text, images, at, state, attempts, error, computer
+        case id, text, images, at, state, attempts, error, queued, computer
         case nextAt = "next_at", deleteOnly = "delete_only"
     }
 
     var gaveUp: Bool { state == "failed" }
+    var isQueued: Bool { queued == true && !gaveUp }
     var canRetry: Bool { gaveUp && deleteOnly != true }
 
     /// The row's kept messages to draw: not one the transcript has (`landed`: its items' client_msg_ids) nor one this
@@ -3200,6 +3203,10 @@ nonisolated struct Item: Codable, Identifiable, Hashable, Sendable {
     var sourceFingerprint: String? = nil
     /// The model that wrote this assistant item, including tool work after the last words. Older hubs omit it.
     var model: String? = nil
+    /// The language an assistant reply is written in, "zh", "ja" or "en" (`text_lang`, #21695): set by the hub, nil when
+    /// it can't tell and from older hubs. A reply already in the interface language gets no Translate button
+    /// (`ReplyLanguage.offersTranslation`).
+    var textLang: String? = nil
     /// kind == .toolResult: out-of-band declarative UI views (maps, routes, search pins) drawn in the chat, never shown to models.
     var toolViews: [ExtensionView]? = nil
     /// Display-only BotMux metadata; text remains the original transcript.
@@ -3216,7 +3223,7 @@ nonisolated struct Item: Codable, Identifiable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, seq, ts, role, kind, text, image, queued, from, wake, fold, task, compact, injected, source, outcome, usage, model, botmux
         case modelRefusal = "model_refusal", narration, codexHeartbeatQuiet = "codex_heartbeat_quiet"
-        case sourceFingerprint = "source_fingerprint"
+        case sourceFingerprint = "source_fingerprint", textLang = "text_lang"
         case toolUseID = "tool_use_id", toolName = "tool_name", toolInput = "tool_input", isError = "is_error", fullSize = "full_size",
              clientMsgID = "client_msg_id", supervisionUser = "supervision_user"
         case toolViews = "tool_views"
@@ -3393,6 +3400,9 @@ nonisolated struct Interaction: Codable, Identifiable, Hashable, Sendable {
     var questions: [Question]?
     /// Whether this question's runtime can release its waiter without an answer (`cancel` on Resolution).
     var canCancel: Bool?
+    /// Whether the hub can accept an answer before it reaches the Agent (#18270).
+    var canQueueAnswer: Bool?
+    var answerDelivery: String?
     var plan: String?
     /// The permission mode a plan-mode start goes on in after approval (#3784). Older hubs and sessions omit it.
     var planThen: String?
@@ -3557,6 +3567,7 @@ nonisolated struct Interaction: Codable, Identifiable, Hashable, Sendable {
         case id, kind, questions, plan, summary, format, screen, cwd, dialog, secret, fields, agent, reason, delegating, delegate, manager
         case mirrorOf = "mirror_of"
         case suggestion, canCancel = "can_cancel"
+        case canQueueAnswer = "can_queue_answer", answerDelivery = "answer_delivery"
         case planThen = "plan_then"
         case machineID = "machine_id", sessionID = "session_id", sessionTitle = "session_title", taskTitle = "task_title",
              createdAt = "created_at", expiresAt = "expires_at", toolName = "tool_name", toolUseID = "tool_use_id",
@@ -3591,6 +3602,8 @@ nonisolated extension Interaction {
         toolUseID = try c.decodeIfPresent(String.self, forKey: .toolUseID)
         questions = try c.decodeIfPresent([Question].self, forKey: .questions)
         canCancel = try c.decodeIfPresent(Bool.self, forKey: .canCancel)
+        canQueueAnswer = try c.decodeIfPresent(Bool.self, forKey: .canQueueAnswer)
+        answerDelivery = try c.decodeIfPresent(String.self, forKey: .answerDelivery)
         plan = try c.decodeIfPresent(String.self, forKey: .plan)
         planThen = try c.decodeIfPresent(String.self, forKey: .planThen)
         toolInput = try c.decodeIfPresent(JSONValue.self, forKey: .toolInput)
@@ -3648,6 +3661,8 @@ nonisolated extension Interaction {
         try c.encodeIfPresent(toolUseID, forKey: .toolUseID)
         try c.encodeIfPresent(questions, forKey: .questions)
         try c.encodeIfPresent(canCancel, forKey: .canCancel)
+        try c.encodeIfPresent(canQueueAnswer, forKey: .canQueueAnswer)
+        try c.encodeIfPresent(answerDelivery, forKey: .answerDelivery)
         try c.encodeIfPresent(plan, forKey: .plan)
         try c.encodeIfPresent(planThen, forKey: .planThen)
         try c.encodeIfPresent(toolInput, forKey: .toolInput)

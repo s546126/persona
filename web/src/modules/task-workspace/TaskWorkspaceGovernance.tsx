@@ -13,6 +13,8 @@ import { Icon } from "../../ui/icons";
 import {
   fetchWorkspaceDecisionGroups,
   fetchWorkspaceMergeTrain,
+  filterDecisionGroupsByTasks,
+  filterMergeTrainByTasks,
   reorganizeWorkspaceTasks,
   retitleWorkspaceTasks,
   submitWorkspaceDecisionBatch,
@@ -126,6 +128,7 @@ export function WorkspaceDecisionsPanel({
   owner,
   canWrite,
   refreshTick,
+  scopedTaskIds,
   resolveTitle,
   onSelectTask,
   onMutated,
@@ -135,6 +138,7 @@ export function WorkspaceDecisionsPanel({
   owner: string;
   canWrite: boolean;
   refreshTick: number;
+  scopedTaskIds?: ReadonlySet<string> | null;
   resolveTitle: (id: string) => string;
   onSelectTask: (id: string, manager?: string) => void;
   onMutated: () => void;
@@ -169,12 +173,6 @@ export function WorkspaceDecisionsPanel({
         if (ac.signal.aborted || credentialOwner() !== owner) return;
         setData(next);
         setLoading(false);
-        onCountChange?.(next.total_pending);
-        const liveIds = new Set(next.groups.flatMap((g) => g.items.map((item) => item.task_id)));
-        setSelectedIds((prev) => {
-          const kept = new Set([...prev].filter((id) => liveIds.has(id)));
-          return kept.size === prev.size ? prev : kept;
-        });
       })
       .catch((err) => {
         if (ac.signal.aborted || credentialOwner() !== owner) return;
@@ -185,15 +183,30 @@ export function WorkspaceDecisionsPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [owner, manager, refreshTick, reloadTick]);
 
+  const scopedData = useMemo(
+    () => (data ? filterDecisionGroupsByTasks(data, scopedTaskIds) : null),
+    [data, scopedTaskIds],
+  );
+
+  useEffect(() => {
+    if (!scopedData) return;
+    onCountChange?.(scopedData.total_pending);
+    const liveIds = new Set(scopedData.groups.flatMap((g) => g.items.map((item) => item.task_id)));
+    setSelectedIds((prev) => {
+      const kept = new Set([...prev].filter((id) => liveIds.has(id)));
+      return kept.size === prev.size ? prev : kept;
+    });
+  }, [scopedData, onCountChange]);
+
   const allItems = useMemo(() => {
     const map = new Map<string, WorkspacePendingDecision>();
-    for (const g of data?.groups ?? []) {
+    for (const g of scopedData?.groups ?? []) {
       for (const item of g.items) {
         if (!map.has(item.task_id)) map.set(item.task_id, item);
       }
     }
     return map;
-  }, [data]);
+  }, [scopedData]);
 
   const itemIds = useMemo(() => [...allItems.keys()], [allItems]);
   const { resolveTaskTitle } = useTaskTitleHydration({ taskIds: itemIds, manager, owner });
@@ -467,7 +480,7 @@ export function WorkspaceDecisionsPanel({
             {t("task-workspace.retry")}
           </Button>
         </div>
-      ) : !data || data.groups.length === 0 ? (
+      ) : !scopedData || scopedData.groups.length === 0 ? (
         <div className="tw-panel-card flex flex-col items-center gap-2 py-8 text-center" data-testid="tw-decisions-empty">
           <Icon name="check" size={20} className="text-green" />
           <p className="text-sm font-medium text-ink">{t("task-workspace.decisions_empty_title")}</p>
@@ -475,7 +488,7 @@ export function WorkspaceDecisionsPanel({
         </div>
       ) : (
         <div className="flex flex-col gap-2.5">
-          {data.groups.map((group) => {
+          {scopedData.groups.map((group) => {
             const groupIds = group.items.map((item) => item.task_id);
             const allGroupSelected = groupIds.length > 0 && groupIds.every((id) => selectedIds.has(id));
             const safeUrl = safeExternalUrl(group.url);
@@ -1255,14 +1268,18 @@ export function WorkspaceMergeTrainPanel({
   manager,
   owner,
   refreshTick,
+  scopedTaskIds,
   resolveTitle,
   onSelectTask,
+  onCountChange,
 }: {
   manager?: string;
   owner: string;
   refreshTick: number;
+  scopedTaskIds?: ReadonlySet<string> | null;
   resolveTitle: (id: string) => string;
   onSelectTask: (id: string, manager?: string) => void;
+  onCountChange?: (count: number) => void;
 }) {
   const [snapshot, setSnapshot] = useState<WorkspaceMergeTrainSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1288,14 +1305,25 @@ export function WorkspaceMergeTrainPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [owner, manager, refreshTick, reloadTick]);
 
+  const scopedSnapshot = useMemo(
+    () => (snapshot ? filterMergeTrainByTasks(snapshot, scopedTaskIds) : null),
+    [snapshot, scopedTaskIds],
+  );
+
+  useEffect(() => {
+    if (!scopedSnapshot) return;
+    const total = scopedSnapshot.repos.reduce((acc, r) => acc + (r.head ? 1 : 0) + r.queue.length, 0);
+    onCountChange?.(total);
+  }, [scopedSnapshot, onCountChange]);
+
   const trainTaskIds = useMemo(() => {
     const ids: string[] = [];
-    for (const repo of snapshot?.repos ?? []) {
+    for (const repo of scopedSnapshot?.repos ?? []) {
       if (repo.head) ids.push(repo.head.todo_id);
       for (const item of repo.queue) ids.push(item.todo_id);
     }
     return ids;
-  }, [snapshot]);
+  }, [scopedSnapshot]);
   const { resolveTaskTitle } = useTaskTitleHydration({ taskIds: trainTaskIds, manager, owner });
 
   const displayTitle = useCallback(
@@ -1404,7 +1432,7 @@ export function WorkspaceMergeTrainPanel({
             {t("task-workspace.retry")}
           </Button>
         </div>
-      ) : !snapshot || snapshot.repos.length === 0 ? (
+      ) : !scopedSnapshot || scopedSnapshot.repos.length === 0 ? (
         <div className="tw-panel-card flex flex-col items-center gap-2 py-8 text-center" data-testid="tw-mergetrain-empty">
           <Icon name="merge" size={20} className="text-ink-3" />
           <p className="text-sm font-medium text-ink">{t("task-workspace.mergetrain_empty_title")}</p>
@@ -1412,7 +1440,7 @@ export function WorkspaceMergeTrainPanel({
         </div>
       ) : (
         <div className="flex flex-col gap-2.5">
-          {snapshot.repos.map((repo) => {
+          {scopedSnapshot.repos.map((repo) => {
             const total = (repo.head ? 1 : 0) + repo.queue.length;
             return (
               <section key={repo.repo_key} className="tw-bucket" data-testid="tw-mergetrain-repo">

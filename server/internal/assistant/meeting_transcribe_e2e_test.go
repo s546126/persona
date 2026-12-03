@@ -307,9 +307,18 @@ func TestHubTranscriptionEndToEnd(t *testing.T) {
 	// The final passes' loop, looking every 100 ms (finalEvery): as the manager runs it.
 	recTimings(t, e.s, map[string]time.Duration{"finalEvery": 100 * time.Millisecond}, nil)
 	fctx, stop := context.WithCancel(context.Background())
-	t.Cleanup(stop)
-	go e.s.finalPasses(fctx)
+	finalDone := make(chan struct{})
+	go func() {
+		defer close(finalDone)
+		e.s.finalPasses(fctx)
+	}()
+	stopFinal := func() {
+		stop()
+		<-finalDone
+	}
+	t.Cleanup(stopFinal)
 	waitLong(t, "the final pass", time.Minute, func() bool { return e.transcription(id)["state"] == "final" })
+	stopFinal()
 	wantFinal := e.sentence // Persona's echo (the fifth) among them, marked
 	d, err := e.engine().Get(kb.KindRecording, id, 0)
 	if err != nil {

@@ -428,6 +428,8 @@
     <string name="designsystem_core_channels_unsupported">This hub doesn’t support channels yet. Update the hub first</string>
     <string name="designsystem_core_channel_not_found">This channel is no longer on this hub</string>
     <string name="designsystem_core_interaction_gone">The request was already handled elsewhere</string>
+    <string name="designsystem_core_codex_answer_unconfirmed">Codex did not confirm the answer. Check the conversation or terminal before trying again.</string>
+    <string name="designsystem_core_codex_answer_gone">The answer could not be delivered because the Agent ended or the question is no longer open.</string>
     <string name="designsystem_core_interaction_expired">This request expired, so the answer wasn\'t delivered</string>
     <string name="designsystem_core_interaction_cancelled">The computer withdrew this request, so the answer wasn\'t delivered</string>
     <string name="designsystem_core_interaction_dismissed">This request was handed back to the computer, so the answer wasn\'t delivered</string>

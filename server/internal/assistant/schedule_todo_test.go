@@ -568,12 +568,13 @@ func TestScheduledTodoCriterionDefinitionEditIsNotStateProgress(t *testing.T) {
 }
 
 func TestScheduledTodoEditsKeepOrExplicitlyClearAssociation(t *testing.T) {
-	s, _, todo := scheduledTodoFixture(t)
+	s, f, todo := scheduledTodoFixture(t)
+	attestScheduleOwnerTurn(t, s, f, "server", "conv1", "每天定时帮我新建或修改这个周期任务")
 	task := todoProgressTask(todo.ID)
 	task.At = time.Now().Add(time.Hour)
 	task.TodoProgress = &scheduleTodoProgress{Run: "previous", NoProgress: 1}
 	setTasks(s, task)
-	if _, err := runJSON(t, s, "conv1", "schedule_routine", map[string]any{"id": task.ID, "title": "Renamed"}); err != nil {
+	if _, err := runJSON(t, s, "conv1", "schedule_routine", map[string]any{"id": task.ID, "title": "Renamed", "user_requested": true}); err != nil {
 		t.Fatal(err)
 	}
 	cur, _ := taskByID(s, task.ID)
@@ -591,7 +592,7 @@ func TestScheduledTodoEditsKeepOrExplicitlyClearAssociation(t *testing.T) {
 	if cur.TodoID != todo.ID || cur.TodoProgress.NoProgress != 1 {
 		t.Fatal("a client spoofed hub-owned evidence or changed the scoped association")
 	}
-	if _, err := runJSON(t, s, "conv1", "schedule_routine", map[string]any{"id": task.ID, "todo_id": ""}); err != nil {
+	if _, err := runJSON(t, s, "conv1", "schedule_routine", map[string]any{"id": task.ID, "todo_id": "", "user_requested": true}); err != nil {
 		t.Fatal(err)
 	}
 	cur, _ = taskByID(s, task.ID)

@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 func TestPreparedSettingHandleIsOwnerBoundAndAppliedOnce(t *testing.T) {
@@ -96,7 +97,7 @@ func TestPreparedSettingBusReturnsStructuredStaleAndConsumesHandle(t *testing.T)
 		t.Fatal(err)
 	}
 	allow := true
-	params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: "ix_hub_stale", Resolution: proto.Resolution{Allow: &allow}})
+	params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: wireids.InteractionID("ix_hub_stale"), Resolution: proto.Resolution{Allow: &allow}})
 	raw, err := busMethods[assistantwire.MethodFleetApprovalApply](h, context.Background(), &busConn{ident: db.BusIdentity{ID: "manager-a"}}, params)
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +152,7 @@ func TestPreparedSettingBusDoesNotExecuteForAnotherManager(t *testing.T) {
 		t.Fatal(err)
 	}
 	allow := true
-	params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: "ix_hub_wrong_caller", Resolution: proto.Resolution{Allow: &allow}})
+	params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: wireids.InteractionID("ix_hub_wrong_caller"), Resolution: proto.Resolution{Allow: &allow}})
 	if _, err := busMethods[assistantwire.MethodFleetApprovalApply](h, context.Background(), &busConn{ident: db.BusIdentity{ID: "manager-b"}}, params); err == nil {
 		t.Fatal("the bus accepted another manager's apply")
 	}
@@ -178,7 +179,7 @@ func TestPreparedSettingBusRequiresFreshOwnerAllow(t *testing.T) {
 		"remembered": {Allow: &allow, Remembered: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: "ix_hub_owner", Resolution: resolution})
+			params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: wireids.InteractionID("ix_hub_owner"), Resolution: resolution})
 			if _, err := busMethods[assistantwire.MethodFleetApprovalApply](h, context.Background(), &busConn{ident: db.BusIdentity{ID: "manager-a"}}, params); err == nil {
 				t.Fatal("a non-owner answer consumed the prepared setting")
 			}
@@ -187,7 +188,7 @@ func TestPreparedSettingBusRequiresFreshOwnerAllow(t *testing.T) {
 			}
 		})
 	}
-	params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: "ix_hub_owner", Resolution: proto.Resolution{Allow: &allow}})
+	params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: wireids.InteractionID("ix_hub_owner"), Resolution: proto.Resolution{Allow: &allow}})
 	raw, err := busMethods[assistantwire.MethodFleetApprovalApply](h, context.Background(), &busConn{ident: db.BusIdentity{ID: "manager-a"}}, params)
 	if err != nil || raw.(assistantwire.FleetApprovalApplyResult).Text != "applied" || applies.Load() != 1 {
 		t.Fatalf("fresh owner Allow = %#v, %v, applies=%d", raw, err, applies.Load())
@@ -222,7 +223,7 @@ func TestPreparedSettingHandleOutlivesPauseBudgetButNotItsGrace(t *testing.T) {
 			t.Fatal("the handle survived its bounded clarification lifetime")
 		}
 		allow := true
-		params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: ix.ID, Resolution: proto.Resolution{Allow: &allow}})
+		params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: wireids.InteractionID(ix.ID), Resolution: proto.Resolution{Allow: &allow}})
 		raw, err := busMethods[assistantwire.MethodFleetApprovalApply](h, context.Background(), &busConn{ident: db.BusIdentity{ID: "manager-a"}}, params)
 		if err != nil || !raw.(assistantwire.FleetApprovalApplyResult).Stale || applies.Load() != 0 {
 			t.Fatalf("expired handle apply = %#v, %v, applies=%d; want definite not applied", raw, err, applies.Load())
@@ -234,11 +235,10 @@ func TestPreparedSettingWaitingCardOutlivesWaitingAndPauseBudgets(t *testing.T) 
 	synctest.Test(t, func(t *testing.T) {
 		h := newTestHub(t)
 		h.askVia = nil
-		mgr := playManager(t, h, func(context.Context, string, json.RawMessage) (any, error) { return map[string]any{}, nil })
-		mgr.peer.OnRequest = func(context.Context, string, json.RawMessage) (any, error) {
+		_ = playManagerRaw(t, h, func(context.Context, string, json.RawMessage) (any, error) {
 			time.Sleep(15 * time.Minute) // sleep-ok: virtual synctest time covers the coordinator's first decision window
 			return approval.Outcome{Clarifying: true, Text: approval.WaitingText}, nil
-		}
+		})
 		start := time.Now()
 		var applies atomic.Int32
 		ix := proto.Interaction{ID: "ix_hub_waiting_deadline", MachineID: "m1", SessionID: "s1", Kind: proto.IxPermission,
@@ -271,7 +271,7 @@ func TestPreparedSettingWaitingCardOutlivesWaitingAndPauseBudgets(t *testing.T) 
 			t.Fatal("the waiting plus clarification handle survived its bounded lifetime")
 		}
 		allow := true
-		params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: ix.ID, Resolution: proto.Resolution{Allow: &allow}})
+		params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: wireids.InteractionID(ix.ID), Resolution: proto.Resolution{Allow: &allow}})
 		raw, err := busMethods[assistantwire.MethodFleetApprovalApply](h, context.Background(), &busConn{ident: db.BusIdentity{ID: assistantwire.AssistantID}}, params)
 		if err != nil || !raw.(assistantwire.FleetApprovalApplyResult).Stale || applies.Load() != 0 {
 			t.Fatalf("expired waiting handle apply = %#v, %v, applies=%d; want definite not applied", raw, err, applies.Load())
@@ -294,7 +294,7 @@ func TestPreparedSettingRestartLosesExecutableHandle(t *testing.T) {
 	// and its structured result must not turn that into an uncertain execution.
 	restartedHub := &Hub{}
 	allow := true
-	params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: ix.ID, Resolution: proto.Resolution{Allow: &allow}})
+	params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: wireids.InteractionID(ix.ID), Resolution: proto.Resolution{Allow: &allow}})
 	raw, err := busMethods[assistantwire.MethodFleetApprovalApply](restartedHub, context.Background(), &busConn{ident: db.BusIdentity{ID: "manager-a"}}, params)
 	if err != nil || !raw.(assistantwire.FleetApprovalApplyResult).Stale || applies.Load() != 0 {
 		t.Fatalf("restart-lost handle apply = %#v, %v, applies=%d; want definite not applied", raw, err, applies.Load())
@@ -305,10 +305,9 @@ func TestPreparedSettingWithoutExpiryGetsBoundedAfterClarification(t *testing.T)
 	synctest.Test(t, func(t *testing.T) {
 		h := newTestHub(t)
 		h.askVia = nil
-		mgr := playManager(t, h, func(context.Context, string, json.RawMessage) (any, error) { return map[string]any{}, nil })
-		mgr.peer.OnRequest = func(context.Context, string, json.RawMessage) (any, error) {
+		_ = playManagerRaw(t, h, func(context.Context, string, json.RawMessage) (any, error) {
 			return approval.Outcome{Clarifying: true, Text: approval.ClarifyingText}, nil
-		}
+		})
 		out, err := h.waitPreparedSetting(context.Background(), assistantwire.AssistantID,
 			proto.Interaction{ID: "ix_hub_no_expiry", MachineID: "m1", SessionID: "s1", Kind: proto.IxPermission}, "",
 			func(context.Context, proto.Resolution) (string, error) { return "unexpected", nil }, nil)
@@ -337,9 +336,8 @@ func TestHubSelfSettingRechecksCurrentProposalAfterClarification(t *testing.T) {
 				h := newTestHub(t)
 				h.push.store = newGradingStore()
 				h.askVia = nil
-				mgr := playManager(t, h, func(context.Context, string, json.RawMessage) (any, error) { return map[string]any{}, nil })
 				shown := make(chan proto.Interaction, 1)
-				mgr.peer.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
+				_ = playManagerRaw(t, h, func(_ context.Context, method string, params json.RawMessage) (any, error) {
 					if method != assistantwire.MethodFleetAskPrepared {
 						return map[string]any{}, nil
 					}
@@ -351,7 +349,7 @@ func TestHubSelfSettingRechecksCurrentProposalAfterClarification(t *testing.T) {
 					}
 					shown <- in.Interaction
 					return approval.Outcome{Clarifying: true, Text: approval.ClarifyingText}, nil
-				}
+				})
 				m := &Machine{cfg: MachineConfig{ID: "m1"}, hub: h}
 				toolDone := make(chan struct {
 					text string
@@ -386,7 +384,7 @@ func TestHubSelfSettingRechecksCurrentProposalAfterClarification(t *testing.T) {
 					}
 				}
 				allow := true
-				params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: ix.ID, Resolution: proto.Resolution{Allow: &allow}})
+				params, _ := json.Marshal(assistantwire.FleetApprovalApply{InteractionID: wireids.InteractionID(ix.ID), Resolution: proto.Resolution{Allow: &allow}})
 				raw, err := busMethods[assistantwire.MethodFleetApprovalApply](h, context.Background(), &busConn{ident: db.BusIdentity{ID: assistantwire.AssistantID}}, params)
 				if err != nil {
 					t.Fatal(err)

@@ -1673,6 +1673,22 @@
       ],
       "path_tokens": [],
       "external_refs": []
+    },
+    "harmony/entry/src/main/ets/core/ProviderWizard.ts": {
+      "reason": "Harmony ProviderWizard recognizes sessions launched by the previous product runtime source alongside the current one.",
+      "tokens": [
+        "jarvis"
+      ],
+      "path_tokens": [],
+      "external_refs": []
+    },
+    "web/src/modules/personal-todos/PersonalTodosPage.test.tsx": {
+      "reason": "Personal To-dos hand-off test asserts the session context marker matches both the current and previous product runtime tag forms.",
+      "tokens": [
+        "jarvis"
+      ],
+      "path_tokens": [],
+      "external_refs": []
     }
   }
 }

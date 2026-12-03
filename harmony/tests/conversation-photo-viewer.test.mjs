@@ -77,3 +77,14 @@ test('the selected GIF keeps the encoded original for animation and releases it 
   loads[1].resolve({data:bytes.buffer,mime:'image/gif'});await frame();
   v.aboutToDisappear();assert.equal(v.animationSource,'');
 });
+
+test('viewer retains loadedOriginal and loadedMime during load and clears them on selection and dismissal',async()=>{
+  const {v,loads}=setup();v.aboutToAppear();await frame();
+  const bytes=new Uint8Array([137,80,78,71]).buffer;
+  loads[0].resolve({data:bytes,mime:'image/png'});await frame();
+  assert.equal(v.loadedOriginal,bytes);assert.equal(v.loadedMime,'image/png');
+  v.select(2);assert.equal(v.loadedOriginal,undefined);assert.equal(v.loadedMime,'');await frame();
+  loads[1].resolve({data:bytes,mime:'image/jpeg'});await frame();
+  assert.equal(v.loadedOriginal,bytes);assert.equal(v.loadedMime,'image/jpeg');
+  v.aboutToDisappear();assert.equal(v.loadedOriginal,undefined);assert.equal(v.loadedMime,'');
+});

@@ -1,9 +1,16 @@
 package hub
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/clitext"
 	"github.com/nwverse/persona/server/internal/hubedge"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -89,7 +96,7 @@ func admitEdgeStart(dir, binary string, build int64) (controlled bool, err error
 	return false, installupgrade.ErrInstallState
 }
 
-func admitEdgeSwitch(dir string, m hubedge.Msg) error {
+func admitEdgeSwitch(ctx context.Context, dir string, m hubedge.Msg) error {
 	if m.Kind == hubedge.KindUpdate && m.Expect != 0 {
 		_, err := admitEdgeStart(dir, m.Binary, m.Expect)
 		return err
@@ -101,7 +108,56 @@ func admitEdgeSwitch(dir string, m hubedge.Msg) error {
 	if status.Phase() != installupgrade.NoAttempt() {
 		return installupgrade.ErrInstallState
 	}
+	if m.Kind == hubedge.KindDeploy {
+		return admitDirectSwitch(ctx, filepath.Dir(dir), m.Binary)
+	}
 	return nil
+}
+
+// claimEdgeRollback reads the verdict before the Edge can stop a candidate. A claim on the matching attempt
+// excludes a concurrent may_commit transition between this check and the signal to the process.
+func claimEdgeRollback(dir string, build int64, controlled bool) error {
+	store := installState(dir)
+	status, err := store.Inspect()
+	if err != nil || status.BlocksRollback() {
+		return errors.Join(installupgrade.ErrInstallState, err)
+	}
+	if status.Phase() == installupgrade.NoAttempt() && !controlled {
+		return nil
+	}
+	if !status.Intent().IsCutoverBuild(build) {
+		return installupgrade.ErrInstallState
+	}
+	verdict, err := store.ClaimRollback(status.AttemptID())
+	if err != nil || verdict != installupgrade.PreviousProgramRollback() {
+		return errors.Join(installupgrade.ErrInstallState, err)
+	}
+	return nil
+}
+
+// AdmitDirectSwitch also protects an operator using a new CLI against an Edge started by an older build.
+func AdmitDirectSwitch(ctx context.Context, binary string) error {
+	return admitDirectSwitch(ctx, filepath.Dir(update.Dir()), binary)
+}
+
+func admitDirectSwitch(ctx context.Context, home, binary string) error {
+	ctx, cancel := context.WithTimeout(ctx, upgradeCheckLimit+time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, "upgrade", "check")
+	cmd.Env = append(os.Environ(), "PERSONA_HOME="+home)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	line := strings.TrimSpace(string(out))
+	if err == nil && line == directStart.code {
+		return nil
+	}
+	verdict, reason, _ := strings.Cut(line, ": ")
+	switch (upgradeVerdict{verdict}) {
+	case controlledUpdate, incompatibleStart, blockedRecovery, unknownStart:
+		return fmt.Errorf("%s: %s", verdict, clitext.Inert(reason))
+	default:
+		return i18n.Err("upgrade-recovery.check_candidate")
+	}
 }
 
 func (u *updater) confirmControlled(p update.Pending) (func() error, error) {

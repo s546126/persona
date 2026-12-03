@@ -64,11 +64,12 @@ func (r *Registry) ledger() LedgerGuard {
 type batchKey struct{ conversation, connector, action, resource string }
 
 type batchGrant struct {
-	pending chan struct{} // closed once the first card is answered; nil once granted
-	refused bool          // the first card was not allowed (set before pending is closed): its waiters do not ask again
-	expires time.Time
-	left    int
-	card    string
+	pending  chan struct{} // closed once the first card is answered or detached; nil once granted
+	refused  bool          // the first card was not allowed (set before pending is closed): its waiters do not ask again
+	detached bool          // the first card detached into the 24h waiting window (set before pending is closed)
+	expires  time.Time
+	left     int
+	card     string
 }
 
 // batchWait is a batch's first card to wait for: done closes when it is answered, and then grant.refused says whether
@@ -190,12 +191,23 @@ func (b *batchGrants) open(key batchKey) bool {
 
 // settle ends the first card of key: allowed, the batch covers BatchApprovalMost-1 more writes until now+TTL; not,
 // it is gone and the calls that waited on it are refused with it (one decline, not one card each). Either way they go
-// on.
+// on. When allowed is true after an earlier detach, it opens the batch grant for subsequent writes.
 func (b *batchGrants) settle(key batchKey, allowed bool, card string, now time.Time) time.Time {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	g := b.m[key]
-	if g == nil || g.pending == nil {
+	if g == nil {
+		if !allowed {
+			return time.Time{}
+		}
+		if b.m == nil {
+			b.m = map[batchKey]*batchGrant{}
+		}
+		exp := now.Add(BatchApprovalTTL)
+		b.m[key] = &batchGrant{expires: exp, left: BatchApprovalMost - 1, card: card}
+		return exp
+	}
+	if g.pending == nil {
 		return time.Time{}
 	}
 	if !allowed {
@@ -207,6 +219,20 @@ func (b *batchGrants) settle(key batchKey, allowed bool, card string, now time.T
 	close(g.pending)
 	g.pending, g.expires, g.left, g.card = nil, now.Add(BatchApprovalTTL), BatchApprovalMost-1, card
 	return g.expires
+}
+
+// detach releases any sibling calls waiting on the first card of key when that card detaches into the 24-hour waiting
+// window, without granting or permanently refusing the batch yet.
+func (b *batchGrants) detach(key batchKey) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	g := b.m[key]
+	if g == nil || g.pending == nil {
+		return
+	}
+	g.detached = true
+	close(g.pending)
+	delete(b.m, key)
 }
 
 // batchNotice is the line a batch's first card ends with, in the conversation's language.

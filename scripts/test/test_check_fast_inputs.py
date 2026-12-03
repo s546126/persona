@@ -1098,6 +1098,47 @@ class CheckFastPlanTests(unittest.TestCase):
         self.assertIn("queued: sdk/ts (bun)", out)
         self.assertNotIn("integrations/clip", out)
 
+    def test_cross_client_tracking_files_route_to_tracking_suite_without_binding_web_files(self):
+        self.write("scripts/ci/test_cross_client_tracking.py", PASSING)
+        self.write("web/package.json", "{}\n")
+        self.write("web/src/App.tsx", "export const App = () => null;\n")
+        self.write("web/src/lib/labs-catalog.ts", "export const LABS = [];\n")
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "tracking routing")
+        listed = (
+            "spec/cross-client-tracking.yaml\n"
+            "docs/cross-client-tracking.md\n"
+            "web/src/App.tsx\n"
+            "web/src/lib/labs-catalog.ts\n"
+        )
+        out = self.check_fast("--dry-run", "--changed-from", "-", "--each", stdin=listed)
+        sections = {}
+        current = None
+        for line in out.splitlines():
+            if line.startswith("== "):
+                current = line[3:]
+                sections[current] = []
+            elif current is not None:
+                sections[current].append(line)
+
+        yaml_part = "\n".join(sections["spec/cross-client-tracking.yaml"])
+        doc_part = "\n".join(sections["docs/cross-client-tracking.md"])
+
+        self.assertIn("queued: scripts/ci/test_cross_client_tracking.py", yaml_part)
+        self.assertNotIn("no fast check maps to", yaml_part)
+        self.assertNotIn("CI lanes this change selects", yaml_part)
+        self.assertNotIn("queued: web", yaml_part)
+
+        self.assertIn("queued: scripts/ci/test_cross_client_tracking.py", doc_part)
+        self.assertNotIn("no fast check maps to", doc_part)
+        self.assertNotIn("queued: web", doc_part)
+
+        for label in ("web/src/App.tsx", "web/src/lib/labs-catalog.ts"):
+            with self.subTest(path=label):
+                web_part = "\n".join(sections[label])
+                self.assertIn("queued: web", web_part)
+                self.assertNotIn("test_cross_client_tracking.py", web_part)
+
 
 class WebFileTests(unittest.TestCase):
     """Which files the scan counts as reading through node's fs (WebFile.fs): they run on every related run."""

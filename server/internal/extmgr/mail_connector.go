@@ -326,7 +326,10 @@ func (c mailConnector) CallJSON(ctx context.Context, name string, args json.RawM
 
 // mailMoveCall carries the prepared move from Describe to DoRef within this connector call. The registry invokes
 // them synchronously around the confirmation step. Ungated paths never acquire a prepared move.
-type mailMoveCall struct{ apply mailwire.PreparedMove }
+type mailMoveCall struct {
+	apply   mailwire.PreparedMove
+	summary string
+}
 type mailMoveKey struct{}
 
 // Describe refuses an invalid write before the user is asked.
@@ -342,6 +345,7 @@ func (c mailConnector) Describe(ctx context.Context, name string, args json.RawM
 			return act, "", mailMoveError(ctx, err)
 		}
 		call.apply = move
+		call.summary = summary
 		return act, summary, nil
 	}
 	summary, err := c.h.mail.SendSummary(args)

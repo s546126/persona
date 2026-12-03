@@ -9,6 +9,7 @@
   "duplicate_repo": "每个仓库只能选择一次。",
   "duplicate_alias": "请为各仓库选择不同的目录名。",
   "duplicate_link": "此 Issue 或 PR 已关联。",
+  "link_role": "仓库链接的角色为交付物（delivery）或参考（reference）。请选择其中一项。",
   "link_repository_mismatch": "请使用属于此仓库的 Issue 或 PR 链接。",
   "no_provider": "{provider} 没有安装。已保存的链接会保留；到「设置 › 扩展」安装后才能添加新链接。",
   "provider_off": "{provider} 已关闭或没在运行。已保存的链接会保留；到「设置 › 扩展」打开后才能添加新链接。",

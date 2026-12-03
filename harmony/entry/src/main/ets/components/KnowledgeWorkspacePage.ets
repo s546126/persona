@@ -218,6 +218,7 @@ export struct KnowledgeWorkspacePage {
   @Param initialKind: string = '';
   @Param landingMenu:KnowledgeLandingMenu|undefined=undefined;
   @Event onOpenMap:()=>void=()=>{};
+  @Event onOpenMemory:()=>void=()=>{};
   @Param editRevision: number = 0;
   @Param phoneRecordingDetail: boolean = false;
   @Local metadataSheet: boolean = false;
@@ -795,6 +796,28 @@ export struct KnowledgeWorkspacePage {
             .width(38).height(38).padding(0).backgroundColor(Colors.surface).accessibilityText(tr('knowledge_filter_tag')+' · '+(this.workspace.tag || tr('knowledge_all_tags')))
             .responseRegion(ButtonStyles.touchRegion(38))
             .bindMenu(this.knowledgeFilters).id('knowledge.filters')
+        if (this.initialKind !== 'recordings') {
+          Button({type:ButtonType.Capsule}) {
+            Row({space:4}) {
+              SymbolGlyph($r('sys.symbol.book')).fontSize('14vp').fontColor([Colors.link]).accessibilityLevel('no')
+              Text(tr('memory_open_button'))
+                .fontSize(Tokens.typeSize('caption', this.listCompact()))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Colors.link)
+                .maxLines(1)
+            }
+          }
+          .constraintSize({minHeight:36})
+          .padding({left:12,right:12,top:6,bottom:6})
+          .backgroundColor(Colors.surface)
+          .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(this.environment.dark),radius:Tokens.radiusCapsule})
+          .responseRegion(ButtonStyles.touchRegion(36))
+          .accessibilityText(tr('admin_memory'))
+          .onClick(() => { Haptics.tap(); this.onOpenMemory(); })
+          .id('knowledge.open_memory')
+        }
       }.width('100%').onAreaChange((_:Area,area:Area)=>{this.filterWidth=Number(area.width);})
       if (!this.workspace.query.trim()) {
         Column() { this.kindBar() }.width('100%').margin({

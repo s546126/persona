@@ -34,6 +34,7 @@ globalThis.deviceLookBoundary = {
   putGate: undefined,
   getGate: undefined,
   decodeCalls: 0,
+  hapticsEnabled: true,
   io: {
     OpenMode: { CREATE: 1, WRITE_ONLY: 2, TRUNC: 4 },
     statSync(path) {
@@ -78,7 +79,7 @@ registerHooks({
     const parentURL = context.parentURL || '';
     if (parentURL.endsWith('/DeviceLook.ets')) {
       if (specifier === '@kit.ImageKit' || specifier === '@kit.AbilityKit' || specifier === '@kit.BasicServicesKit' || specifier === '@kit.CoreFileKit' ||
-        specifier === '../platform/HubTransport' || specifier === '../platform/LocalStore')
+        specifier === '../platform/HubTransport' || specifier === '../platform/LocalStore' || specifier === '../platform/Haptics')
         return { url: 'device-look-boundary:' + specifier, shortCircuit: true };
       if (specifier === './Wire') return { url: new URL('./Wire.ets', parentURL).href, shortCircuit: true };
       if (specifier === '../core/DeviceLook') return { url: new URL('../core/DeviceLook.ts', parentURL).href, shortCircuit: true };
@@ -94,7 +95,8 @@ registerHooks({
         '@kit.BasicServicesKit': 'export class BusinessError extends Error {}',
         '@kit.CoreFileKit': 'export const fileIo = globalThis.deviceLookBoundary.io;export const fileUri={getUriFromPath:path=>"file://app"+path};',
         '../platform/HubTransport': 'export class HttpFailure extends Error { constructor(status, code = "") { super(code); this.status = status; this.code = code; } }; globalThis.deviceLookBoundary.HttpFailure = HttpFailure;',
-        '../platform/LocalStore': 'export class LocalStore { async open(_context) {} async get(key) { const b=globalThis.deviceLookBoundary;if(b.getGate)await b.getGate();return b.saved.get(key) || ""; } async close() {} async put(key, value) { const b=globalThis.deviceLookBoundary; if(b.putError)throw Error("disk unavailable"); if(b.putGate)await b.putGate(key,value); b.saved.set(key,value); } }'
+        '../platform/LocalStore': 'export class LocalStore { async open(_context) {} async get(key) { const b=globalThis.deviceLookBoundary;if(b.getGate)await b.getGate();return b.saved.get(key) || ""; } async close() {} async put(key, value) { const b=globalThis.deviceLookBoundary; if(b.putError)throw Error("disk unavailable"); if(b.putGate)await b.putGate(key,value); b.saved.set(key,value); } }',
+        '../platform/Haptics': 'export class Haptics { static setEnabled(on) { globalThis.deviceLookBoundary.hapticsEnabled = on; } }'
       }[specifier];
       return { format: 'module', shortCircuit: true, source };
     }
@@ -366,17 +368,32 @@ test('chat appearance options default off, persist apart from the Hub, and resto
   const first = await openModel();
   assert.equal(first.composerGlow, false);
   assert.equal(first.returnSends, false);
-  const writes = await Promise.all([first.setChatInteraction('ui.composerGlow', true), first.setChatInteraction('ui.returnSends', true)]);
-  assert.deepEqual(writes, [true, true]);
+  assert.equal(first.hapticsEnabled, true);
+  assert.equal(deviceLookBoundary.hapticsEnabled, true);
+  const writes = await Promise.all([
+    first.setChatInteraction('ui.composerGlow', true),
+    first.setChatInteraction('ui.returnSends', true),
+    first.setHapticsEnabled(false)
+  ]);
+  assert.deepEqual(writes, [true, true, true]);
+  assert.equal(deviceLookBoundary.hapticsEnabled, false);
   const next = await openModel();
   assert.equal(next.composerGlow, true);
   assert.equal(next.returnSends, true);
+  assert.equal(next.hapticsEnabled, false);
+  assert.equal(deviceLookBoundary.hapticsEnabled, false);
   deviceLookBoundary.putError = true;
   assert.equal(await next.setChatInteraction('ui.composerGlow', false), false);
   assert.equal(next.composerGlow, true);
+  assert.equal(await next.setHapticsEnabled(true), false);
+  assert.equal(next.hapticsEnabled, false);
+  assert.equal(deviceLookBoundary.hapticsEnabled, false);
   assert.equal(await next.setChatInteraction('unsupported', false), false);
   deviceLookBoundary.putError = false;
   assert.equal(await next.setChatInteraction('ui.returnSends', false), true);
+  assert.equal(await next.setHapticsEnabled(true), true);
   assert.equal((await openModel()).returnSends, false);
+  assert.equal((await openModel()).hapticsEnabled, true);
+  assert.equal(deviceLookBoundary.hapticsEnabled, true);
   assert.deepEqual(deviceLookBoundary.calls, []);
 });

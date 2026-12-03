@@ -38,6 +38,7 @@ type externalCandidate struct {
 type externalSelection struct {
 	scope      w.ExternalRef
 	candidates []externalCandidate
+	watches    []w.ExternalWatch
 	readyAt    time.Time
 	unmatched  bool
 }
@@ -64,6 +65,10 @@ func selectExternalCandidates(work w.ExternalInboxWork, config w.ExternalRouting
 	if len(work.Path) == 0 {
 		return result, errors.New("external Inbox event has no reference path")
 	}
+	result.watches = selectExternalWatches(work.ExternalInboxEvent, config.Watches)
+	if work.WatchOnly {
+		return result, nil
+	}
 	explicit := map[w.ExternalBindingID]*w.ExternalBinding{}
 	for i := range config.Bindings {
 		b := &config.Bindings[i]
@@ -81,7 +86,7 @@ func selectExternalCandidates(work w.ExternalInboxWork, config w.ExternalRouting
 	seen := map[externalTarget]bool{}
 	for _, scope := range work.Path {
 		for _, m := range config.Lookup.Matches {
-			if m.ExternalRef != scope {
+			if m.ExternalRef != scope || m.TargetKind == w.ExternalTargetWatch {
 				continue
 			}
 			target := externalTarget{ID: m.TargetID, Kind: m.TargetKind}
@@ -131,6 +136,30 @@ func selectExternalCandidates(work w.ExternalInboxWork, config w.ExternalRouting
 		result.readyAt, result.unmatched = at, true
 	}
 	return result, nil
+}
+
+// selectExternalWatches deterministically matches active watch rules along the event path
+// using ExternalPreFilter without invoking any model.
+func selectExternalWatches(ev w.ExternalInboxEvent, watches []w.ExternalWatch) []w.ExternalWatch {
+	if len(watches) == 0 || len(ev.Path) == 0 {
+		return nil
+	}
+	var matched []w.ExternalWatch
+	seen := map[w.ExternalWatchID]bool{}
+	for _, rule := range watches {
+		if rule.Status != w.ExternalWatchActive || seen[rule.ID] {
+			continue
+		}
+		if !slices.Contains(ev.Path, rule.ExternalRef) {
+			continue
+		}
+		if !externalFilterMatches(&rule.PreFilter, ev) {
+			continue
+		}
+		seen[rule.ID] = true
+		matched = append(matched, rule)
+	}
+	return matched
 }
 
 func externalPolicyTime(at time.Time, policy w.ExternalPolicy) (time.Time, bool) {

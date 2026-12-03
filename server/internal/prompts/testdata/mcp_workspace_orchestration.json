@@ -1,7 +1,7 @@
 {
   "workspace_hierarchy_get/en": {
     "Name": "workspace_hierarchy_get",
-    "Description": "Read a task's parent and its direct children. An empty part_of means the task has no parent.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "Description": "Read a task's parent and its direct children. An empty part_of means the task has no parent. The parent and child_items fields contain task summaries with titles and current phases. The children field lists child IDs in the same order.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -17,7 +17,7 @@
   },
   "workspace_hierarchy_get/ja": {
     "Name": "workspace_hierarchy_get",
-    "Description": "タスクの親と直属の子を確認します。part_of が空なら親タスクはありません。\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "Description": "タスクの親と直属の子を確認します。part_of が空なら親タスクはありません。parent と child_items にはタイトルや現在のフェーズなどのタスク概要が含まれ、children には子タスクの ID が同じ順序で並びます。\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -33,7 +33,7 @@
   },
   "workspace_hierarchy_get/zh-Hans": {
     "Name": "workspace_hierarchy_get",
-    "Description": "查看任务的父项和直接子项。part_of 为空表示该任务没有父项。",
+    "Description": "查看任务的父项和直接子项。part_of 为空表示该任务没有父项。parent 和 child_items 包含标题、当前阶段等任务摘要。children 按相同顺序列出子任务 ID。",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,

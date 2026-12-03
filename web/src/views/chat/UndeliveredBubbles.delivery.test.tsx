@@ -109,4 +109,36 @@ describe("logical delivery queue in the chat", () => {
     act(() => root.render(<DeliveryBanner mid="m" sid="s" list={[{ ...behind, blocked_by: undefined, reason: "queued" }]} />));
     expect(host.querySelector('[data-delivery-status="queued"]')!.textContent).toBe(t("chat-undeliveredbubbles.banner_queued", { count: 1 }));
   });
+
+  it("renders a busy/compacting queued kept message in neutral style without Not delivered wrapper and keeps Delete", () => {
+    const queued: UndeliveredMessage = {
+      id: "q-busy",
+      text: "follow up",
+      at,
+      state: "waiting",
+      queued: true,
+      error: "Queued — will send when the current work finishes",
+    };
+    act(() => root.render(<UndeliveredBubble mid="m" sid="s" m={queued} />));
+    const wrap = host.querySelector('[data-undelivered="q-busy"]')!;
+    expect(wrap.hasAttribute("data-undelivered-queued")).toBe(true);
+    expect(host.querySelector('[data-gutter="waiting"]')).not.toBeNull();
+    const status = host.querySelector('[role="status"] span')!;
+    expect(status.className).toContain("text-ink-2");
+    expect(status.className).not.toContain("text-orange");
+    expect(status.textContent).toBe("Queued — will send when the current work finishes");
+    expect(buttons()).toEqual([t("chat-outboxbubbles.delete")]);
+    expect(host.querySelector("[data-deletable]")).not.toBeNull();
+
+    // Without server error text, falls back to localized queued copy.
+    act(() => root.render(<UndeliveredBubble mid="m" sid="s" m={{ ...queued, error: undefined }} />));
+    expect(host.querySelector('[role="status"] span')!.textContent).toBe(t("chat-undeliveredbubbles.queued_default"));
+
+    // Legacy / offline waiting (queued omitted) keeps caution warning styling and Not delivered copy.
+    act(() => root.render(<UndeliveredBubble mid="m" sid="s" m={{ id: "off", text: "offline", at, state: "waiting", error: "The assistant could not start" }} />));
+    expect(host.querySelector('[data-gutter="inDoubt"]')).not.toBeNull();
+    const warn = host.querySelector('[role="status"] span')!;
+    expect(warn.className).toContain("text-orange");
+    expect(warn.textContent).toBe(t("chat-undeliveredbubbles.waiting", { reason: "The assistant could not start" }));
+  });
 });

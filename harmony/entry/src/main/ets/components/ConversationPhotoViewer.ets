@@ -17,7 +17,9 @@ export struct ConversationPhotoViewer {
   @Require @Param request: ConversationPhotoRequest;
   @Require @Param model: ClientModel;
   @Param active: boolean = true;
+  @Param canAnnotate: boolean = true;
   @Event onClose: () => void = () => {};
+  @Event onAnnotate: (data: ArrayBuffer, mime: string) => void = (_data: ArrayBuffer, _mime: string) => {};
   @Local index: number = 0;
   @Local pixels: image.PixelMap | undefined;
   @Local ratio: number = 1;
@@ -25,6 +27,8 @@ export struct ConversationPhotoViewer {
   @Local failed: boolean = false;
   @Local full: boolean = false;
   @Local animationSource: string = '';
+  @Local loadedOriginal: ArrayBuffer | undefined;
+  @Local loadedMime: string = '';
   @Local zoom: number = 1;
   @Local shiftX: number = 0;
   @Local shiftY: number = 0;
@@ -40,7 +44,7 @@ export struct ConversationPhotoViewer {
     this.mounted = true; this.index = this.request.gallery.selectedIndex; void this.load();
   }
   aboutToDisappear(): void {
-    this.mounted = false; this.ticket++; this.animationSource = ''; this.pixels?.release(); this.pixels = undefined;
+    this.mounted = false; this.ticket++; this.animationSource = ''; this.loadedOriginal = undefined; this.loadedMime = ''; this.pixels?.release(); this.pixels = undefined;
   }
   private owns(): boolean {
     return this.mounted && this.active && this.model.scope() === this.request.scope &&
@@ -81,12 +85,13 @@ export struct ConversationPhotoViewer {
     if (!this.owns()) return;
     const ticket = ++this.ticket, entry = this.request.gallery.entries[this.index];
     const valid = (): boolean => ticket === this.ticket && this.owns();
-    this.failed = false; this.loading = true;
+    this.failed = false; this.loading = true; this.loadedOriginal = undefined; this.loadedMime = '';
     try {
       const original = this.request.original;
       if (original && sameMessageImageSource(original.source, entry) && original.scope === this.request.scope &&
         original.hub === this.request.hub && original.generation === this.model.connectionGeneration()) {
         await this.renderBytes(original.data, 3072, valid, original.mime);
+        if (valid()) { this.loadedOriginal = original.data; this.loadedMime = original.mime || 'image/png'; }
       } else {
         const saved = this.cached(entry);
         if (saved) { try { await this.renderBytes(saved, 480, valid); } catch (_) {} }
@@ -95,6 +100,7 @@ export struct ConversationPhotoViewer {
         const data = await loadMessageImage(this.model, entry.itemId, entry.remotePath);
         if (!valid()) return;
         await this.renderBytes(data.data, 3072, valid, data.mime);
+        if (valid()) { this.loadedOriginal = data.data; this.loadedMime = data.mime || 'image/png'; }
       }
       if (valid()) this.full = true;
     } catch (_) { if (valid()) this.failed = true; }
@@ -103,7 +109,7 @@ export struct ConversationPhotoViewer {
   private resetZoom(): void { this.zoom = 1; this.shiftX = 0; this.shiftY = 0; }
   private select(index: number): void {
     if (index < 0 || index >= this.request.gallery.entries.length || index === this.index) return;
-    this.ticket++; this.animationSource = ''; this.index = index; this.resetZoom(); this.pixels?.release(); this.pixels = undefined; this.full = false;
+    this.ticket++; this.animationSource = ''; this.loadedOriginal = undefined; this.loadedMime = ''; this.index = index; this.resetZoom(); this.pixels?.release(); this.pixels = undefined; this.full = false;
     void this.load();
   }
   @Computed get fitWidth(): number { return Math.max(1, Math.min(this.viewportWidth, this.viewportHeight * this.ratio)); }
@@ -143,8 +149,13 @@ export struct ConversationPhotoViewer {
   }
   build() {
     Column() {
-      Row() {
+      Row({ space: Tokens.gap }) {
         Blank()
+        if (this.canAnnotate) {
+          this.icon($r('sys.symbol.paintbrush_pointed'), 'annotate', !!this.loadedOriginal && this.loadedMime !== 'image/gif', () => {
+            if (this.loadedOriginal) this.onAnnotate(this.loadedOriginal, this.loadedMime || 'image/png');
+          })
+        }
         this.icon($r('sys.symbol.xmark'), 'close', true, () => this.onClose())
       }.width('100%').padding({left:Tokens.inset,right:Tokens.inset,top:Tokens.gap})
       this.stage()

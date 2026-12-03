@@ -79,6 +79,9 @@ func (s *Service) createOutsideDirection(ctx context.Context, in directionCreate
 	if !ok {
 		return nil, errors.New("outside directions need the assistant manager database")
 	}
+	if err := s.repairDirectionLeaders(ctx); err != nil {
+		return nil, err
+	}
 	id, now := "dir_"+randomHex(16), time.Now().UTC()
 	var view *leaderView
 	for {

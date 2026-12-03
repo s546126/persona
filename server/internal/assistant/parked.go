@@ -21,8 +21,8 @@ import (
 // act on (no task_review follows it) is resent a few times (#14048). Its agent starting a turn
 // (someone sent it something) ends the parking, and it is supervised as before. So does a decision of the owner's
 // recorded on a task parked for them or for someone else (parkDecided, #8044): its supervisor gets the decision.
-// Parking again and again is the old habit under a new name, so the parks in a row with no agent turn between them
-// are counted, and one past maxReparks re-parks is refused. The watch reconciles legacy owner_priority parks into
+// Repeated waits carry persisted fingerprints: Agent turns alone do not reset their streak.
+// The second identical reading warns; the third is refused except for typed external-event waits. The watch reconciles legacy owner_priority parks into
 // needs_user and hands missing questions back to their supervisor; it never reconstructs a question or consent.
 
 const (
@@ -73,9 +73,10 @@ func reparkLimitForPolicy(modelLed bool) int {
 }
 
 // Parked is what a parked task waits for, as the apps get it on the to-do (supervision.parked): the reason in one
-// sentence, until when, what kind of thing it waits on, and how many times in a row it was parked with no agent turn
-// in between (1: parked once).
+// sentence, until when, what kind of thing it waits on, and its unchanged reading count
+// (1: the initial reading; legacy records retain their consecutive-park budget).
 type Parked struct {
+	waitReading      *parkWaitReading
 	WatchStopped     bool                  `json:"watch_stopped,omitempty"`
 	WatchObservation *parkWatchObservation `json:"watch_observation,omitempty"`
 	Reason           string                `json:"reason"`
@@ -135,7 +136,7 @@ func (v *Supervision) parked() *Parked {
 	if r == nil {
 		return nil
 	}
-	p := &Parked{Reason: r.Reason, Until: r.Until, WaitingOn: r.WaitingOn, Count: max(1, r.Parks), Evidence: r.Evidence.clone(), WatchObservation: r.WatchObservation, WatchStopped: r.WatchStopped}
+	p := &Parked{waitReading: r.WaitReading, Reason: r.Reason, Until: r.Until, WaitingOn: r.WaitingOn, Count: max(1, r.Parks), Evidence: r.Evidence.clone(), WatchObservation: r.WatchObservation, WatchStopped: r.WatchStopped}
 	if r.Handoff != nil {
 		target := r.Handoff.Target
 		p.Handoff = &target
@@ -259,6 +260,15 @@ func parkedAnswerForPolicy(id string, p Parked, loc *time.Location, modelLed boo
 	if left <= 0 {
 		again = "It cannot be parked again unless its agent works in between: next time, decide or close it."
 	}
+	if p.waitReading != nil {
+		again = fmt.Sprintf("Unchanged wait readings are counted across Agent turns (%d reading(s)).", p.waitReading.Count)
+		if reminderOnlyPark(p.Evidence) {
+			again += " This external event wait is reminder-only; no hard re-park limit applies."
+		} else {
+			again += " The second identical reading requires a different reason; the third is refused: use needs_user to choose Change approach / Keep waiting."
+		}
+		again += parkProgressWarning(&TaskReview{WaitReading: p.waitReading, Evidence: p.Evidence})
+	}
 	return fmt.Sprintf("Task %s is parked until %s (waiting_on %s; parked %d time(s) in a row). It stays open; %s, and "+
 		"no stalled, idle, orphaned or overdue signal is raised for it meanwhile.%s At that time a supervision message (parked_due) brings it "+
 		"back to you: decide, park it again with a new reason, or close it. %s%s %s", id, p.Until.In(loc).Format(toolTimeLayout), p.WaitingOn,
@@ -283,7 +293,7 @@ func parkedDueSignal(t Todo, now time.Time) (superviseSignal, bool) {
 	if !r.DueAt.IsZero() && (r.DueResends >= maxParkedDueResends || now.Before(laterTime(r.DueAt, r.Until).Add(parkedDueResendAfter))) {
 		return superviseSignal{}, false
 	}
-	return superviseSignal{Todo: t.ID, Kind: sigParkedDue, Key: parkDueKey(r), Detail: r.Reason,
+	return superviseSignal{Todo: t.ID, Kind: sigParkedDue, Key: parkDueKey(r), Detail: r.Reason + parkProgressWarning(r),
 		Minutes: int(now.Sub(r.At).Minutes())}, true
 }
 
@@ -305,6 +315,27 @@ func parkDueKey(r *TaskReview) string {
 		return parkKey(r)
 	}
 	return parkKey(r) + "#resend=" + strconv.Itoa(r.DueResends+1)
+}
+
+// parkedDueReminder accepts the next reminder or the latest one admitted to the
+// durable relay. Recording queue admission advances the next key before delivery.
+func parkedDueReminder(r *TaskReview, key string) (int, bool) {
+	if r == nil {
+		return 0, false
+	}
+	if key == parkDueKey(r) {
+		return parkedDueResend(r), true
+	}
+	if !r.DueAt.IsZero() {
+		admitted := parkKey(r)
+		if r.DueResends > 0 {
+			admitted += "#resend=" + strconv.Itoa(r.DueResends)
+		}
+		if key == admitted {
+			return r.DueResends, true
+		}
+	}
+	return 0, false
 }
 
 // parkedDueResend is which resend of park r's parked_due its next reminder is: 0 for the first reminder.
@@ -511,8 +542,17 @@ func (s *Service) parkedSession(machine, session string) bool {
 // parkedEntry is park r as a parked_due signal's entry carries it.
 func (s *Service) parkedEntry(ctx context.Context, r *TaskReview) *prompts.SuperviseParked {
 	limit := reparkLimitForPolicy(s.modelLedOrchestration(ctx))
-	return &prompts.SuperviseParked{Reason: r.Reason, WaitingOn: r.WaitingOn, Count: max(1, r.Parks),
-		Until: r.Until.In(s.location(ctx)).Format(toolTimeLayout), Left: max(0, 1+limit-max(1, r.Parks))}
+	count := max(1, r.Parks)
+	left := max(0, 1+limit-count)
+	if r.WaitReading != nil {
+		count = max(1, r.WaitReading.Count)
+		left = max(0, 2-r.WaitReading.Count)
+		if reminderOnlyPark(r.Evidence) {
+			left = 1 // the existing prompt's remaining-budget hint must not imply refusal
+		}
+	}
+	return &prompts.SuperviseParked{Fingerprinted: r.WaitReading != nil, ReminderOnly: reminderOnlyPark(r.Evidence), Reason: r.Reason + parkProgressWarning(r), WaitingOn: r.WaitingOn, Count: count,
+		Until: r.Until.In(s.location(ctx)).Format(toolTimeLayout), Left: left}
 }
 
 // parkedHealth is a parked task's supervision in the snapshot's words: until when and why.

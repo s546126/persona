@@ -59,6 +59,7 @@ export struct FoldInspectorPanel {
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private liveView: NativeLiveView = nativeLiveView;
   @Local private rootWidth: number = 0;
+  @Local private rootTopVp: number = -1;
   @Local private workbenchTab: number = 0;
   @Local private embeddedToolsTab: number = 0;
   @Local private embeddedWorkspace: SessionWorkspace | undefined = undefined;
@@ -307,7 +308,20 @@ export struct FoldInspectorPanel {
   }
 
   private useCompactChipGrid(): boolean {
-    return this.effectivePanelWidth() < 316;
+    return this.effectivePanelWidth() < 316 || this.env.fontScale >= 1.3;
+  }
+
+  private headerTopInset(): number {
+    if (!this.env.isFullScreen || this.env.safeTopPx <= 0 || this.rootTopVp < 0) {
+      return Tokens.spaceM;
+    }
+    try {
+      const safeTopVp = this.getUIContext().px2vp(this.env.safeTopPx);
+      if (Number.isFinite(safeTopVp) && safeTopVp > this.rootTopVp + 1) {
+        return Math.max(Tokens.spaceM, Math.ceil(safeTopVp - this.rootTopVp) + Tokens.spaceXs);
+      }
+    } catch (_) {}
+    return Tokens.spaceM;
   }
 
   private machineCpuPercent(machine: ResourceRow): number {
@@ -485,13 +499,16 @@ export struct FoldInspectorPanel {
     .padding({ left: Tokens.spaceSm, right: Tokens.spaceSm, top: 6, bottom: 6 })
     .responseRegion({ x: 0, y: -6, width: '100%', height: Tokens.controlBar })
     .backgroundColor(this.workbenchTab === index ? Colors.surface : Color.Transparent)
+    .geometryTransition(this.workbenchTab === index ? Motion.geometryId('fold.workbench.tabs', 'active', this.env.reduceMotion) : '')
     .borderRadius(Tokens.radiusControl - 1)
     .shadow(this.workbenchTab === index ? PhoneStyle.cardElevation(this.env.dark) : { radius: 0, color: Color.Transparent })
     .accessibilitySelected(this.workbenchTab === index)
     .onClick(() => {
       if (this.workbenchTab !== index) {
         Haptics.selection();
-        this.workbenchTab = index;
+        Motion.run(this.getUIContext(), Motion.state(this.env.reduceMotion), () => {
+          this.workbenchTab = index;
+        });
       }
     })
     .id(identity)
@@ -715,7 +732,7 @@ export struct FoldInspectorPanel {
                 .accessibilityText(tr('fold_interrupt_agent'))
                 .bindTips(tr('fold_interrupt_agent'))
                 .onClick(() => {
-                  Haptics.attention();
+                  Haptics.warning();
                   this.onInterruptSession(row);
                 })
                 .id('fold.inspector.interrupt.' + row.id)
@@ -949,6 +966,7 @@ export struct FoldInspectorPanel {
           SessionTools({
             model: this.activeOwner(),
             initialTab: this.embeddedToolsTab,
+            compactHeader: true,
             onWorkspaceReady: (ws: SessionWorkspace | undefined) => {
               this.embeddedWorkspace = ws;
               if (ws) ws.selectTab(this.embeddedToolsTab);
@@ -1004,7 +1022,7 @@ export struct FoldInspectorPanel {
           .maxLines(1)
       }.width('100%')
       Stack({ alignContent: Alignment.Start }) {
-        Row().width('100%').height(6).borderRadius(3).backgroundColor(Colors.hairlineGlass)
+        Row().width('100%').height(6).borderRadius(3).backgroundColor(Colors.divider)
         Row()
           .width(String(Math.max(0, Math.min(100, percent))) + '%')
           .height(6)
@@ -1035,7 +1053,7 @@ export struct FoldInspectorPanel {
           .maxLines(1)
       }.width('100%')
       Stack({ alignContent: Alignment.Start }) {
-        Row().width('100%').height(6).borderRadius(3).backgroundColor(Colors.hairlineGlass)
+        Row().width('100%').height(6).borderRadius(3).backgroundColor(Colors.divider)
         Row()
           .width(String(Math.max(0, Math.min(100, w.percent))) + '%')
           .height(6)
@@ -1231,7 +1249,7 @@ export struct FoldInspectorPanel {
             if (this.postureLabel) {
               Row() {
                 PersonaStatusPill({
-                  tone: 'needs',
+                  tone: 'teal',
                   label: this.postureLabel,
                   symbol: Symbols.apps
                 })
@@ -1253,7 +1271,7 @@ export struct FoldInspectorPanel {
             this.onClose();
           })
           .id('fold.inspector.close')
-        }.width('100%').padding({ left: Tokens.spaceL, right: 14, top: Tokens.spaceM, bottom: 0 }).alignItems(VerticalAlign.Top)
+        }.width('100%').padding({ left: Tokens.spaceL, right: 14, top: this.headerTopInset(), bottom: 0 }).alignItems(VerticalAlign.Top)
 
         Row({ space: 3 }) {
           this.workbenchSegment('fold_workbench_pulse', 0, 'fold.workbench.tab.pulse')
@@ -1273,7 +1291,7 @@ export struct FoldInspectorPanel {
         } else {
           this.machinesTabContent()
         }
-      }.width('100%').height('100%').layoutWeight(1).backgroundColor(Colors.grouped)
+      }.height('100%').layoutWeight(1).backgroundColor(Colors.grouped)
     }
     .width(this.panelWidth)
     .height('100%')
@@ -1281,6 +1299,10 @@ export struct FoldInspectorPanel {
       const w = Number(area.width);
       if (Number.isFinite(w) && w > 0 && Math.abs(w - this.rootWidth) > 1) {
         this.rootWidth = w;
+      }
+      const topY = Number(area.globalPosition.y);
+      if (Number.isFinite(topY) && topY >= 0 && Math.abs(topY - this.rootTopVp) > 0.5) {
+        this.rootTopVp = topY;
       }
     })
     .transition(Motion.slideFade(this.env.reduceMotion, 0))

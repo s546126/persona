@@ -26,6 +26,8 @@ import persona.core.designsystem.LocalizedFormats
 import persona.core.designsystem.Tone
 import persona.core.designsystem.UiText
 import persona.core.designsystem.failureReasonText
+import persona.core.domain.views.AssistantOpen
+import persona.core.domain.views.AssistantOpenTarget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,9 +46,16 @@ import org.intellij.markdown.flavours.gfm.GFMTokenTypes
 import org.intellij.markdown.html.entities.EntityConverter
 import org.intellij.markdown.parser.LinkMap
 import org.intellij.markdown.parser.MarkdownParser
+import java.math.BigDecimal
+import java.math.RoundingMode
+import kotlin.math.abs
+import kotlin.math.roundToLong
 
 // An extension's declarative UI (docs/extensions/extensions.md "Declarative UI"): drawing a view, its fields' values, its buttons. The
 // renderer is in ExtensionViewContent.kt; the pages that hold one are in ExtensionUiScreen.kt.
+
+/** Whether [ExtensionViewAction] triggers a server callback, a pushed page, or a validated local open target. */
+internal fun ExtensionViewAction.hasTarget(): Boolean = id.isNotEmpty() || push != null || !open.isNullOrEmpty()
 
 internal object ExtensionViewText {
     /** The four tones an extension may give, as the app's role colours; anything else is neutral. */
@@ -168,6 +177,25 @@ internal object ExtensionViewText {
         return parts[0] to parts[2]
     }
 
+    /**
+     * A validated internal target an extension page's `action.open` may navigate to (#14617):
+     * `persona://session/<machine>/<session>` or `persona://task/<id>` (and the legacy scheme alias),
+     * reusing [AssistantOpen.target] and matching `sdk/go/wire/assistantview.go:CheckExtensionOpen`.
+     */
+    fun openTarget(url: String?): AssistantOpenTarget? {
+        val raw = url?.takeIf { it.isNotEmpty() } ?: return null
+        if ('?' in raw || '#' in raw) return null
+        val schemeEnd = raw.indexOf("://")
+        val normalized = if (schemeEnd > 0) raw.substring(0, schemeEnd).lowercase() + raw.substring(schemeEnd) else raw
+        return when (val parsed = AssistantOpen.target(normalized)) {
+            is AssistantOpenTarget.Session -> parsed.takeUnless {
+                it.machine == "." || it.machine == ".." || it.session == "." || it.session == ".."
+            }
+            is AssistantOpenTarget.Task -> parsed.takeUnless { it.id == "." || it.id == ".." }
+            else -> null
+        }
+    }
+
     /** Which `open_url` a button may bring back: https, this page's own settings, and the reserved pages' links. */
     fun opens(extension: String, url: String?): Boolean =
         isHttps(url) || settings(extension, url) != null || askFrom(extension, url) != null || composeFrom(extension, url) != null ||
@@ -266,7 +294,7 @@ internal object ExtensionViewText {
 
     /** A row's or tile's extra actions (UI version 6) that can be sent, at most four. */
     fun rowActions(actions: List<persona.core.contracts.api.ExtensionRowAction>?): List<persona.core.contracts.api.ExtensionRowAction> =
-        actions.orEmpty().filter { it.title.isNotBlank() && (it.action.id.isNotEmpty() || it.action.push != null) }.take(4)
+        actions.orEmpty().filter { it.title.isNotBlank() && it.action.hasTarget() }.take(4)
 
     /** A date field's value read (`YYYY-MM-DD`). */
     fun date(value: String?): java.time.LocalDate? = runCatching { java.time.LocalDate.parse(value?.take(10) ?: return null) }.getOrNull()
@@ -314,7 +342,7 @@ internal object ExtensionViewText {
         "markdown" -> !item.text.isNullOrBlank()
         "table" -> !item.columns.isNullOrEmpty()
         "empty" -> !item.title.isNullOrBlank()
-        "button" -> item.action?.id?.isNotEmpty() == true
+        "button" -> item.action?.hasTarget() == true
         "link" -> isHttps(item.url)
         "field" -> !item.name.isNullOrEmpty() && item.kind in FieldKinds
         "chart" -> chart(item) != null
@@ -862,9 +890,22 @@ internal object ExtensionViewText {
     /** How long the search box waits after typing stops before asking the extension. */
     const val SearchPauseMillis = 300L
 
-    /** How a chart's value is written: the extension's own words, else short in [locale] with the unit (`1.2M tokens`). */
+    /** How a chart's value is written: the extension's own words, else short with the unit (`1.2M tokens`). */
     fun display(value: Double, display: String?, unit: String?, locale: java.util.Locale = java.util.Locale.ENGLISH): String =
-        display?.takeIf { it.isNotBlank() } ?: (ChartMath.compact(value, locale) + (unit?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""))
+        display?.takeIf { it.isNotBlank() } ?: (chartNumber(value, unit, locale) + (unit?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""))
+
+    private fun tokenUnit(unit: String?): Boolean = unit?.trim()?.equals("tokens", ignoreCase = true) == true
+
+    private fun chartNumber(value: Double, unit: String?, locale: java.util.Locale): String =
+        if (!tokenUnit(unit)) ChartMath.compact(value, locale)
+        else if (!value.isFinite()) "—"
+        // Ticks can be fractional. Keep up to two decimal places, promoting a rounded 1,000 to K.
+        else if (abs(value) < 1_000 && value % 1.0 != 0.0) {
+            val rounded = BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros()
+            if (rounded.abs() >= BigDecimal.valueOf(1_000)) persona.core.contracts.TokenFormat.count(rounded.toLong())
+            else rounded.toPlainString()
+        }
+        else persona.core.contracts.TokenFormat.count(value.roundToLong())
 
     /**
      * A chart item as the design system's chart: the first series' labels along the bottom, every series cut to as
@@ -893,7 +934,7 @@ internal object ExtensionViewText {
             JChartSeries(s.name?.takeIf { it.isNotBlank() }, points.map { it.value }, points.map { display(it.value, it.display, item.unit, locale) },
                 s.tone?.takeIf { it.isNotBlank() }?.let(::tone), hue(s.color))
         }, stacked = item.stacked == true && (kind == JChartKind.Bar || kind == JChartKind.Area),
-            axis = { v -> if (kind == JChartKind.Candlestick) price(v, locale) else ChartMath.compact(v, locale) },
+            axis = { v -> if (tokenUnit(item.unit)) chartNumber(v, item.unit, locale) else if (kind == JChartKind.Candlestick) price(v, locale) else ChartMath.compact(v, locale) },
             candles = if (volumes) candles else candles.map { it.copy(volume = null) },
             risingRed = item.rising == "red", center = item.center?.takeIf { it.isNotBlank() && kind == JChartKind.Donut })
     }
@@ -976,6 +1017,7 @@ internal data class ExtensionActionOutcome(
     val error: ExtensionFailure? = null,
     val push: ExtensionViewPush? = null,
     val pop: Boolean = false,
+    val openTarget: AssistantOpenTarget? = null,
 )
 
 /**
@@ -1203,6 +1245,13 @@ internal class ExtensionViewModel(
      * submits. A new view replaces the page; nothing back draws it again.
      */
     suspend fun press(action: ExtensionViewAction, values: Map<String, String>? = null): ExtensionActionOutcome {
+        // A full extension page may open a validated Persona session or to-do locally without calling ui.action (#14617).
+        val open = action.open?.takeIf { it.isNotEmpty() }
+        if (open != null) {
+            val target = ExtensionViewText.openTarget(open)
+                ?: return ExtensionActionOutcome(error = ExtensionFailure(R.string.settings_ext_action_failed, UiText.Res(R.string.settings_card_bad_link)))
+            return ExtensionActionOutcome(openTarget = target)
+        }
         // A push is not sent: the page draws the extension's page on top (UI version 3).
         action.push?.let { return ExtensionActionOutcome(push = it) }
         if (state.value.busy || action.id.isEmpty()) return ExtensionActionOutcome()

@@ -297,9 +297,9 @@ describe("Core Task Kernel API client & capability negotiation", () => {
       { id: taskID("4"), manager: taskManagerID("m1"), title: "Delta supervisor review", phase: "pending_review", updated_at: "2026-12-01T00:00:00Z" },
     ];
     expect(isNeedsYouTaskPhase("needs_you")).toBe(true);
-    expect(isNeedsYouTaskPhase("pending_review")).toBe(false);
+    expect(isNeedsYouTaskPhase("pending_review")).toBe(true);
     expect(filterTaskSummaries(rows, "active", "").map((r) => r.id)).toEqual(["1", "2", "4"]);
-    expect(filterTaskSummaries(rows, "needs_you", "").map((r) => r.id)).toEqual(["2"]);
+    expect(filterTaskSummaries(rows, "needs_you", "").map((r) => r.id)).toEqual(["2", "4"]);
     expect(filterTaskSummaries(rows, "done", "").map((r) => r.id)).toEqual(["3"]);
     expect(filterTaskSummaries(rows, "active", "beta").map((r) => r.id)).toEqual(["2"]);
 

@@ -137,8 +137,8 @@ func (s *Service) acceptWorkout(ctx context.Context, v WorkoutReport) error {
 	if err != nil {
 		return err
 	}
-	if v.Activity == assistantwire.WorkoutActivityStrength && s.healthMod != nil {
-		if err := s.healthMod.WorkoutReceived(ctx, assistantwire.StrengthWorkout{ID: v.ID, Start: v.Start, End: v.End, Report: data}); err != nil {
+	if v.Activity == assistantwire.WorkoutActivityStrength {
+		if err := s.healthWorkoutReceived(ctx, assistantwire.StrengthWorkout{ID: v.ID, Start: v.Start, End: v.End, Report: data}); err != nil {
 			return err
 		}
 	}
@@ -151,10 +151,10 @@ func (s *Service) acceptWorkout(ctx context.Context, v WorkoutReport) error {
 }
 
 func (s *Service) workoutPromptNow(ctx context.Context, t Task) (Task, string) {
-	if t.WorkoutID == "" || t.Space != SpaceHealth || s.healthMod == nil {
+	if t.WorkoutID == "" || t.Space != SpaceHealth {
 		return t, ""
 	}
-	p, ok, err := s.healthMod.WorkoutReport(ctx, t.WorkoutID, answerLanguage(s.hello(ctx).Locale))
+	p, ok, err := s.healthWorkoutReport(ctx, t.WorkoutID, answerLanguage(s.hello(ctx).Locale))
 	if err != nil {
 		s.logf("workout report %s: assembled prompt unavailable, using the stored one: %v", t.WorkoutID, err)
 	}

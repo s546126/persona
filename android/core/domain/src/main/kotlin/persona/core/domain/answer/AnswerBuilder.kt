@@ -66,7 +66,8 @@ object AnswerBuilder {
         action: AnswerAction,
         draft: AnswerDraft = AnswerDraft(),
         context: AnswerContext = AnswerContext(),
-    ): AnswerResult = AnswerAdapters.current().build(interaction, action, draft, context)
+    ): AnswerResult = if (interaction.answerLocked) AnswerResult(allowed = false, draft = draft)
+        else AnswerAdapters.current().build(interaction, action, draft, context)
 }
 
 /** The unmodified production behavior behind [AnswerAdapter]. */

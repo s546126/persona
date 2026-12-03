@@ -11,6 +11,7 @@ import { chosenManager, onManagerChoice, shownManager, stampedHeaders } from "..
 import {
   buildUnifiedNotifications,
   filterUnifiedNotifications,
+  notificationHeldReasonKey,
   runsToFallbackNotifications,
   type AssistantNotification,
   type InteractionHistoryRecord,
@@ -134,6 +135,7 @@ function NotificationRow({
   const badge = itemTypeBadge(item);
   const title = itemTitle(item);
   const summary = routineSummaryFallback(item);
+  const heldReasonKey = notificationHeldReasonKey(item.held, item.heldReason);
   const outcome = item.status === "replied" ? itemOutcomeText(item) : undefined;
   const parsedAt = item.at ? Date.parse(item.at) : NaN;
   const timeText = Number.isNaN(parsedAt) ? "" : ago(item.at, nowMs);
@@ -165,6 +167,11 @@ function NotificationRow({
             {item.held && (
               <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-field px-1.5 text-submeta font-medium text-ink-3">
                 {t("notifications.badge_held")}
+              </span>
+            )}
+            {heldReasonKey && (
+              <span data-notification-held-reason className="min-w-0 break-words text-submeta text-ink-3">
+                {t(`notifications.${heldReasonKey}`)}
               </span>
             )}
             {item.runStatus === "failed" && (

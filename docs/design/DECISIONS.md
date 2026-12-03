@@ -4,6 +4,17 @@ The history of the rules in `docs/design/DESIGN_SYSTEM.md`: what was decided, wh
 
 ## 2026-12
 
+- **12-03 Done holds only closed to-dos; a seen but unclosed one waits in Check and close** (#19378, the owner chose
+  option A: a to-do whose Agent finished a turn the owner had looked at sat in Done with an empty tick and the Agent's
+  "Finished, unread", although nobody had closed it): rule 9a now files such a to-do in a section of its own, Check and
+  close (zh-Hans 待你确认完成, ja 完了の確認待ち), after Delivered · awaiting review, drawn with the ordinary empty tick
+  and counted open (the header, the Assistant's In progress, the hub's counts); it shelves after 48 hours without a
+  move as other tasks do. Replaces: #5707's "an ordinary finished turn seen is filed under Done". Rejected: keeping it
+  in Done with a "Seen · not closed" word and a split Done count (option B: Done would keep mixing closed and open
+  to-dos, and every client would draw one more state); Other open (it would mix finished work with untouched work).
+  Where: `docs/assistant/todo-status-sop.md` "Sections", "Decision table", "Seen"; `docs/assistant/unified-entry.md`
+  "Needs you and In progress".
+
 - **12-01 Web turn loading unifies transport and active execution behind a flat, zero-duplication capsule**: pre-execution transport feedback (`Sending…` / `Preparing` / `Processing…` / `Waiting for the hub to come back`) and live foreground `WorkGroup` headers on the web now share `TurnStatusCapsule` (`TurnStatusCapsuleBody`), naming the latest active unfinished work (`liveActionLabel`) without step or command counters. Agent sessions show the active tool and target while yielding both the single timer (`dockTurnClock`) and duplicate foreground verb (`hideForegroundVerb`) cleanly between stream and `RunningStatusBar`; Persona Assistant conversations display the orchestrated Agent/file/search intent with an inline timer and never expose raw shell commands (`super rules 0 and 4`). Browser-local preferences under Settings › Appearance › **Processing & working status** (`persona.turn-loading-icon` = `auto`, `persona.turn-loading-surface` = `plain`) store nothing by default and offer flat borderless/1 px container variants without bevels or drop shadows. Replaces: separate `Loading` vs `Spinner` turn states, static **Working…** / step-count summaries, and repeated foreground verbs in stream and dock bar. Rejected: step/command counter summaries (noisy on 200-command runs), beveled/shadowed pills, and exposing raw Bash commands in Persona conversations. Where: `docs/design/DESIGN_SYSTEM.md` ("Run status bar"); `docs/web/web.md` ("Chat page", "Live status and streaming", "Theme color and text size").
 
 ## 2026-11

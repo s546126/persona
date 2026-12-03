@@ -37,6 +37,17 @@ func RuntimeSocketPath() string {
 // runtimeCallTimeout bounds one node → runtime call; a history page of a long session is the slow one.
 var runtimeCallTimeout = 30 * time.Second
 
+// agyRuntimeColdCallTimeout bounds node → Antigravity companion calls (session.send, /compact, session.modes)
+// that may cold-start an agy acp worker through agy_cold_start_gate, initialize, origin attestation, and loadSession.
+var agyRuntimeColdCallTimeout = 2 * time.Minute
+
+func runtimeSendCallTimeout(h *runtimeConn) time.Duration {
+	if h != nil && h.agent() == agyAgent {
+		return agyRuntimeColdCallTimeout
+	}
+	return runtimeCallTimeout
+}
+
 // runtimeIDRe: runtime ids and the session ids a runtime may use. Wider than validID (DSH names them session-<uuid>), never a path.
 var runtimeIDRe = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
@@ -191,7 +202,10 @@ type runtimeConn struct {
 	codexThreads map[string]string
 	// agyPaneBackground holds running tasks projected for a live terminal when the ACP row hides them.
 	agyPaneBackground map[string][]proto.BackgroundTask
-	agyPreviews       map[string]agyPreview
+	// agyNative: the rows whose conversation Persona neither started nor continued, as the last list said
+	// (agy_native, agyexited.go). An older companion says nothing, and none is.
+	agyNative   map[string]bool
+	agyPreviews map[string]agyPreview
 	// inputWaits is bound to this connection, guarded by runtimeRegistry.mu.
 	inputWaits map[runtimeInputKey]*runtimeInputWait
 	// workspaces are its own workspaces, as its last runtime.workspaces said (caps.workspaces, runtimeworkspaces.go);

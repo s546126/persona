@@ -34,6 +34,7 @@
     <string name="chat_undelivered_waiting">未送信：%1$s。復旧すると自動で送信されます。</string>
     <string name="chat_undelivered_failed">未送信：%1$s</string>
     <string name="chat_undelivered_default_reason">アシスタントを起動できませんでした</string>
+    <string name="chat_undelivered_queued_default">順番待ち中 — 現在の作業が終わると自動で送信されます</string>
     <string name="chat_undelivered_images">画像：%1$d 枚</string>
     <string name="chat_undelivered_action_failed">うまくいきませんでした：%1$s</string>
     <string name="chat_undelivered_waiting_spoken">未送信です。復旧すると自動で送信されます。</string>

@@ -29,6 +29,7 @@
   "rejected": "You rejected it",
   "instructed": "You said: {text}",
   "self_replied": "You replied in {source}",
+  "self_reacted": "You acknowledged it in {source} with a reaction",
   "failed": "Handling failed",
   "concluded": "Assistant’s conclusion",
   "done_user": "You marked it done",

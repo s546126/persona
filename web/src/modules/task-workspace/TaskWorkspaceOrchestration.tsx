@@ -4,7 +4,7 @@
 // - Split & Merge forms with validation, confirmation, and receipts (POST /tasks/{id}/split, /merge)
 // - On-demand causal trace view with cycle/branch/truncation safety (GET /tasks/{id}/trace)
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { TaskDetailsResponse } from "../../features/tasks";
+import { isTerminalTaskPhase, type TaskDetailsResponse } from "../../features/tasks";
 import { formatDate, t } from "../../i18n";
 import { credentialOwner, errorText } from "../../lib/api";
 import { Button, Loading, toast } from "../../ui/atoms";
@@ -258,6 +258,7 @@ export function TaskWorkspaceOrchestration({
         task_id: link.task_id,
         part_of: link.part_of,
         children: hierarchy?.children ?? [],
+        ...(hierarchy?.child_items ? { child_items: hierarchy.child_items } : {}),
       });
       setParentCustom("");
       toast(t("task-workspace.hierarchy_parent_saved"), "ok");
@@ -281,6 +282,7 @@ export function TaskWorkspaceOrchestration({
         task_id: link.task_id,
         part_of: "",
         children: hierarchy?.children ?? [],
+        ...(hierarchy?.child_items ? { child_items: hierarchy.child_items } : {}),
       });
       setParentPick("");
       setParentCustom("");
@@ -384,6 +386,23 @@ export function TaskWorkspaceOrchestration({
         task_id: taskId,
         part_of: hierarchy?.part_of ?? "",
         children: nextChildIds,
+        ...(hierarchy?.parent ? { parent: hierarchy.parent } : {}),
+        ...(hierarchy?.child_items
+          ? {
+              child_items: [
+                ...hierarchy.child_items,
+                ...res.children
+                  .filter((ch) => !hierarchy.child_items?.some((existing) => existing.id === ch.id))
+                  .map((ch) => ({
+                    id: ch.id as never,
+                    manager: manager as never,
+                    title: ch.title as never,
+                    phase: "idle" as const,
+                    updated_at: new Date().toISOString(),
+                  })),
+              ],
+            }
+          : {}),
       });
       setSplitChildren([makeChildDraft(nextChildKey), makeChildDraft(nextChildKey + 1)]);
       setNextChildKey((k) => k + 2);
@@ -575,22 +594,50 @@ export function TaskWorkspaceOrchestration({
               </span>
             </div>
 
-            {(hierarchy?.children ?? []).length > 0 && (
-              <div className="flex flex-col gap-1 pl-5">
-                {(hierarchy?.children ?? []).map((cid) => (
-                  <div key={cid} className="tw-hierarchy-row" data-depth="2">
-                    <Icon name="cornerDownRight" size={11} className="shrink-0 text-ink-3" />
-                    <button
-                      type="button"
-                      className="tw-inline-link truncate"
-                      onClick={() => onOpenTask(cid, manager)}
-                    >
-                      {displayTaskTitle(cid)}
-                    </button>
+            {(() => {
+              const richItems = hierarchy?.child_items;
+              if (richItems && richItems.length > 0) {
+                const openItems = richItems.filter((item) => !isTerminalTaskPhase(item.phase));
+                const doneCount = richItems.length - openItems.length;
+                return (
+                  <div className="flex flex-col gap-1 pl-5">
+                    {openItems.map((item) => (
+                      <div key={item.id} className="tw-hierarchy-row" data-depth="2">
+                        <Icon name="cornerDownRight" size={11} className="shrink-0 text-ink-3" />
+                        <button
+                          type="button"
+                          className="tw-inline-link truncate"
+                          onClick={() => onOpenTask(item.id, item.manager || manager)}
+                        >
+                          {item.title}
+                        </button>
+                      </div>
+                    ))}
+                    {doneCount > 0 && (
+                      <div className="tw-hierarchy-row text-ink-3" data-depth="2">
+                        <span>{t("task-workspace.detail_subtasks_done_toggle", { count: doneCount })}</span>
+                      </div>
+                    )}
                   </div>
-                ))}
-              </div>
-            )}
+                );
+              }
+              return (hierarchy?.children ?? []).length > 0 ? (
+                <div className="flex flex-col gap-1 pl-5">
+                  {(hierarchy?.children ?? []).map((cid) => (
+                    <div key={cid} className="tw-hierarchy-row" data-depth="2">
+                      <Icon name="cornerDownRight" size={11} className="shrink-0 text-ink-3" />
+                      <button
+                        type="button"
+                        className="tw-inline-link truncate"
+                        onClick={() => onOpenTask(cid, manager)}
+                      >
+                        {displayTaskTitle(cid)}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : null;
+            })()}
           </div>
 
           <div className="flex flex-col gap-2 border-t border-line pt-2.5">

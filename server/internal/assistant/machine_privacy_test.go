@@ -164,6 +164,61 @@ func TestAssistantMachineAuthorization(t *testing.T) {
 	}
 }
 
+func TestOtherMachineLarkRelaysWithoutCredentials(t *testing.T) {
+	s, _, _, ext := privacyService(t)
+	relay := proto.CommandGate{
+		Command:   "relay-cli",
+		Script:    "example/scripts/cli.sh",
+		Title:     "Example",
+		BaseEnv:   "EXAMPLE_BASE",
+		Secret:    []string{"EXAMPLE_TOKEN"},
+		Relay:     true,
+		SocketEnv: "EXAMPLE_SOCKET",
+		Rules:     []proto.LarkRule{{Method: "GET", Path: "/v1/items/*", Action: "allow"}},
+		Env: map[string]string{
+			"EXAMPLE_BASE":   "https://manager.invalid",
+			"EXAMPLE_SOCKET": "/run/example/manager.sock",
+			"EXAMPLE_TOKEN":  "manager-secret",
+		},
+	}
+	direct := proto.CommandGate{
+		Command: "direct-cli",
+		BaseEnv: "DIRECT_BASE",
+		Auth:    &proto.GateAuth{Header: "Authorization", Value: "${DIRECT_TOKEN}"},
+		Env:     map[string]string{"DIRECT_TOKEN": "direct-secret"},
+	}
+	incomplete := proto.CommandGate{
+		Command:   "incomplete-relay-cli",
+		Relay:     true,
+		SocketEnv: "EXAMPLE_SOCKET",
+		Env:       map[string]string{"EXAMPLE_TOKEN": "incomplete-secret"},
+	}
+	ext.lark = proto.AssistantLark{Gates: []proto.CommandGate{direct, relay, incomplete}}
+	before, _ := json.Marshal(ext.lark)
+
+	got, err := s.assistantLark(context.Background(), "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRelay := relay
+	wantRelay.Env = nil
+	wantRelay.Auth = nil
+	want := proto.AssistantLark{Gates: []proto.CommandGate{wantRelay}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("other machine:\n got: %+v\nwant: %+v", got, want)
+	}
+	wire, _ := json.Marshal(got)
+	for _, secret := range []string{"manager-secret", "/run/example/manager.sock", "https://manager.invalid", "direct-secret", "incomplete-secret"} {
+		if strings.Contains(string(wire), secret) {
+			t.Fatalf("other machine received %q: %s", secret, wire)
+		}
+	}
+	after, _ := json.Marshal(ext.lark)
+	if string(after) != string(before) {
+		t.Fatalf("other-machine projection mutated the full config:\nbefore: %s\n after: %s", before, after)
+	}
+}
+
 // Another manager's assistant tools are for its conversations in its own assistant and health directories on the
 // machine (identity.AssistantDirName): a conversation listed in the built-in manager's ~/.persona/assistant, where a
 // later message used to move it (#11047), is not its assistant, nor one in a third manager's directory, a pane or an

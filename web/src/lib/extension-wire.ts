@@ -423,6 +423,7 @@ export interface Contributes {
   agent_filters?: AgentFilterItem[];
   tunnels?: TunnelItem[];
   routine_facts?: RoutineFactsItem[];
+  inbox_scopes?: InboxScopeItem[];
   error_reports?: ErrorReportsItem[];
   auth_relay?: AuthRelayItem[];
   secret_providers?: SecretProviderItem[];
@@ -920,6 +921,24 @@ export function routineContributionID(raw: string): RoutineContributionID {
 export interface RoutineFactsItem {
   id: RoutineContributionID;
   title: string;
+}
+
+/**
+ * Identifies one Inbox scope provider within its extension.
+ */
+export type InboxScopeContributionID = string & { readonly __brand: "InboxScopeContributionID" };
+/** A InboxScopeContributionID from its raw string. */
+export function inboxScopeContributionID(raw: string): InboxScopeContributionID {
+  return raw as InboxScopeContributionID;
+}
+
+/**
+ * A provider of Inbox scopes (inbox_scope.list, inbox_scope.channels): named sets of connector channels the user can
+ * narrow the Inbox to. Requires an RPC runtime.
+ */
+export interface InboxScopeItem {
+  id: InboxScopeContributionID;
+  name: string;
 }
 
 /**

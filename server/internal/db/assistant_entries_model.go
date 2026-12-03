@@ -19,7 +19,7 @@ type assistantEntriesCursor struct {
 
 // EncodeAssistantEntriesCursor encodes an entry's stable publication position as an opaque continuation cursor.
 func EncodeAssistantEntriesCursor(e proto.AssistantEntry) string {
-	b, _ := json.Marshal(assistantEntriesCursor{At: e.At, ID: e.ID})
+	b, _ := json.Marshal(assistantEntriesCursor{At: e.At, ID: string(e.ID)})
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 func decodeAssistantEntriesCursor(s string) (assistantEntriesCursor, error) {
@@ -51,8 +51,8 @@ func ValidateAssistantEntriesParams(p *proto.AssistantEntriesParams) error {
 	}{
 		{p.By, []string{"user", "agent", "enkeep", "import"}},
 		{p.Trust, []string{"user_verbatim", "user_relayed", "repo", "agent", "inferred"}},
-		{p.Status, []string{"active", "superseded", "expired", "wrong", "all"}},
-		{p.Type, []string{"fact", "preference", "rule", "decision"}},
+		{string(p.Status), []string{"active", "superseded", "expired", "wrong", "all"}},
+		{string(p.Type), []string{"fact", "preference", "rule", "decision"}},
 	} {
 		if v.value != "" && !slices.Contains(v.allowed, v.value) {
 			return errors.New("invalid ledger filter")
@@ -72,9 +72,8 @@ func NormalizeAssistantEntry(e *proto.AssistantEntry) {
 			e.Tag = append(slices.Clone(e.Tag), tag)
 		}
 	}
-	if e.ExpiresAt != nil {
-		at := e.ExpiresAt.UTC()
-		e.ExpiresAt = &at
+	if !e.ExpiresAt.IsZero() {
+		e.ExpiresAt = e.ExpiresAt.UTC()
 	}
 	if e.Category == nil {
 		e.Category = []string{}
@@ -107,13 +106,13 @@ func NormalizeAssistantEntry(e *proto.AssistantEntry) {
 // ValidateAssistantEntry checks immutable content without asserting quote verification.
 func ValidateAssistantEntry(e proto.AssistantEntry) error {
 	p := proto.AssistantEntriesParams{By: e.By, Trust: e.Trust, Status: e.Status, Type: e.Type}
-	if ValidateAssistantEntriesParams(&p) != nil || e.ID == "" || len(e.ID) > 200 || len(e.Text) > 16000 || len(e.Quote) > 64000 || strings.TrimSpace(e.Text) == "" || e.Type == "" || e.By == "" || e.Trust == "" || !slices.Contains([]string{"active", "superseded", "wrong"}, e.Status) {
+	if ValidateAssistantEntriesParams(&p) != nil || e.ID == "" || len(e.ID) > 200 || len(e.Text) > 16000 || len(e.Quote) > 64000 || strings.TrimSpace(e.Text) == "" || e.Type == "" || e.By == "" || e.Trust == "" || !slices.Contains([]string{"active", "superseded", "wrong"}, string(e.Status)) {
 		return errors.New("invalid ledger entry")
 	}
 	if !slices.Contains([]string{"system", "assistant", "any"}, e.Scope.Executor) || e.Scope.Executor == "any" && !e.Scope.Personal {
 		return errors.New("invalid entry scope")
 	}
-	if e.Supersedes == e.ID {
+	if e.Supersedes == string(e.ID) {
 		return errors.New("an entry cannot supersede itself")
 	}
 	// An owner's write on an extension's app screen names that screen (Source.UI) in place of a message or file.

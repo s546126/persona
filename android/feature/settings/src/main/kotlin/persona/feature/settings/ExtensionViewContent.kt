@@ -35,6 +35,7 @@ import persona.core.contracts.api.ExtensionViewPush
 import persona.core.contracts.api.ExtensionViewSection
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PhIcons
+import persona.core.domain.views.AssistantOpenTarget
 import kotlinx.coroutines.launch
 
 // Draws an extension's View (docs/extensions/extensions.md "Declarative UI" "UI slots") with this app's design system: each kind of item as
@@ -88,7 +89,8 @@ internal class ExtensionViewHandle(
  */
 @Composable
 internal fun rememberExtensionView(model: ExtensionViewModel, appLink: (String) -> Boolean = { false },
-                                   onPush: (ExtensionViewPush) -> Unit = {}, onPop: () -> Unit = {}): ExtensionViewHandle {
+                                   onPush: (ExtensionViewPush) -> Unit = {}, onPop: () -> Unit = {},
+                                   onOpenTarget: ((AssistantOpenTarget) -> Unit)? = null): ExtensionViewHandle {
     val scope = rememberCoroutineScope()
     val feedback = LocalAppFeedback.current
     val uri = LocalUriHandler.current
@@ -103,10 +105,12 @@ internal fun rememberExtensionView(model: ExtensionViewModel, appLink: (String) 
     val routes by rememberUpdatedState(appLink)
     val push by rememberUpdatedState(onPush)
     val pop by rememberUpdatedState(onPop)
+    val openTarget by rememberUpdatedState(onOpenTarget)
     val open: (String) -> Unit = { url -> if (!routes(url) && ExtensionViewText.isHttps(url)) { val _ = runCatching { uri.openUri(url) } } }
     fun show(outcome: ExtensionActionOutcome) {
         outcome.toast?.let { feedback?.notice(it) }
         outcome.error?.let { feedback?.notice(it.text(res)) }
+        outcome.openTarget?.let { target -> openTarget?.invoke(target) }
         outcome.openUrl?.let(open)
         outcome.push?.let(push)
         if (outcome.pop) pop()
@@ -321,7 +325,7 @@ internal fun GroupedItem(item: ExtensionViewItem, state: ExtensionViewState, han
 private fun ExtensionRow(item: ExtensionViewItem, state: ExtensionViewState, handle: ExtensionViewHandle) {
     val enabled = !state.busy
     val palette = PersonaTheme.palette
-    val action = item.action?.takeIf { it.id.isNotEmpty() || it.push != null }
+    val action = item.action?.takeIf { it.hasTarget() }
     val badge = item.badge?.takeIf { it.text.isNotBlank() }
     val control = item.drawnControl()
     val actions = ExtensionViewText.rowActions(item.actions)
@@ -441,7 +445,7 @@ internal fun StandaloneItem(item: ExtensionViewItem, state: ExtensionViewState, 
         "table" -> ItemPanel(top) { ExtensionTable(item, Modifier.padding(horizontal = rowPadding, vertical = Tokens.Space.m), local = handle.nativeLocal) }
         "empty" -> JEmptyState(item.title.orEmpty(), item.detail.orEmpty(), top, icon = item.icon?.takeIf { it.isNotBlank() }?.let(ExtensionIcons::of),
             iconHue = ExtensionViewText.hue(item.iconColor),
-            action = item.button?.takeIf { it.title.isNotBlank() && it.action.id.isNotEmpty() }?.let { b ->
+            action = item.button?.takeIf { it.title.isNotBlank() && it.action.hasTarget() }?.let { b ->
                 { JButton(b.title, { handle.press(item, b.action) }, kind = JButtonKind.Secondary, loading = state.acting == b.action.id,
                     enabled = !state.busy) }
             })

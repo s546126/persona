@@ -10,5 +10,7 @@
   "by_policy": "按你的规则：{name}",
   "refresh_failed": "现在读不到各个来源，列表没有更新。稍后再试。",
   "draft_no_model": "还没有能直接调用的模型来起草回复：在 设置 › 模型供应商 添加带 Key 的接入，再到 设置 › 模型配置 为这项选择它",
-  "reply_policy_blocked": "回复策略拦截了这条代拟回复，没有发送任何内容。"
+  "reply_policy_blocked": "回复策略拦截了这条代拟回复，没有发送任何内容。",
+  "scope_not_found": "这个收件箱视图已经不存在，改为显示全部。",
+  "scope_unavailable": "暂时无法加载这个收件箱视图。请重试，或改为显示全部。"
 }

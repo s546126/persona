@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // When push grading or an attention mode held a notify_user notice, the tool answer tells the model honestly that the
@@ -75,8 +76,8 @@ func TestNotifyUserDeliveredAnswersSent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out != "Notification sent." {
-		t.Fatalf("answer = %q, want the plain sent answer", out)
+	if want := i18n.T(s.lang(t.Context()), "assistant-notify.dispatched_notice"); out != want {
+		t.Fatalf("answer = %q, want dispatched answer %q", out, want)
 	}
 	if len(f.pushes) != 1 || f.pushes[0].Level != assistantwire.LevelP0 {
 		t.Fatalf("pushed = %+v, want the one explicit P0 push", f.pushes)

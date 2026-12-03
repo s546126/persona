@@ -16,6 +16,8 @@
     "DELETE /api/v1/modules/personal-todos/items/{id}/someday",
     "PUT /api/v1/modules/personal-todos/items/{id}/restored",
     "POST /api/v1/modules/personal-todos/items/{id}/delegate",
+    "GET /api/v1/modules/personal-todos/items/{id}/handoff",
+    "POST /api/v1/modules/personal-todos/items/{id}/handoff",
     "GET /api/v1/modules/personal-todos/calendar",
     "POST /api/v1/modules/personal-todos/import/reminders"
   ],

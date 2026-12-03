@@ -299,6 +299,13 @@ Only through the hub tunnel, no new externally exposed port:
   - Tests: three FIPS-197 standard vectors and byte-for-byte comparison with WebCrypto.
   - HTTPS or localhost uses the browser's implementation, without the substitute.
 - **View**: Cua Driver operates in the background without taking focus, so the view is the real desktop. Its agent cursor is a topmost window and visible.
+- **Embedded in the Android headset app** (PICO Space Pro, #21529): `toApp` also posts each message as a JSON string to
+  `window.personaScreenAndroid.postMessage` (an Android JavaScript interface takes strings only), beside the Apple apps'
+  `webkit.messageHandlers.screen`. `window.personaScreen` gains three methods for an app whose own keyboard cannot reach
+  the page: `focus()` (noVNC's `focus`), `sendKeys(keysyms)` and `pressKey(keysym, modifiers)` (modifiers down in order,
+  the key, modifiers up in reverse). Both key methods do nothing while the page is View Only. The app sends keysyms only,
+  never text (`ScreenKeysyms` on Android, the same rule as `keysymsOf`), and treats a page without `sendKeys` as an older
+  hub ("Update the hub to type from the headset"). Tests: `screen.test.ts`, `ScreenView.keys.test.tsx`.
 
 #### Connection stats on the web (#6558)
 

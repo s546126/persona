@@ -34,8 +34,10 @@ type CodexScreen struct {
 	Approval *CodexApprovalDialog
 	Question *CodexQuestionDialog
 	// Queued are the messages waiting to go in once the running step ends ("↳ …" under the input preview).
-	Queued  []string
-	Working bool // the active turn or compaction indicator near the composer
+	Queued     []string
+	Working    bool // the active turn or compaction indicator near the composer
+	Compacting bool // the terminal is compacting context
+	AsyncReady bool // the native queued-question footer offers Shift+Left
 }
 
 // CodexApprovalDialog is "Would you like to …?" with the command, edits or permissions it is about and its options.
@@ -211,10 +213,13 @@ func ReadCodex(screen string) CodexScreen {
 		}
 	}
 	if strings.Contains(last, "main prompt") {
-		return CodexScreen{View: CodexAsyncPane}
+		return CodexScreen{View: CodexAsyncPane, Question: codexAsyncQuestion(plain), Compacting: strings.Contains(strings.Join(plain, "\n"), "Compacting context")}
 	}
 	if i := codexBox(plain); i >= 0 {
 		s := CodexScreen{View: CodexComposer, Draft: codexDraft(raw, plain, i, colorless(screen))}
+		s.Compacting = strings.Contains(strings.Join(plain[max(0, i-30):i], "\n"), "Compacting context")
+		footer := strings.Join(plain[max(0, i-5):i], "\n")
+		s.AsyncReady = strings.Contains(footer, "? 1 question") && (strings.Contains(footer, "⇧← to answer") || strings.Contains(footer, "shift+← to answer"))
 		for _, l := range plain[max(0, i-30):] {
 			t := strings.TrimSpace(l)
 			if strings.HasPrefix(t, "• ") && (strings.Contains(t, "esc to interrupt") ||
@@ -569,4 +574,57 @@ func CodexDialogHead(screen string) string {
 		return ""
 	}
 	return strings.TrimSpace(lines[i])
+}
+
+// codexAsyncQuestion only accepts the native single-question choice pane. Unknown
+// layouts and multiple questions remain on the idle fallback. The final Other
+// row is the native inline answer editor.
+func codexAsyncQuestion(plain []string) *CodexQuestionDialog {
+	// Narrow terminal panes wrap the native footer across several rows. Accept
+	// only the known complete footer, never an editor or arbitrary trailing text.
+	footerStart := -1
+	for i := len(plain) - 1; i >= max(0, len(plain)-4); i-- {
+		if strings.HasPrefix(strings.TrimSpace(plain[i]), "enter submit") {
+			footerStart = i
+			break
+		}
+	}
+	if footerStart < 0 {
+		return nil
+	}
+	footer := strings.Join(strings.Fields(strings.Join(plain[footerStart:], " ")), " ")
+	switch footer {
+	case "enter submit ⌃] skip ⇧→ main prompt", "enter submit ^] skip shift+→ main prompt",
+		"enter submit ⌃] skip shift+→ main prompt", "enter submit ^] skip ⇧→ main prompt":
+	default:
+		return nil
+	}
+
+	top := -1
+	for i := len(plain) - 2; i >= 0; i-- {
+		if strings.TrimSpace(plain[i]) == "• Queued follow-up inputs" {
+			top = i + 1
+			break
+		}
+	}
+	if top < 0 {
+		return nil
+	}
+	k := top
+	var rows []string
+	for ; k < len(plain) && !codexOptionRE.MatchString(plain[k]); k++ {
+		if t := strings.TrimSpace(plain[k]); t != "" {
+			rows = append(rows, t)
+		}
+	}
+	opts, end := codexOptions(plain, k, false)
+	if len(rows) == 0 || len(opts) == 0 || end > footerStart {
+		return nil
+	}
+	for _, row := range plain[end:footerStart] {
+		if strings.TrimSpace(row) != "" {
+			return nil
+		}
+	}
+	return &CodexQuestionDialog{Index: 1, Total: 1, Question: joinWrapped(rows), Options: opts}
 }

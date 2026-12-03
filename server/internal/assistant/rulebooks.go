@@ -161,7 +161,7 @@ func (s *Service) rulebookEntries(ctx context.Context, slug string, personal boo
 
 // rulebookActive says whether e is one of the rulebook's active rules at now: active in the ledger and not expired.
 func rulebookActive(e proto.AssistantEntry, now time.Time) bool {
-	return e.Status == "active" && (e.ExpiresAt == nil || now.Before(*e.ExpiresAt))
+	return e.Status == "active" && (e.ExpiresAt.IsZero() || now.Before(e.ExpiresAt))
 }
 
 // RenderRulebook renders cfg's entries at now, deterministically: the active rules by group in cfg.Groups' order (the
@@ -216,11 +216,11 @@ func RenderRulebook(cfg assistantwire.RulebookConfig, entries []proto.AssistantE
 			heading = g
 		}
 		fmt.Fprintf(&b, "- %s\n", oneLine(cmp.Or(strings.TrimSpace(e.Rule.CompactText), e.Text)))
-		if e.ExpiresAt != nil && e.ExpiresAt.Sub(now) <= rulebookExpiringSoon {
-			out.ExpiringSoon = append(out.ExpiringSoon, e.ID)
+		if !e.ExpiresAt.IsZero() && e.ExpiresAt.Sub(now) <= rulebookExpiringSoon {
+			out.ExpiringSoon = append(out.ExpiringSoon, string(e.ID))
 		}
 		if e.Rule.ReviewBy != "" && e.Rule.ReviewBy <= today {
-			out.ReviewDue = append(out.ReviewDue, e.ID)
+			out.ReviewDue = append(out.ReviewDue, string(e.ID))
 		}
 	}
 	out.ActiveMarkdown = b.String()

@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 func (s *Service) toolTaskGates(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
@@ -69,13 +70,12 @@ func (s *Service) toolTaskLinks(ctx context.Context, machine, self string, args 
 	if err != nil {
 		return "", err
 	}
-	st, ok := s.taskLinkStore()
-	if !ok {
-		return "", errTodosUnavailable
-	}
 	switch in.Action {
 	case "list":
-		links, err := listTaskLinkRecords(ctx, st, task.ID)
+		if isOutwardReader(ctx) {
+			return "", i18n.Err("http-status.forbidden")
+		}
+		links, err := s.listTaskLinks(ctx, task.ID)
 		return taskToolJSON(assistantwire.TaskLinksReply{Links: links}, err)
 	case "add", "update", "remove":
 	default:
@@ -85,11 +85,11 @@ func (s *Service) toolTaskLinks(ctx context.Context, machine, self string, args 
 		return todoNotAllowed(outcome, err)
 	}
 	if in.Action == "remove" {
-		err := s.deleteTaskLink(ctx, st, task.ID, string(in.Link.ID))
+		err := s.deleteTaskLink(ctx, task.ID, string(in.Link.ID))
 		return taskToolJSON(assistantwire.TaskWriteOK{OK: true}, err)
 	}
-	link, err := s.saveTaskLink(ctx, st, task.ID, in.Link, in.Action == "add")
-	return taskToolJSON(assistantwire.TaskLinkReply{Link: taskLinkRecord(link)}, err)
+	link, err := s.saveTaskLink(ctx, task.ID, in.Link, in.Action == "add")
+	return taskToolJSON(assistantwire.TaskLinkReply{Link: link}, err)
 }
 
 func (s *Service) toolTaskDecisions(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {

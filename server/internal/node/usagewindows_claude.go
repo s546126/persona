@@ -82,17 +82,17 @@ type claudeUsageProbe struct {
 
 // usageWindowClaudeDirs lists existing Claude Code config directories to poll, deduplicated by real path.
 func (n *Node) usageWindowClaudeDirs() []string {
+	deadline := time.Now().Add(n.dirProbes.listBudget())
 	seen := map[string]bool{}
 	var out []string
 	for _, dir := range n.claudeConfigDirs() {
 		if dir == "" {
 			continue
 		}
-		info, err := os.Stat(dir)
-		if err != nil || !info.IsDir() {
-			continue // starting Claude here would create an unused config directory
+		real, ok := n.dirReadable(dir, deadline)
+		if !ok {
+			continue // starting Claude here would create an unused config directory or stall on an unreadable mount
 		}
-		real := realPath(dir)
 		if seen[real] {
 			continue
 		}
@@ -241,21 +241,28 @@ func earliestWindowReset(wins []proto.UsageWindow) time.Time {
 	return earliest
 }
 
+var claudeActiveRealPath = realPath
+
 // claudeDirActiveSince reports whether Claude Code is currently running in real or modified its local activity files
 // (history.jsonl, sessions/, projects/) after since.
 func (n *Node) claudeDirActiveSince(dir, real string, since time.Time) bool {
 	if d := n.cdirs; d != nil {
 		d.mu.Lock()
+		var pidDirs []string
 		for _, pidDir := range d.byPID {
-			if pidDir == "" {
-				continue
-			}
-			if realPath(proto.ExpandHome(pidDir, n.home)) == real {
-				d.mu.Unlock()
-				return true
+			if pidDir != "" {
+				pidDirs = append(pidDirs, pidDir)
 			}
 		}
 		d.mu.Unlock()
+		for _, pidDir := range pidDirs {
+			if claudeActiveRealPath(proto.ExpandHome(pidDir, n.home)) == real {
+				return true
+			}
+		}
+	}
+	if _, ok := n.dirReadable(dir, time.Now().Add(n.dirProbes.listBudget())); !ok {
+		return false
 	}
 	if st, err := os.Stat(filepath.Join(dir, "history.jsonl")); err == nil && st.ModTime().After(since) {
 		return true

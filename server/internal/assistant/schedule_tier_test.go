@@ -214,7 +214,14 @@ func TestRoutineWithoutTierUnchanged(t *testing.T) {
 func TestScheduleRoutineToolTakesTier(t *testing.T) {
 	s, _ := routineTierFixture(t)
 	ctx := context.Background()
+	attestScheduleOwner(t, s, "server", "main")
 	tool := func(args string) error {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(args), &m); err == nil {
+			m["user_requested"] = true
+			b, _ := json.Marshal(m)
+			args = string(b)
+		}
 		_, err := s.runTool(ctx, "server", "main", "schedule_routine", json.RawMessage(args))
 		return err
 	}
@@ -345,7 +352,10 @@ func TestFollowupReschedulesWithTier(t *testing.T) {
 		t.Fatalf("refused reschedule changed the task: %+v", got)
 	}
 	for _, tier := range []string{"core", ""} {
-		if err := update(tier); err != nil {
+		if _, err := withConsentApproved(t, s, func() (string, error) {
+			raw, _ := json.Marshal(map[string]string{"at": "30m", "title": task.Title, "prompt": task.Prompt, "tier": tier})
+			return s.runTool(ctx, "server", "previous", "schedule_followup", raw)
+		}); err != nil {
 			t.Fatal(err)
 		}
 		if got, _ := taskByID(s, task.ID); got.Tier != tier || !got.Enabled {

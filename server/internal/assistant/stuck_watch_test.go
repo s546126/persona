@@ -157,11 +157,20 @@ func TestPassingStartFailureExhaustsRetriesThenWakesTheSupervisor(t *testing.T) 
 	if r := s.startAutoRetriesOf(context.Background(), todo.ID); r == nil || r.Count != 3 {
 		t.Fatalf("recorded retries = %+v", r)
 	}
+	// The failed event records its wake off the start's goroutine; the watch shares it once it is in the ledger
+	// (noteFailedStartWake). Wait for it, or the watch can be first and take the one wake itself.
+	var detail string
+	waitFor(t, "the failed start's wake in the stuck ledger", func() bool {
+		s.readStuckLedger(context.Background(), func(doc *stuckLedger) {
+			if inc := doc.Incidents[todo.ID]; inc != nil {
+				detail = inc.Detail
+			}
+		})
+		return detail != ""
+	})
 	if woke := s.stuckWatch(context.Background(), time.Now(), nil); len(woke) != 0 {
 		t.Fatalf("failure already notified, duplicate watch wake = %+v", woke)
 	}
-	var detail string
-	s.readStuckLedger(context.Background(), func(doc *stuckLedger) { detail = doc.Incidents[todo.ID].Detail })
 	if !strings.Contains(detail, "retried the start automatically 3 time(s)") {
 		t.Fatalf("missing retry history: %s", detail)
 	}

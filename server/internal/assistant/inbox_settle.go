@@ -32,6 +32,8 @@ import (
 const (
 	SettledReplied = "replied" // the owner answered in the source
 	SettledOver    = "over"    // the other side closed it, or someone else answered
+	// settledCommitted: the owner took on more work; the item stays open and is offered a to-do (#21483).
+	settledCommitted = "committed"
 )
 
 const (
@@ -125,7 +127,8 @@ func settleCandidate(it *InboxItem) bool {
 }
 
 // settleInbox looks, in the background, at up to settlePerPass open "Needs you" events not looked at for settleEvery,
-// the longest unasked first, and files those handled elsewhere. One pass at a time.
+// the longest unasked first, and files those handled elsewhere: an event of a grouping connector by reading its
+// conversation, an item whose connector reported the user's reply or reaction by judging that. One pass at a time.
 func (s *Service) settleInbox(ctx context.Context) {
 	b := &s.inbox
 	if !b.settling.TryLock() {
@@ -143,14 +146,14 @@ func (s *Service) settleInbox(ctx context.Context) {
 	}
 	b.settlePass = now
 	for id := range b.settleAsked { // what is no longer a candidate is forgotten (asked again if it becomes one)
-		if it := b.items[id]; it == nil || !settleCandidate(it) {
+		if it := b.items[id]; it == nil || !settleCandidate(it) && !ownerResponseCandidate(it) {
 			delete(b.settleAsked, id)
 			delete(b.settleSeen, id)
 		}
 	}
 	var todo []*InboxItem
 	for _, it := range b.items {
-		if settleCandidate(it) && now.Sub(b.settleAsked[it.ID]) >= settleEvery {
+		if (settleCandidate(it) || ownerResponseCandidate(it)) && now.Sub(b.settleAsked[it.ID]) >= settleEvery {
 			todo = append(todo, it)
 		}
 	}
@@ -174,7 +177,14 @@ func (s *Service) settleInbox(ctx context.Context) {
 		defer b.settling.Unlock()
 		var filed []*inboxWrite
 		for _, it := range todo {
-			if w := s.settleOne(ctx, it); w != nil {
+			b.mu.Lock()
+			evidence := ownerResponseCandidate(it)
+			b.mu.Unlock()
+			judge := s.settleOne
+			if evidence { // the connector reported the user's reply or reaction: judge that (inbox_owner_response.go)
+				judge = s.judgeOwnerResponse
+			}
+			if w := judge(ctx, it); w != nil {
 				filed = append(filed, w)
 			}
 		}
@@ -231,20 +241,21 @@ func (s *Service) settleOne(ctx context.Context, it *InboxItem) *inboxWrite {
 		return nil
 	}
 	msgs := settleMessages(res.Result)
-	how, at, newest := settleVerdict(snap, msgs)
-	why := ""
-	if how == "" && newest != "" && newest != asked { // the model already said "open" to exactly these
-		allowed, visibilityErr = s.inboxVisibilityModelAllowed(ctx, it)
-		if visibilityErr != nil || !allowed {
-			return nil
-		}
-		var answered bool
-		how, why, at, answered = s.askSettled(ctx, snap, msgs)
-		if answered { // a failed call is asked again next time
-			b.mu.Lock()
-			b.settleSeen[it.ID] = newest
-			b.mu.Unlock()
-		}
+	_, _, newest := settleVerdict(snap, msgs)
+	// The owner's own message after the event used to file it without a model; what it says decides now (#21483): an
+	// answer files it, "I'll send it tomorrow" leaves it open with a to-do offered.
+	if newest == "" || newest == asked { // nothing after the event, or the model already said "open" to exactly these
+		return nil
+	}
+	allowed, visibilityErr = s.inboxVisibilityModelAllowed(ctx, it)
+	if visibilityErr != nil || !allowed {
+		return nil
+	}
+	how, why, todo, at, answered := s.askSettled(ctx, snap, msgs)
+	if answered { // a failed call is asked again next time
+		b.mu.Lock()
+		b.settleSeen[it.ID] = newest
+		b.mu.Unlock()
 	}
 	if how == "" {
 		return nil
@@ -255,7 +266,11 @@ func (s *Service) settleOne(ctx context.Context, it *InboxItem) *inboxWrite {
 		return nil
 	}
 	w := beginWrite(it)
-	b.settleItem(it, how, why, at, newest, time.Now())
+	if how == settledCommitted {
+		b.offerFollowUpTodo(it, cmpText(todo, it.Summary), time.Now())
+	} else {
+		b.settleItem(it, how, why, at, newest, time.Now())
+	}
 	b.settle(w)
 	return w
 }
@@ -321,7 +336,8 @@ func settleVerdict(snap settleSnapshot, msgs []settleMsg) (how, at, newest strin
 // when it is not; at is the position the verdict rests on (the owner's first later message for a reply, else the
 // newest later one); answered is false when the model could not be asked or said nothing usable. A "replied" with no
 // message of the owner's after the event is taken as "over": the chain never says the owner replied when they didn't.
-func (s *Service) askSettled(ctx context.Context, snap settleSnapshot, msgs []settleMsg) (how, why, at string, answered bool) {
+// A "committed" (the owner took on more work) comes back as how settledCommitted, with todo the follow-up to offer.
+func (s *Service) askSettled(ctx context.Context, snap settleSnapshot, msgs []settleMsg) (how, why, todo, at string, answered bool) {
 	floor := settleFloor(snap)
 	var later []prompts.InboxSettledLine
 	mine := ""
@@ -340,28 +356,46 @@ func (s *Service) askSettled(ctx context.Context, snap settleSnapshot, msgs []se
 		}
 	}
 	if len(later) == 0 {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
+	v, ok := s.askSettledVerdict(ctx, snap.title, snap.summary, snap.context, later)
+	if !ok {
+		return "", "", "", "", false
+	}
+	switch {
+	case v.state == SettledReplied && mine != "":
+		return SettledReplied, v.why, "", mine, true
+	case v.state == SettledReplied || v.state == SettledOver:
+		return SettledOver, v.why, "", at, true
+	case v.state == settledCommitted && mine != "":
+		return settledCommitted, v.why, v.todo, mine, true
+	}
+	return "", "", "", "", true // open, or a commitment nobody but the owner could make
+}
+
+// settledVerdict is the settle model's answer: state replied, over, committed or open; why its short reason; todo
+// the follow-up a committed owner took on.
+type settledVerdict struct{ state, why, todo string }
+
+// askSettledVerdict asks the triage model (prompts/inbox/settled.md) about an event and what came after it. ok is
+// false when the model could not be asked or answered no known state.
+func (s *Service) askSettledVerdict(ctx context.Context, title, summary, context string, later []prompts.InboxSettledLine) (settledVerdict, bool) {
 	hello := s.hello(ctx)
 	system := prompts.RenderInboxSettled(prompts.InboxSettled{Language: answerLanguage(hello.Locale), Owner: hello.Owner})
-	input := prompts.RenderInboxSettledInput(prompts.InboxSettledInput{Language: answerLanguage(hello.Locale), Title: snap.title, Summary: snap.summary,
-		Context: snap.context, Later: later})
+	input := prompts.RenderInboxSettledInput(prompts.InboxSettledInput{Language: answerLanguage(hello.Locale), Title: title, Summary: summary,
+		Context: context, Later: later})
 	var out struct {
 		State  string `json:"state"`
 		Reason string `json:"reason"`
+		Todo   string `json:"todo"`
 	}
 	if err := s.inboxModelJSON(ctx, purposeTriage, system, input, 0, &out); err != nil {
-		s.logf("inbox: asking whether %s is over: %v", snap.anchor, err)
-		return "", "", "", false
+		s.logf("inbox: asking whether %q is over: %v", clip(title, 40), err)
+		return settledVerdict{}, false
 	}
-	why = clip(oneLine(out.Reason), 30)
-	switch {
-	case out.State == SettledReplied && mine != "":
-		return SettledReplied, why, mine, true
-	case out.State == SettledReplied || out.State == SettledOver:
-		return SettledOver, why, at, true
-	case out.State == "open":
-		return "", "", "", true
+	switch out.State {
+	case SettledReplied, SettledOver, settledCommitted, "open":
+		return settledVerdict{state: out.State, why: clip(oneLine(out.Reason), 30), todo: clip(oneLine(out.Todo), 200)}, true
 	}
-	return "", "", "", false
+	return settledVerdict{}, false
 }

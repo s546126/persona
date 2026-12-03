@@ -21,7 +21,7 @@ import (
 
 // ---- recording ----
 
-var individualQuotaReset = lazyre.New(`(?i)\bindividual quota reached\b[^\n]*?\bresets in ([0-9]+(?:\.[0-9]+)?h(?:[0-9]+m)?|[0-9]+m(?:[0-9]+s)?|[0-9]+s)\b`)
+var individualQuotaReset = lazyre.New(`(?i)\bresets in ([0-9]+(?:\.[0-9]+)?h(?:[0-9]+m)?|[0-9]+m(?:[0-9]+s)?|[0-9]+s)\b`)
 
 var usageLimitModel = lazyre.New(`(?i)\b(opus|sonnet|haiku) limit\b`)
 
@@ -237,6 +237,7 @@ func (s *Service) recordHealth(ctx context.Context, machine, launcher string, r 
 			b.rev++
 			rec.rev, out.rev = b.rev, b.rev
 			s.healthSaveLocked(ctx)
+			b.wakeForRecovery()
 		}
 		b.mu.Unlock()
 		if changed && out.agyQuota() {
@@ -298,6 +299,14 @@ func (s *Service) recordHealth(ctx context.Context, machine, launcher string, r 
 		// The check runs in the login shell, where the launcher works; the terminal is what cannot run it. Only a
 		// start says otherwise (#1642): a session already running says nothing of a new terminal tab.
 		return keep(false)
+	}
+	if !transientHealthKind(kind) && len(rec.transientMisses) > 0 {
+		if target.multiProto && target.protocol != "" {
+			rec.transientMisses = maps.Clone(rec.transientMisses)
+			delete(rec.transientMisses, launcher)
+		} else {
+			rec.transientMisses = nil
+		}
 	}
 	rec.CheckedAt, rec.Source, rec.Millis, rec.QuotaScope = at, r.source, r.millis, r.scope
 	if limited && old.CheckedAt.After(at) {
@@ -401,11 +410,22 @@ func (s *Service) recordHealth(ctx context.Context, machine, launcher string, r 
 	rec.rev = b.rev
 	out := *rec
 	s.healthSaveLocked(ctx)
+	if transientHealthKind(kind) || kind == errKindUsageLimit {
+		b.wakeForRecovery()
+	}
 	b.mu.Unlock()
 	if before != out.State || out.agyQuota() {
 		s.healthChanged(ctx, out, before)
 	}
 	return out
+}
+
+// wakeForRecovery signals a changed deadline without blocking the health book (b.mu held).
+func (b *healthBook) wakeForRecovery() {
+	select {
+	case b.wake <- struct{}{}:
+	default:
+	}
 }
 
 // setHealthState moves launcher on machine to state ("": it stays; why: the blocked reason) and keeps fixed as its
@@ -577,20 +597,36 @@ func (s *Service) forgetLauncherFailures(ctx context.Context, launcher string) {
 	}
 }
 
+// usageLimitResetText reads an absolute reset, or a quota line's duration from the turn's own timestamp.
+func usageLimitResetText(text string, at time.Time) (time.Time, bool) {
+	if reset, ok := transcript.UsageLimitReset(text, at); ok {
+		return reset, true
+	}
+	// Only a recognized usage-limit error may carry a relative "resets in …": the classifier accepts both the CLI's
+	// quota line and non-CLI quota wording such as "Individual quota reached". Ordinary text that happens to say
+	// "resets in" is not a limit and stays unread.
+	if classifyLauncherError(text) != errKindUsageLimit {
+		return time.Time{}, false
+	}
+	m := individualQuotaReset.FindStringSubmatch(text)
+	if len(m) < 2 || at.IsZero() {
+		return time.Time{}, false
+	}
+	duration, err := time.ParseDuration(strings.ToLower(m[1]))
+	if err != nil {
+		return time.Time{}, false
+	}
+	return at.Add(duration).UTC(), true
+}
+
 // limitResetOf is when the usage limit r failed on resets, as r's source knew it or as its words say (at: when it
 // was recorded); nil when unknown or further off than healthLimitMax.
 func limitResetOf(r healthResult, at time.Time) *time.Time {
-	reset := time.Time{}
+	reset, ok := usageLimitResetText(r.err, at)
 	if r.resetsAt != nil {
-		reset = *r.resetsAt
-	} else if t, ok := transcript.UsageLimitReset(r.err, at); ok {
-		reset = t
-	} else if m := individualQuotaReset.FindStringSubmatch(r.err); len(m) > 1 {
-		if duration, err := time.ParseDuration(strings.ToLower(m[1])); err == nil {
-			reset = at.Add(duration)
-		}
+		reset, ok = *r.resetsAt, true
 	}
-	if reset.IsZero() || reset.Sub(at) > healthLimitMax {
+	if !ok || reset.IsZero() || reset.Sub(at) > healthLimitMax {
 		return nil
 	}
 	reset = reset.UTC()

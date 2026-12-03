@@ -155,6 +155,9 @@ var errNoOffer = errors.New("no direction is offered for this conversation: make
 // knowledge-base project), or a new project named newProject, or none; title, when given, names it unless the owner
 // named it already. The record says by "user"; leader.changed follows (directionsSync).
 func (s *Service) makeDirection(ctx context.Context, id, project, newProject, title string) (*leaderView, error) {
+	if err := s.repairDirectionLeaders(ctx); err != nil {
+		return nil, err
+	}
 	cfg := s.settings(ctx)
 	if id == cfg.Main {
 		return nil, errors.New("the main conversation supervises already: a direction is a side conversation")
@@ -184,6 +187,9 @@ func (s *Service) makeDirection(ctx context.Context, id, project, newProject, ti
 	// a direction that exists.
 	if !already {
 		if _, err := s.updateSettings(context.WithoutCancel(ctx), func(v *Settings) error {
+			if err := s.checkDirectionsAvailable(ctx, []string{id}); err != nil {
+				return err
+			}
 			before := slices.Clone(v.Leaders)
 			if !slices.Contains(v.Leaders, id) {
 				if len(v.Leaders) >= leadersMost {
@@ -275,6 +281,13 @@ func (s *Service) endDirection(ctx context.Context, id string) (bool, error) {
 	}); err != nil {
 		return false, err
 	}
+	s.finishEndedDirection(context.WithoutCancel(ctx), id)
+	s.settingsChanged(ctx)
+	s.directionsSoon()
+	return true, nil
+}
+
+func (s *Service) finishEndedDirection(ctx context.Context, id string) {
 	b := &s.directions
 	b.mu.Lock()
 	if s.directionsLocked(ctx) {
@@ -284,10 +297,7 @@ func (s *Service) endDirection(ctx context.Context, id string) (bool, error) {
 		}
 	}
 	b.mu.Unlock()
-	s.handBackDirectionTasks(context.WithoutCancel(ctx), id) // the owner's tap is done: a closed request stops nothing
-	s.settingsChanged(ctx)
-	s.directionsSoon()
-	return true, nil
+	s.handBackDirectionTasks(ctx, id)
 }
 
 // handBackDirectionTasks gives the main conversation the open tasks of id, a direction that just ended (Unpin, or an

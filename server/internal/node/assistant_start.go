@@ -254,7 +254,13 @@ func (n *Node) claudeAssistantMCPAndToolsFor(id, cwd string, legacyMCP bool, too
 	var allow, deny []string
 	builtins := assistantBuiltinTools
 	inbox := toolSet == "" && n.assistantOrigin(id) == originInbox
-	if toolSet == "" {
+	// A side chat (assistant_aside.go) mounts only Persona's server, which the manager narrows to the side's read
+	// tools, and gets only the read-only built-ins and the shell.
+	aside := toolSet == "" && n.assistantOrigin(id) == originAside
+	if aside {
+		env["PERSONA_TOOL_SET"] = asideToolSet
+		builtins = assistantAsideBuiltinTools
+	} else if toolSet == "" {
 		if inbox {
 			builtins = assistantInboxBuiltinTools
 		}
@@ -275,7 +281,7 @@ func (n *Node) claudeAssistantMCPAndToolsFor(id, cwd string, legacyMCP bool, too
 	}
 	allow = append(allow, healthReportRules(cwd)...) // healthdeny.go
 	toolFlags := []string{"--mcp-config", string(mcp), "--allowedTools", strings.Join(append([]string{n.assistantTools(legacyMCP)}, allow...), ","), "--tools", builtins}
-	if toolSet != "" {
+	if toolSet != "" || aside {
 		toolFlags = append(toolFlags, "--strict-mcp-config")
 	}
 	// One --disallowedTools with a word per rule (it takes several, up to the next flag): a path may hold a comma.
@@ -480,7 +486,14 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	// Claude Code's own rule that keeps tool search off there, so a gateway gets false (every tool up front), and a
 	// start that cannot tell where its requests go gets nothing: Claude Code decides, as before #7371. A value the
 	// node inherited never reaches claude.
+	procOrigin := execution.Origin
+	if procOrigin == "" && !execution.OriginKnown && id != "" {
+		procOrigin = n.assistantOrigin(id)
+	}
 	startEnv := []string{"PERSONA_ASSISTANT=1"}
+	if procOrigin == originInbox {
+		startEnv = append(startEnv, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
+	}
 	if toolSearch.env != "" {
 		startEnv = append(startEnv, toolSearchEnv+"="+toolSearch.env)
 	}
@@ -614,7 +627,7 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	// receive its ACK before the user's first input, just as for live changes.
 	p := &assistantProc{runner: runner, cacheProxy: cacheProxy, id: id, agent: "claude", launcher: launcher, cwd: cwd, cmd: cmd, stdin: stdin, exited: make(chan struct{}), exitDone: make(chan struct{}), ready: make(chan struct{}),
 		stderrDone: make(chan struct{}), born: time.Now(), lastActive: time.Now(), mode: startMode, canBypass: startMode == proto.ModeBypass, model: processExecution, fingerprint: n.executionFingerprint(launcher, processExecution), procKey: n.processKey(launcher, processExecution),
-		instructions: instructions, noAskSkills: noAskSkills, noAsk: noAsk, personaMCPOnly: !legacyMCP, categories: categories, guest: guest, origin: execution.Origin, compactIdleAt: compaction.idle(), declaredWindow: compaction.declared(),
+		instructions: instructions, noAskSkills: noAskSkills, noAsk: noAsk, personaMCPOnly: !legacyMCP, categories: categories, guest: guest, origin: procOrigin, compactIdleAt: compaction.idle(), declaredWindow: compaction.declared(),
 		round: round.anchor != "" && !round.rewind, requireInit: round.anchor != "", toolSet: round.toolSet, toolSearch: toolSearch, endpoint: compaction.endpoint, tui: tui, tuiNote: tuiNote,
 		pidStart: assistantPIDStart(cmd)}
 	startedCacheProxy = true

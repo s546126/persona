@@ -38,6 +38,9 @@ The desktop app opens it in its own window beside the Assistant window, so follo
 
 - **Out of scope, it does not exist**: page paths fall through to the normal web app (like any nonexistent path), and API paths fall through to the app's API (401 without a token, 404 with one),
   so the responses are identical to a hub that never had an admin console; a scanner cannot tell that one exists.
+  A client that links into the admin console first asks the open `GET /api/v1/admin/state` from the same origin (the web's
+  `useAdminReachable`, #21792): only when it answers with the admin state does it show the link; otherwise it says to open the
+  admin console on the hub machine or from a network the scope allows, instead of leading to the web client's "page not found".
 - **Same subnet**: private addresses (RFC 1918, ULA, link-local) within the address prefixes of each of the hub's network interfaces; IPv6 global addresses only count with a prefix of /64 or longer and not on a VPN interface
   (same as [network.md](network.md) ("Source classification"): a phone at home on global IPv6 counts as home too). The interface list refreshes every 30 seconds.
   Another private subnet (another floor or VLAN of the company network) does not count; to let it in, add it to `security.trusted_cidrs` or use `cidrs`.

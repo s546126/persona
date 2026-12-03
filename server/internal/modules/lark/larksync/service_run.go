@@ -482,6 +482,16 @@ func (s *Service) runHeld(ctx context.Context, key, mode string, rt *bindingRunt
 			}
 		}
 	}
+	if mode == larksyncwire.ModeFull {
+		if updated := s.prepareExternalLinksBackfill(runCtx, store, binding, runCursors); updated != "" {
+			remediatedQueue = updated
+			runCursors = maps.Clone(runCursors)
+			if runCursors == nil {
+				runCursors = map[string]string{}
+			}
+			runCursors[larksyncwire.PendingLinksCursor] = updated
+		}
+	}
 	rawToken, handed := s.tokenFunc(key)
 	token := func(tctx context.Context) (string, error) {
 		if rt.isRevoked(runGen) {
@@ -545,6 +555,7 @@ func (s *Service) runHeld(ctx context.Context, key, mode string, rt *bindingRunt
 		}
 		if commitErr == nil {
 			s.logUnreadable(key, res)
+			s.logSearchOutcome(key, moved, res.Errors)
 			committedLinksBackfillVer = linksBackfillVer
 			if rt.isRevoked(runGen) {
 				return errNoBinding
@@ -1253,6 +1264,131 @@ func (s *Service) logUnreadable(key string, res larksyncwire.Result) {
 	if docs > 0 {
 		s.host.Logf("lark sync: %s: %d documents kept without their content (each one's reason is in the knowledge base)", key, docs)
 	}
+}
+
+// logSearchOutcome makes zero-hit and failed docs_search / minutes_search passes visible in the hub's log alongside
+// their cursor telemetry and ResourceError health updates.
+func (s *Service) logSearchOutcome(key string, moved map[string]string, errs []larksyncwire.ResourceError) {
+	for _, e := range errs {
+		if e.Resource == larksyncwire.ResDocSearch || e.Resource == larksyncwire.ResMinuteSearch {
+			s.host.Logf("lark sync: %s: %s failed (%s): %s", key, e.Resource, e.Kind, e.Detail)
+		}
+	}
+	if raw := strings.TrimSpace(moved[larksyncwire.ResDocSearch]); raw != "" {
+		var prog docSearchProgress
+		if err := json.Unmarshal([]byte(raw), &prog); err == nil && prog.Done && prog.LastHits == 0 {
+			s.host.Logf("lark sync: %s: %s completed with 0 hits (windows=%d, zero_runs=%d)", key, larksyncwire.ResDocSearch, prog.WindowsChecked, prog.ZeroRuns)
+		}
+	}
+	if raw := strings.TrimSpace(moved[larksyncwire.ResMinuteSearch]); raw != "" {
+		var prog minuteSearchProgress
+		if err := json.Unmarshal([]byte(raw), &prog); err == nil && prog.Done && prog.LastHits == 0 {
+			s.host.Logf("lark sync: %s: %s completed with 0 hits (windows=%d, zero_runs=%d)", key, larksyncwire.ResMinuteSearch, prog.WindowsChecked, prog.ZeroRuns)
+		}
+	}
+}
+
+// externalKBLinkLimit caps how many bodyless KB items one run inspects for external Feishu/Lark link backfill.
+const externalKBLinkLimit = 1000
+
+// prepareExternalLinksBackfill reads link-only Feishu/Lark document, wiki, and minutes stubs recorded in the knowledge
+// base by other connectors (when Host supports BodylessKBItems) and merges any missing ones into PendingLinksCursor so
+// docs_standard bindings (which do not read IM) and full_with_im bindings alike backfill their bodies cleanly.
+func (s *Service) prepareExternalLinksBackfill(
+	ctx context.Context,
+	store larksyncwire.Store,
+	binding larksyncwire.Binding,
+	cursors map[string]string,
+) string {
+	reader, ok := s.host.(interface {
+		BodylessKBItems(ctx context.Context, excludeSource string, limit int) ([]kbwire.Item, error)
+	})
+	if !ok {
+		return ""
+	}
+	kbItems, err := reader.BodylessKBItems(ctx, larksyncwire.ConnectorID, externalKBLinkLimit)
+	if err != nil {
+		s.host.Logf("lark sync: %s: external KB link scan: %v", binding.Key, err)
+		return ""
+	}
+	if len(kbItems) == 0 {
+		return ""
+	}
+	var keys []string
+	keySeen := map[string]bool{}
+	hasWiki := false
+	for _, it := range kbItems {
+		objType, tok, ok := docLinkFromURL(it.URL)
+		if !ok || tok == "" {
+			continue
+		}
+		if objType == "wiki" {
+			hasWiki = true
+		}
+		k := larksyncwire.KeyDoc + tok
+		if objType == "minutes" {
+			k = larksyncwire.KeyMinute + tok
+		}
+		if !keySeen[k] {
+			keySeen[k] = true
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	haveBody := map[string]bool{}
+	for start := 0; start < len(keys); start += 100 {
+		end := min(start+100, len(keys))
+		got, err := store.LarkSyncIndex(ctx, keys[start:end])
+		if err != nil {
+			s.host.Logf("lark sync: %s: external KB link index: %v", binding.Key, err)
+			return ""
+		}
+		for k, rec := range got {
+			if rec.BodyHash != "" {
+				haveBody[k] = true
+			}
+		}
+	}
+	aliasHasBody := map[string]bool{}
+	if hasWiki {
+		var docAfter int64
+		for {
+			rows, err := store.LarkSyncOutboxAfter(ctx, larksyncwire.OutboxDoc, docAfter, 100)
+			if err != nil {
+				s.host.Logf("lark sync: %s: external KB link doc outbox: %v", binding.Key, err)
+				return ""
+			}
+			for _, row := range rows {
+				docAfter = row.Seq
+				var it kbwire.Item
+				if err := json.Unmarshal(row.Payload, &it); err != nil {
+					continue
+				}
+				if it.BodyHash == "" && strings.TrimSpace(it.Content) == "" {
+					continue
+				}
+				for _, al := range it.Aliases {
+					if al != "" {
+						aliasHasBody[al] = true
+					}
+				}
+			}
+			if len(rows) < 100 {
+				break
+			}
+		}
+	}
+	existing := ""
+	if cursors != nil {
+		existing = cursors[larksyncwire.PendingLinksCursor]
+	}
+	updated, added := mergeExternalKBLinks(existing, kbItems, haveBody, aliasHasBody, s.clock())
+	if added == 0 {
+		return ""
+	}
+	return updated
 }
 
 // movedCursors are the cursors of res to save: none of a resource that failed (the reader should not have

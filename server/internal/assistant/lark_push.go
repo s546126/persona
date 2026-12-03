@@ -23,6 +23,10 @@ func (s *Service) feishuPushKeyed(ctx context.Context, machine, session, title, 
 }
 
 func (s *Service) feishuPushTold(ctx context.Context, machine, session, title, body, key string, r *copyReport) error {
+	return s.feishuPushToldFor(ctx, "", machine, session, title, body, key, r)
+}
+
+func (s *Service) feishuPushToldFor(ctx context.Context, notifID, machine, session, title, body, key string, r *copyReport) error {
 	if s.larkAbsent() {
 		r.skipped(channel.Feishu)
 		return nil
@@ -36,6 +40,7 @@ func (s *Service) feishuPushTold(ctx context.Context, machine, session, title, b
 		},
 		Delivered: func() {
 			s.markPushed(channel.Feishu, machine, session)
+			s.markNotificationFeishuCopied(notifID)
 			r.went(channel.Feishu, nil)
 		},
 	}

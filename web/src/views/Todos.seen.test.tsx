@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// #5707: Got it on a Just finished row files the to-do under Done at once (before the hub answers), the hub keeps the mark
+// #5707: Got it on a Just finished row files the to-do under Check and close at once (before the hub answers), still open
+// and never under Done, since nobody closed it (#19378); the hub keeps the mark
 // (PUT …/seen) and the toast's Undo takes it off (DELETE). Opening a Just finished to-do and leaving it counts as seeing
 // it, without a word. A hub without `todo_seen` gets neither. Unfinished to-dos start open, above Just finished. Got it
 // sits at the end of the row's status line, not on a line of its own, and its press never opens the to-do (#6578). The
@@ -88,7 +89,7 @@ describe("seen to-dos (#5707)", () => {
     expect(section("other")?.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("Got it files the row under Done at once, the hub keeps it, and Undo puts it back", async () => {
+  it("Got it files the row under Check and close at once, open, the hub keeps it, and Undo puts it back", async () => {
     await render(["todo_seen"]);
     const gotIt = section("just_done")!.querySelector<HTMLButtonElement>("[data-testid=todo-seen]")!;
     expect(gotIt.textContent).toBe(t("todos.seen"));
@@ -103,9 +104,13 @@ describe("seen to-dos (#5707)", () => {
     const beforeClick = said();
     await act(async () => gotIt.click());
     expect(said()).toBe(beforeClick);
-    // moved before the hub's answer is in
+    // moved before the hub's answer is in: open, in Check and close, and not in Done
     expect(section("just_done")).toBeNull();
-    expect(section("done")?.getAttribute("data-todos")).toBe("1");
+    expect(section("check")?.getAttribute("data-todos")).toBe("1");
+    expect(section("check")?.querySelector("[data-testid=todo-triage-row][data-id=notes]")).not.toBeNull();
+    expect(section("done")).toBeNull();
+    // the header still counts it open, with the other open to-do, and nothing done
+    expect(host.querySelector("[data-testid=todos-summary]")?.textContent).toBe(t("todos.summary_triage", { open: 2, parked: 0, shelved: 0, done: 0, cancelled: 0 }));
     await act(async () => release());
     await flush();
     expect(seenCalls("PUT")).toHaveLength(1);
@@ -141,7 +146,7 @@ describe("seen to-dos (#5707)", () => {
     expect(location.search).toBe("");
     await act(async () => gotIt.click());
     expect(location.search).toBe("");
-    expect(section("done")?.getAttribute("data-todos")).toBe("1");
+    expect(section("check")?.getAttribute("data-todos")).toBe("1");
     // the row under it does open a to-do on a click
     await act(async () => section("other")!.querySelector<HTMLElement>("[data-id=nas] [data-testid=todo-row-open]")!.click());
     expect(location.search).toBe("?id=nas");
@@ -201,7 +206,7 @@ describe("seen to-dos (#5707)", () => {
     const supervised = { ...notes, supervision: { supervisor: "main", state: "pending_review" } } as Todo;
     await render(["todo_seen"], "notes", [supervised, nas]);
     expect(section("just_done")?.querySelector("[data-id=notes]")).not.toBeNull();
-    // Got it would promise "Moved to Done", but Seen is not acceptance (#5732).
+    // Got it would promise "Moved to Check and close", but Seen is not acceptance (#5732).
     expect(section("just_done")?.querySelector("[data-testid=todo-seen]")).toBeNull();
     await act(async () => root.render(<><TodosView /><Toasts /></>));
     await flush();

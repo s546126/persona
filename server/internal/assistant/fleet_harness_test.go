@@ -386,6 +386,20 @@ type fleetMem struct {
 	resolvedInsertStarted chan struct{}
 	resolvedOutcomeErr    error
 	deadlineErr           error
+	preparedRows          map[string]*memPreparedApproval
+}
+
+type memPreparedApproval struct {
+	interactionID    string
+	createdAt        time.Time
+	expiresAt        time.Time
+	family           string
+	toolName         string
+	machineID        string
+	sessionID        string
+	idempotencyToken string
+	state            string
+	envelope         []byte
 }
 
 func newFleetMem() *fleetMem {
@@ -437,6 +451,107 @@ func (m *fleetMem) UpdateInteractionDeadline(_ context.Context, id string, creat
 		}
 	}
 	return errors.New("interaction deadline was not recorded")
+}
+
+func (m *fleetMem) SavePreparedApproval(_ context.Context, interactionID string, createdAt, expiresAt time.Time, family, toolName, machineID, sessionID, idempotencyToken string, envelope []byte) error {
+	m.fmu.Lock()
+	defer m.fmu.Unlock()
+	if m.preparedRows == nil {
+		m.preparedRows = map[string]*memPreparedApproval{}
+	}
+	if old, ok := m.preparedRows[interactionID]; ok {
+		if old.state == db.PreparedApprovalPending || old.state == db.PreparedApprovalExecuting || !createdAt.After(old.createdAt) {
+			return errors.New("prepared approval already active")
+		}
+	}
+	for _, row := range m.preparedRows {
+		if row.idempotencyToken == idempotencyToken && row.interactionID != interactionID {
+			return errors.New("duplicate idempotency token")
+		}
+	}
+	m.preparedRows[interactionID] = &memPreparedApproval{
+		interactionID:    interactionID,
+		createdAt:        createdAt.UTC(),
+		expiresAt:        expiresAt.UTC(),
+		family:           family,
+		toolName:         toolName,
+		machineID:        machineID,
+		sessionID:        sessionID,
+		idempotencyToken: idempotencyToken,
+		state:            db.PreparedApprovalPending,
+		envelope:         append([]byte(nil), envelope...),
+	}
+	return nil
+}
+
+func (m *fleetMem) UpdatePreparedApprovalExpiry(_ context.Context, interactionID string, createdAt, expiresAt time.Time, envelope []byte) error {
+	m.fmu.Lock()
+	defer m.fmu.Unlock()
+	row := m.preparedRows[interactionID]
+	if row == nil || !row.createdAt.Equal(createdAt.UTC()) || row.state != db.PreparedApprovalPending {
+		return errors.New("prepared approval not pending")
+	}
+	row.expiresAt = expiresAt.UTC()
+	if len(envelope) > 0 {
+		row.envelope = append([]byte(nil), envelope...)
+	}
+	return nil
+}
+
+func (m *fleetMem) GetPreparedApproval(_ context.Context, interactionID string) (string, time.Time, time.Time, []byte, bool, error) {
+	m.fmu.Lock()
+	defer m.fmu.Unlock()
+	row := m.preparedRows[interactionID]
+	if row == nil {
+		return "", time.Time{}, time.Time{}, nil, false, nil
+	}
+	return row.state, row.createdAt, row.expiresAt, append([]byte(nil), row.envelope...), true, nil
+}
+
+func (m *fleetMem) ClaimPreparedApprovalExecution(_ context.Context, interactionID string, createdAt, now time.Time) (bool, string, error) {
+	m.fmu.Lock()
+	defer m.fmu.Unlock()
+	row := m.preparedRows[interactionID]
+	if row == nil || !row.createdAt.Equal(createdAt.UTC()) {
+		return false, "", nil
+	}
+	if row.state == db.PreparedApprovalPending && row.expiresAt.After(now.UTC()) {
+		row.state = db.PreparedApprovalExecuting
+		return true, row.state, nil
+	}
+	return false, row.state, nil
+}
+
+func (m *fleetMem) FinishPreparedApproval(_ context.Context, interactionID string, createdAt time.Time, state string) error {
+	m.fmu.Lock()
+	defer m.fmu.Unlock()
+	row := m.preparedRows[interactionID]
+	if row == nil || !row.createdAt.Equal(createdAt.UTC()) {
+		return nil
+	}
+	if row.state == db.PreparedApprovalPending || row.state == db.PreparedApprovalExecuting {
+		row.state = state
+	}
+	return nil
+}
+
+func (m *fleetMem) ScanPreparedApprovalsByState(_ context.Context, state string, visit func(interactionID string, createdAt, expiresAt time.Time, envelope []byte) error) error {
+	m.fmu.Lock()
+	var matched []*memPreparedApproval
+	for _, row := range m.preparedRows {
+		if row.state == state {
+			cp := *row
+			cp.envelope = append([]byte(nil), row.envelope...)
+			matched = append(matched, &cp)
+		}
+	}
+	m.fmu.Unlock()
+	for _, row := range matched {
+		if err := visit(row.interactionID, row.createdAt, row.expiresAt, row.envelope); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (m *fleetMem) InsertResolvedInteraction(ctx context.Context, ix proto.Interaction, res *proto.Resolution) error {
@@ -767,7 +882,7 @@ func (ft *fleetTest) lastList(machine string) []proto.Session {
 	list := ft.toldOf(assistantwire.EventFleetSessions)
 	for i := len(list) - 1; i >= 0; i-- {
 		var p assistantwire.FleetSessions
-		if json.Unmarshal(list[i], &p) == nil && p.MachineID == machine {
+		if json.Unmarshal(list[i], &p) == nil && string(p.MachineID) == machine {
 			return p.Sessions
 		}
 	}

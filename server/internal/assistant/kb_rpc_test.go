@@ -72,6 +72,39 @@ func TestKBRPCReadsAndUpdates(t *testing.T) {
 	}
 }
 
+func TestKBRPCBodylessItems(t *testing.T) {
+	s := kbServiceOn(t, newFakeHub(), newKBStore(), t.TempDir(), nil)
+	e := kbEng(t, s)
+	t1 := time.Date(2026, 2, 1, 10, 0, 0, 0, time.UTC)
+	t2 := t1.Add(time.Hour)
+	for _, it := range []*kb.Item{
+		{Kind: kb.KindDoc, ID: "untitled-stub", Source: "lark", URL: "https://tenant.feishu.cn/docx/doxStub", At: t2},
+		{Kind: kb.KindMeeting, ID: "min-stub", Source: "extchat", Title: "Weekly", URL: "https://tenant.feishu.cn/minutes/obcnStub", At: t1},
+		{Kind: kb.KindDoc, ID: "has-body", Source: "lark", Title: "Filled", URL: "https://tenant.feishu.cn/docx/doxFilled", Content: "body", At: t2},
+		{Kind: kb.KindDoc, ID: "own-source", Source: "larksync", URL: "https://tenant.feishu.cn/docx/doxOwn", At: t2},
+		{Kind: kb.KindDoc, ID: "no-url", Source: "lark", Title: "Local", At: t2},
+	} {
+		if err := e.Store.PutItem(it); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, ok, err := s.kbRequest(context.Background(), assistantwire.MethodKBBodylessItems,
+		json.RawMessage(`{"kinds":["docs","meetings"],"exclude_source":"larksync","limit":10}`))
+	if !ok || err != nil {
+		t.Fatalf("kb.bodyless_items: handled=%v err=%v", ok, err)
+	}
+	res, ok := out.(assistantwire.KBBodylessItemsResult)
+	if !ok {
+		t.Fatalf("unexpected type %T", out)
+	}
+	if len(res.Items) != 2 {
+		t.Fatalf("items = %+v, want 2 bodyless external items", res.Items)
+	}
+	if res.Items[0].ID != "untitled-stub" || res.Items[1].ID != "min-stub" {
+		t.Fatalf("order/ids = %+v, want untitled-stub then min-stub", res.Items)
+	}
+}
+
 func TestKBRPCPeopleListSkipsIgnoredBeforePaging(t *testing.T) {
 	s := kbServiceOn(t, newFakeHub(), newKBStore(), t.TempDir(), nil)
 	e := kbEng(t, s)

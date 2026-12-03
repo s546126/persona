@@ -924,4 +924,69 @@ struct TurnTests {
         #expect(s.lastPromptID == nil)
         #expect(s.latestIndexedInputID == nil)
     }
+
+    @Test func lightweightTipResetKeepsVisibleItemsAndHasMoreWhileReloading() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let key = SessionKey(machineID: "test", sessionID: "tip-reset-\(UUID())")
+        let s = ChatStore(key: key, cacheFolder: folder)
+        var fold = item(4901, .fold)
+        fold.id = "fold:4901#0"
+        fold.fold = Fold(items: 98, tools: 4, thoughts: 1, until: nil, throughSeq: 4999, throughID: "4999#0")
+        let initial = [item(4900, .text, role: "user", text: "Latest prompt"), fold, item(5000, .text, text: "Latest reply")]
+        #expect(s.apply(initial, span: ItemSpan(history: "v1", from: nil, to: 5000), backlog: true, hasMore: true) == .none)
+        let resetsBefore = s.resets
+
+        // Lightweight tip-reset (from_seq > 0, empty items, new history) enters non-destructive reloadingHistory:
+        // visible items, hasMore, loadedOnce, covered, history, and resets stay intact until reload returns.
+        #expect(s.apply([], span: ItemSpan(history: "v2", from: 5000, to: 5000)) == .reload)
+        #expect(s.items.map(\.seq) == [4900, 4901, 5000])
+        #expect(s.hasMore)
+        #expect(s.loadedOnce)
+        #expect(s.covered == 5000)
+        #expect(s.history == "v1")
+        #expect(s.resets == resetsBefore)
+        #expect(s.isReloadingHistory)
+
+        // Last valid disk snapshot stays intact while reload is in flight.
+        s.flushCache()
+        await CacheWrites.drain()
+        #expect(ChatCache.load(key, in: folder)?.history == "v1")
+
+        // Duplicate tip-reset for the same pending history while reload is in flight does not reset or re-trigger reload.
+        #expect(s.apply([], span: ItemSpan(history: "v2", from: 5000, to: 5000)) == .none)
+        #expect(s.items.map(\.seq) == [4900, 4901, 5000])
+        #expect(s.hasMore)
+        #expect(s.isReloadingHistory)
+
+        // Authoritative folded latest page commits the new history cleanly.
+        let refreshed = [item(4900, .text, role: "user", text: "Latest prompt"), fold, item(5001, .text, text: "Updated reply")]
+        s.replace(with: refreshed, hasMore: true, span: ItemSpan(history: "v2", from: nil, to: 5001))
+        #expect(s.history == "v2")
+        #expect(!s.isReloadingHistory)
+        #expect(s.hasMore)
+        #expect(s.loadedOnce)
+        #expect(s.covered == 5001)
+        #expect(s.items.map(\.seq) == [4900, 4901, 5001])
+
+        // If a subsequent tip-reset reload fails and clears pending reload, visible items remain and the next push retries.
+        #expect(s.apply([], span: ItemSpan(history: "v3", from: 5001, to: 5001)) == .reload)
+        #expect(s.isReloadingHistory)
+        s.clearPendingReload()
+        #expect(!s.isReloadingHistory)
+        #expect(s.items.map(\.seq) == [4900, 4901, 5001])
+        #expect(s.hasMore)
+        #expect(s.apply([], span: ItemSpan(history: "v3", from: 5001, to: 5001)) == .reload)
+        #expect(s.isReloadingHistory)
+
+        // A third history arriving mid-reload re-targets cleanly without blanking the chat.
+        #expect(s.apply([], span: ItemSpan(history: "v4", from: 5002, to: 5002)) == .reload)
+        #expect(s.items.map(\.seq) == [4900, 4901, 5001])
+        #expect(s.apply([item(5002, .text, text: "V4 reply")], span: ItemSpan(history: "v4", from: nil, to: 5002), backlog: true, hasMore: true) == .none)
+        #expect(s.history == "v4")
+        #expect(!s.isReloadingHistory)
+        #expect(s.items.map(\.seq) == [5002])
+        s.stopCaching()
+        await CacheWrites.drain()
+    }
 }

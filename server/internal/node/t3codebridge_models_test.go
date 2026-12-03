@@ -71,6 +71,9 @@ func t3codeTestBridge(t *testing.T, f *fakeT3Code) *t3codeBridge {
 		t.Fatal(err)
 	}
 	b := newT3CodeBridge(m, nil, t.Logf)
+	if st, ok := t3codeServerOf(t3codeHome()); ok {
+		b.settings = st.settings // as runT3CodeBridge
+	}
 	projects, err := b.listProjects(context.Background())
 	if err != nil {
 		t.Fatal(err)

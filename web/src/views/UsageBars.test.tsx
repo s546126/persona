@@ -2576,6 +2576,218 @@ describe("UsagePanel in the right-hand SidePanel (#19348)", () => {
     expect(expandedTable.width).toBeGreaterThanOrEqual(660);
     expect(expandedTable.left).toBe(Math.round((1440 - expandedTable.width) / 2));
   });
+
+  it("wraps dense and compact pinned items without compressing rings, stretching trailing rows, or leaving dangling dividers (#21634)", () => {
+    const host = document.createElement("div");
+
+    // 1-2 items (!dense): stay single-row with vertical divider and truncatable names
+    const twoAccounts = [
+      account("cx-1", 85, 30, { provider: "codex", name: "Codex Pro" }),
+      account("cl-1", 60, 40, { provider: "claude", name: "Claude Max" }),
+    ];
+    host.innerHTML = renderToStaticMarkup(<UsageBars accounts={twoAccounts} now={NOW} />);
+    const twoBtn = host.querySelector<HTMLButtonElement>("[data-usage-bars] > button")!;
+    expect(twoBtn.classList.contains("flex-wrap")).toBe(false);
+    expect(twoBtn.querySelectorAll(".w-px.bg-line")).toHaveLength(1);
+    const twoItems = [...twoBtn.querySelectorAll<HTMLElement>("[data-usage-item]")];
+    expect(twoItems).toHaveLength(2);
+    for (const item of twoItems) {
+      expect(item.classList.contains("flex-1")).toBe(true);
+      expect(item.classList.contains("min-w-0")).toBe(true);
+      expect(item.classList.contains("overflow-hidden")).toBe(true);
+    }
+
+    // 3 collided same-provider seats (dense, !compact): wrap-capable, shrink-0 atomic items, no dividers, subtags stay clean
+    const collidedSeats = [
+      account("cx-p", 9, 9, { provider: "codex", name: "Codex Personal" }),
+      account("cx-t", 86, 86, { provider: "codex", name: "Codex Team" }),
+      account("cx-b", 97, 97, { provider: "codex", name: "Codex Backup" }),
+    ];
+    localStorage.setItem(PINNED_USAGE_ACCOUNTS_KEY, JSON.stringify(collidedSeats.map((s) => s.id)));
+    try {
+      host.innerHTML = renderToStaticMarkup(<UsageBars accounts={collidedSeats} now={NOW} />);
+      const denseBtn = host.querySelector<HTMLButtonElement>("[data-usage-bars] > button")!;
+      expect(denseBtn.classList.contains("flex-wrap")).toBe(true);
+      expect(denseBtn.classList.contains("justify-between")).toBe(false);
+      expect(denseBtn.classList.contains("gap-x-2")).toBe(true);
+      expect(denseBtn.classList.contains("gap-y-1")).toBe(true);
+      expect(denseBtn.querySelectorAll(".w-px.bg-line")).toHaveLength(0);
+      const denseItems = [...denseBtn.querySelectorAll<HTMLElement>('[data-usage-item="quota"]')];
+      expect(denseItems).toHaveLength(3);
+      for (const item of denseItems) {
+        expect(item.classList.contains("shrink-0")).toBe(true);
+        expect(item.classList.contains("max-w-full")).toBe(true);
+        expect(item.classList.contains("flex-1")).toBe(false);
+        expect(item.classList.contains("justify-center")).toBe(false);
+      }
+      const subtags = [...denseBtn.querySelectorAll<HTMLElement>("[data-usage-subtag]")];
+      expect(subtags).toHaveLength(3);
+      for (const tag of subtags) {
+        expect(tag.classList.contains("truncate")).toBe(true);
+        expect(tag.classList.contains("whitespace-nowrap")).toBe(true);
+      }
+
+      // 6 pinned items (5 quota rings + 1 prepaid balance, compact): all atomic items stay shrink-0 with whitespace-nowrap values
+      const agy: UsageAccount = {
+        id: "ag-1",
+        provider: "antigravity",
+        name: "Antigravity Pro",
+        sampled_at: iso(-12_000),
+        windows: [
+          { label: "5h", window_minutes: 300, used_percent: 0, resets_at: iso(3 * H), model: "Claude Models" },
+          { label: "7d", window_minutes: 10080, used_percent: 0, resets_at: iso(72 * H), model: "Gemini Models" },
+        ],
+      };
+      const sixAccounts: UsageAccount[] = [
+        account("cx-1", 97, 97, { provider: "codex", name: "Codex Alpha" }),
+        account("cl-1", 94, 94, { provider: "claude", name: "Claude Beta" }),
+        account("gm-1", 91, 91, { provider: "gemini", name: "Gemini Gamma" }),
+        agy,
+        balanceAccount("ds-1", "12.34"),
+      ];
+      localStorage.setItem(
+        PINNED_USAGE_ACCOUNTS_KEY,
+        JSON.stringify([
+          "cx-1",
+          "cl-1",
+          "gm-1",
+          usageWindowPinId(agy.id, agy.windows[0]),
+          usageWindowPinId(agy.id, agy.windows[1]),
+          "ds-1",
+        ]),
+      );
+      host.innerHTML = renderToStaticMarkup(<UsageBars accounts={sixAccounts} now={NOW} />);
+      const compactBtn = host.querySelector<HTMLButtonElement>("[data-usage-bars] > button")!;
+      expect(compactBtn.classList.contains("flex-wrap")).toBe(true);
+      expect(compactBtn.classList.contains("justify-between")).toBe(false);
+      expect(compactBtn.classList.contains("gap-x-2")).toBe(true);
+      expect(compactBtn.classList.contains("gap-y-1")).toBe(true);
+      expect(compactBtn.querySelectorAll(".w-px.bg-line")).toHaveLength(0);
+      expect(compactBtn.querySelectorAll('[data-usage-item="quota"]')).toHaveLength(5);
+      expect(compactBtn.querySelectorAll('[data-usage-item="balance"]')).toHaveLength(1);
+      for (const item of compactBtn.querySelectorAll<HTMLElement>("[data-usage-item]")) {
+        expect(item.classList.contains("shrink-0")).toBe(true);
+        expect(item.classList.contains("max-w-full")).toBe(true);
+        expect(item.classList.contains("flex-1")).toBe(false);
+        expect(item.classList.contains("justify-center")).toBe(false);
+        expect(item.lastElementChild?.classList.contains("whitespace-nowrap")).toBe(true);
+      }
+      expect(compactBtn.textContent).toContain("3%");
+      expect(compactBtn.textContent).toContain("6%");
+      expect(compactBtn.textContent).toContain("9%");
+      expect(compactBtn.textContent).toContain("100%");
+      expect(compactBtn.textContent).toContain("CNY 12.34");
+
+      // Extension notices paired with dense quota items take their own full wrapped row instead of being crushed beside rings
+      const noticeAccount: UsageAccount = {
+        id: "cool-1",
+        provider: "claude",
+        name: "Cooldown Seat",
+        sampled_at: iso(-12_000),
+        windows: [],
+        notice: "Cooldown · resumes in 30m",
+      };
+      localStorage.setItem(PINNED_USAGE_ACCOUNTS_KEY, JSON.stringify(["cx-1", "cl-1", "gm-1"]));
+      host.innerHTML = renderToStaticMarkup(<UsageBars accounts={[...sixAccounts.slice(0, 3), noticeAccount]} now={NOW} />);
+      const noticeEl = host.querySelector<HTMLElement>('[data-usage-notice-strip="cool-1"]')!;
+      expect(noticeEl.classList.contains("basis-full")).toBe(true);
+      expect(noticeEl.classList.contains("flex-1")).toBe(false);
+    } finally {
+      resetPinnedUsageAccounts();
+    }
+
+    // Unconnected fallback truncates trailing status gracefully on ultra-narrow widths
+    host.innerHTML = renderToStaticMarkup(
+      <UsageBars accounts={[]} unconnected={[{ id: "claude", title: "Claude Code", agent: "claude" }]} now={NOW} />,
+    );
+    const unconnectedBtn = host.querySelector<HTMLButtonElement>("[data-usage-bars] > button")!;
+    expect(unconnectedBtn.querySelector(".truncate.text-ink-3")).not.toBeNull();
+  });
+
+  it("re-anchors fitAnchor UsagePopover flush above multi-row triggers across live resize transitions (#21634)", async () => {
+    const css = readFileSync(join(__dirname, "usage-popover.css"), "utf8");
+    expect(css).toContain('.usage-popover[data-fit-anchor="true"][data-ready="true"]');
+
+    // Pure geometry: a 2-row wrapped trigger (height 52px at 240px sidebar) shifts bottom up cleanly with 8px gap
+    const wrapped = computeUsagePopoverLayout({
+      naturalHeight: 600,
+      viewportWidth: 1280,
+      viewportHeight: 820,
+      anchorRect: { left: 10, top: 760, right: 230, bottom: 812, width: 220 },
+      fitAnchor: true,
+      providerCount: 4,
+      viewMode: "cards",
+    });
+    expect(wrapped.cols).toBe(1);
+    expect(wrapped.left).toBe(10);
+    expect(wrapped.width).toBe(220);
+    expect(wrapped.bottom).toBe(68); // 820 - 760 + 8 -> 8px above trigger top
+    expect(wrapped.availH).toBe(736); // 760 - 8 - 16
+
+    // Live DOM ResizeObserver: trigger transitions from 2 rows (220x52) -> 1 row (380x30) -> 2 rows (220x52)
+    const origRO = globalThis.ResizeObserver;
+    const origIH = window.innerHeight;
+    const origIW = window.innerWidth;
+    let anchorCb: (() => void) | undefined;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 820 });
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        private cb: ResizeObserverCallback;
+        constructor(cb: ResizeObserverCallback) {
+          this.cb = cb;
+        }
+        observe(el: Element) {
+          if (el.tagName === "BUTTON") anchorCb = () => this.cb([], this as unknown as ResizeObserver);
+        }
+        disconnect() {}
+      },
+    );
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    let rect = { left: 10, top: 760, right: 230, bottom: 812, width: 220, height: 52, x: 10, y: 760, toJSON() {} };
+    try {
+      const accounts = [
+        account("cx-1", 97, 97, { provider: "codex", name: "Codex Alpha" }),
+        account("cl-1", 94, 94, { provider: "claude", name: "Claude Beta" }),
+        account("gm-1", 91, 91, { provider: "gemini", name: "Gemini Gamma" }),
+        balanceAccount("ds-1", "12.34"),
+      ];
+      localStorage.setItem(PINNED_USAGE_ACCOUNTS_KEY, JSON.stringify(accounts.map((a) => a.id)));
+      await act(async () => root.render(<UsageBars accounts={accounts} now={NOW} />));
+      const trigger = host.querySelector<HTMLButtonElement>("[data-usage-bars] > button")!;
+      vi.spyOn(trigger, "getBoundingClientRect").mockImplementation(() => rect as DOMRect);
+
+      await act(async () => trigger.click());
+      await vi.waitFor(() => expect(document.querySelector('[data-usage-popover="open"]')).not.toBeNull());
+      const popover = document.querySelector<HTMLElement>('[data-usage-popover="open"]')!;
+      expect(popover.style.bottom).toBe("68px");
+      expect(popover.style.width).toBe("220px");
+
+      // Widen sidebar so trigger unwraps to 1 row (380x30, top drops to 782)
+      rect = { left: 10, top: 782, right: 390, bottom: 812, width: 380, height: 30, x: 10, y: 782, toJSON() {} };
+      await act(async () => anchorCb?.());
+      expect(popover.style.bottom).toBe("46px"); // 820 - 782 + 8
+      expect(popover.style.width).toBe("380px");
+
+      // Narrow sidebar back so trigger wraps to 2 rows (220x52, top rises to 760)
+      rect = { left: 10, top: 760, right: 230, bottom: 812, width: 220, height: 52, x: 10, y: 760, toJSON() {} };
+      await act(async () => anchorCb?.());
+      expect(popover.style.bottom).toBe("68px");
+      expect(popover.style.width).toBe("220px");
+    } finally {
+      resetPinnedUsageAccounts();
+      await act(async () => root.unmount());
+      host.remove();
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: origIW });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: origIH });
+      if (origRO) vi.stubGlobal("ResizeObserver", origRO);
+      else Reflect.deleteProperty(globalThis, "ResizeObserver");
+    }
+  });
 });
 
 it("offers immediate AGY quota checks in subscription settings even without readings", () => {

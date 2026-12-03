@@ -1,10 +1,11 @@
 import Foundation
 import PersonaKit
 import Testing
+import UIKit
 @testable import Persona
 
 /// A reply's translation as it streams (#20662, `ReplyTranslationEntry`): the pieces joined, a stop that cancels on the
-/// hub, an older hub's whole translation, both ways to show it and what Copy copies.
+/// hub, an older hub's whole translation, both ways to show it, what Copy copies and what Select Text lays out (#21598).
 @MainActor
 struct ReplyTranslationTests {
     // MARK: The texts
@@ -248,6 +249,134 @@ struct ReplyTranslationTests {
         #expect(store.copied(text: "Another reply.") == "Another reply.")
     }
 
+    // MARK: Select Text (#21598)
+
+    /// Original and Translation: under each block the lines its slot shows (a heading's marked as such), the room of one
+    /// still to come while it runs, nothing for a kept block; a table cell's after a line break in the cell. Every piece
+    /// stays on its line of the original.
+    @Test func selectTextInBilingualHasEachTranslationUnderItsBlock() {
+        let text = ReplyTranslationText.joined(Fixture.selectable)
+        let heading = String(ReplyTranslationText.headingTranslationLine), line = String(ReplyTranslationText.translationLine)
+        #expect(text.hasPrefix("## Set up the release checklist [](persona-tr:1)\n\(heading)设置发布检查清单\n\nRun `npm run build`"))
+        #expect(text.contains("its steps. [](persona-tr:2)\n\(line)先运行 `npm run build`。\n\(line)然后照着做。\n\n- Check"))
+        #expect(text.contains("on the branch. [](persona-tr:3)\n\(line)确认分支上**所有测试**都通过。\n- Ask"))
+        #expect(text.contains("read the change. [](persona-tr:4)\n\(line)\n\n> Ship"), "the room of one still to come")
+        #expect(text.contains("the build is red. [](persona-tr:5)\n\n| Step<br>步骤 | Owner |"), "a kept block has nothing under it")
+        let marked = ReplyTranslationText.bilingualPieces(Fixture.blocks, suffix: Fixture.suffix)
+        #expect(Fixture.selectable.map(\.line) == marked.map(\.line))
+        // Settled, a block with nothing yet has no room either.
+        let settled = ReplyTranslationText.joined(ReplyTranslationText.selectableBilingual(Fixture.blocks, suffix: Fixture.suffix, running: false) {
+            Fixture.states[$0] ?? .init()
+        })
+        #expect(settled.contains("read the change. [](persona-tr:4)\n\n> Ship"))
+    }
+
+    /// Laid out for selecting (`ReplyText`), the words are those the chat draws: each block's translation on its own
+    /// lines under it, in the translation's size and ink (a heading's heavier), where its block's words start (an item's
+    /// past its marker, a quote's in its card), the block's mark the space it draws, copying as nothing.
+    @Test func selectTextLaysOutTheTranslationsAsTheChatDraws() throws {
+        let look = ReplyText.Look(.reply(quiet: false), traits: UITraitCollection(preferredContentSizeCategory: .large))
+        let s = ReplyText.attributed(ReplyTranslationText.joined(Fixture.selectable), look: look, width: 360)
+        let ns = s.string as NSString
+        #expect(s.string.hasPrefix("Set up the release checklist \n设置发布检查清单\n"))
+        #expect(!s.string.contains("persona-tr") && !s.string.contains(ReplyTranslationText.translationLine))
+        #expect(ReplyText.copyText(s).hasPrefix("Set up the release checklist\n设置发布检查清单\n\nRun npm run build first"))
+        #expect(ReplyText.copyText(s).contains("| Step<br>步骤 | Owner |"), "the table copies with its cells' translations")
+        func at(_ words: String) -> Int { ns.range(of: words).location }
+        let size = ReplyMetrics.points(Theme.Reply.translationSize, of: look.size)
+        let under = try #require(s.attribute(.font, at: at("然后照着做"), effectiveRange: nil) as? UIFont)
+        #expect(under.pointSize == size)
+        #expect(s.attribute(.foregroundColor, at: at("然后照着做"), effectiveRange: nil) as? UIColor == look.secondaryInk)
+        let headed = try #require(s.attribute(.font, at: at("设置发布检查清单"), effectiveRange: nil) as? UIFont)
+        let traits = headed.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any]
+        #expect(headed.pointSize == size && (traits?[.weight] as? CGFloat ?? 0) > UIFont.Weight.regular.rawValue)
+        func style(_ words: String) -> NSParagraphStyle? { s.attribute(.paragraphStyle, at: at(words), effectiveRange: nil) as? NSParagraphStyle }
+        // Theme.Space.xxs under its block, which keeps its own space under the translation.
+        #expect(style("Set up the release")?.paragraphSpacing == Theme.Space.xxs)
+        let item = try #require(style("Check that"))
+        let translated = try #require(style("确认分支上"))
+        #expect(translated.firstLineHeadIndent == item.headIndent && translated.headIndent == item.headIndent && item.headIndent > 0)
+        let quote = try #require(style("Ship on Thursday"))
+        #expect(quote.headIndent > 0)
+        // The room of the item's translation still to come: a line of its own, with no words.
+        let room = ns.range(of: "read the change. \n").upperBound
+        let placeholder = try #require(s.attribute(.paragraphStyle, at: room, effectiveRange: nil) as? NSParagraphStyle)
+        #expect(placeholder.minimumLineHeight > Theme.Reply.translationBarHeight)
+    }
+
+    /// A quote's translation is in its card: its lines are the quote's, which a folded quote hides past its fold.
+    @Test func selectTextKeepsAQuotesTranslationInItsCard() throws {
+        var states = Fixture.states
+        states["5"] = .init(text: "除非构建失败，否则周四发布。", ended: true)
+        let text = ReplyTranslationText.joined(ReplyTranslationText.selectableBilingual(Fixture.blocks, suffix: Fixture.suffix, running: false) {
+            states[$0] ?? .init()
+        })
+        let look = ReplyText.Look(.reply(quiet: false), traits: UITraitCollection(preferredContentSizeCategory: .large))
+        let s = ReplyText.attributed(text, look: look, width: 360)
+        let ns = s.string as NSString
+        let quote = try #require(s.attribute(.replyBlock, at: ns.range(of: "Ship on").location, effectiveRange: nil) as? ReplyBlock)
+        let under = try #require(s.attribute(.replyBlock, at: ns.range(of: "除非构建失败").location, effectiveRange: nil) as? ReplyBlock)
+        #expect(quote === under)
+        let style = s.attribute(.paragraphStyle, at: ns.range(of: "除非构建失败").location, effectiveRange: nil) as? NSParagraphStyle
+        let card = s.attribute(.paragraphStyle, at: ns.range(of: "Ship on").location, effectiveRange: nil) as? NSParagraphStyle
+        #expect(style?.headIndent == card?.headIndent && style?.tailIndent == card?.tailIndent)
+    }
+
+    /// What a reply's row lays out for Select Text follows what shows: Translation Only's translated reply, the
+    /// original with the lines under its blocks, nothing while the translation is hidden or of another reply.
+    @Test func selectTextFollowsWhatTheRowShows() throws {
+        let store = ReplyTranslations(observesApp: false)
+        let hub = TranslationHub(start: .success(Fixture.started))
+        let entry = ReplyTranslationEntry(text: Fixture.reply, target: ReplyTranslations.target, client: hub.client)
+        let row = store.row("chat/1")
+        #expect(row.shown(for: Fixture.reply) == nil)
+        entry.receiveForTesting([Fixture.started.events![0], .init(type: "end", id: "1", text: "设置发布检查清单"), .init(type: "done")], mode: .translation)
+        store.show(entry, row: "chat/1")
+        let shown = try #require(row.shown(for: Fixture.reply))
+        #expect(row.shown(for: "Another reply.") == nil)
+        let only = shown.selectable(parts: [])
+        #expect(only.text == ReplyTranslationText.joined(entry.translatedPieces()) && only.parts.isEmpty)
+        #expect(only.text.hasPrefix("## 设置发布检查清单\n\nRun `npm run build`"))
+        entry.setDisplayMode(.bilingual)
+        #expect(entry.selectable(parts: []).text.hasPrefix("## Set up the release checklist [](persona-tr:1)\n\(ReplyTranslationText.headingTranslationLine)设置发布检查清单"))
+        entry.hide()
+        #expect(row.shown(for: Fixture.reply) == nil)
+    }
+
+    /// A long answer drawn in parts: the text Select Text lays out puts each part's pieces after the part before, a
+    /// blank line apart, and says the line each starts on; a part with nothing to show yet starts past the last line.
+    @Test func selectTextOnALongAnswerStartsEachPartOnItsLine() throws {
+        let paragraphs = (1...100).map { "Paragraph number \($0) of a long reply." }
+        let text = paragraphs.joined(separator: "\n\n")
+        let blocks = paragraphs.enumerated().map { i, p in
+            ReplyTranslationBlock(id: String(i + 1), kind: "paragraph", prefix: i == 0 ? "" : "\n\n", source: p)
+        }
+        let parts = AnswerParts.split(text).map(\.line)
+        try #require(parts.count > 2)
+        let bilingual = ReplyTranslationText.selectableBilingual(blocks, suffix: "", running: false) { .init(text: "第\($0)段。", ended: true) }
+        let laid = ReplyTranslationText.selectable(bilingual, parts: parts)
+        let lines = laid.text.components(separatedBy: "\n")
+        #expect(laid.parts.count == parts.count && laid.parts.first == 0)
+        for (n, start) in laid.parts.enumerated() {
+            let first = ReplyTranslationText.part(bilingual, lines: parts[n]..<(n + 1 < parts.count ? parts[n + 1] : Int.max))
+            #expect(lines[start] == first.components(separatedBy: "\n")[0])
+        }
+        #expect(lines.contains("\(ReplyTranslationText.translationLine)第100段。"))
+        let look = ReplyText.Look(.reply(quiet: false), traits: UITraitCollection(preferredContentSizeCategory: .large))
+        let whole = ReplyText.attributed(laid.text, look: look, width: 360, parts: laid.parts)
+        func part(of words: String) -> Int? {
+            whole.attribute(.replyPart, at: (whole.string as NSString).range(of: words).location, effectiveRange: nil) as? Int
+        }
+        #expect(part(of: "第1段。") == 0 && part(of: "第100段。") == parts.count - 1)
+        // Translation Only still coming: the parts not reached yet are empty, past the last line.
+        let running = ReplyTranslationText.translatedPieces(blocks, suffix: "", running: true) { id in
+            Int(id)! <= 3 ? .init(text: "第\(id)段。", ended: true) : .init()
+        }
+        let growing = ReplyTranslationText.selectable(running, parts: parts)
+        #expect(growing.text == "第1段。\n\n第2段。\n\n第3段。")
+        #expect(growing.parts[0] == 0 && growing.parts.dropFirst().allSatisfy { $0 == 5 })
+    }
+
     // MARK: Helpers
 
     private func until(_ what: @MainActor () async -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
@@ -295,6 +424,21 @@ private enum Fixture {
     ]
 
     static let suffix = " |\n\n```sh\nnpm run build && npm test\n```\n"
+
+    /// What came for each block (Original and Translation): the heading's, a paragraph's on two lines, an item's, the
+    /// next item's nothing yet, the quote kept, a cell's.
+    static let states: [String: ReplyTranslationBlockState] = [
+        "1": .init(text: "设置发布检查清单", ended: true),
+        "2": .init(text: "先运行 `npm run build`。\n然后照着做。", ended: true),
+        "3": .init(text: "确认分支上**所有测试**都通过。", ended: true),
+        "5": .init(text: "", ended: true, kept: true),
+        "6": .init(text: "步骤", ended: true),
+    ]
+
+    /// Select Text's text for them while the translation runs.
+    static var selectable: [ReplyTranslationText.Piece] {
+        ReplyTranslationText.selectableBilingual(blocks, suffix: suffix, running: true) { states[$0] ?? .init() }
+    }
 
     static var started: ReplyTranslationAnswer {
         .init(id: "t1", events: [.init(type: "start", target: "zh-Hans", blocks: blocks, suffix: suffix)], next: 1)

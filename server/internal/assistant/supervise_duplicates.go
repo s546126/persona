@@ -14,8 +14,12 @@ import (
 // ---- duplicates ----
 
 // duplicateHints are the tasks going on and the agents at work that look like the same work as task t: a shared
-// issue / PR number, or the same machine and directory with a similar title, or a very similar title anywhere.
-func duplicateHints(t PlanTask, todos []Todo, sessions []proto.Session) []string {
+// issue / PR number, or the same machine and directory with a similar title, or a very similar title anywhere. A host
+// directory is no shared directory (isHost tells; nil judges without the machines' homes, hostDir).
+func duplicateHints(t PlanTask, todos []Todo, sessions []proto.Session, isHost func(machine, dir string) bool) []string {
+	if isHost == nil {
+		isHost = homelessHostDir
+	}
 	refs := issueRefs(t.Title + " " + t.Prompt)
 	var out []string
 	seen := map[string]bool{}
@@ -31,7 +35,7 @@ func duplicateHints(t PlanTask, todos []Todo, sessions []proto.Session) []string
 		}
 		sameDir := false
 		for _, a := range o.Agents {
-			if a.ReleasedAt == nil && a.DismissedAt == nil && a.MachineID == t.Machine && dirsOverlap(a.Cwd, t.Cwd) {
+			if a.ReleasedAt == nil && a.DismissedAt == nil && a.MachineID == t.Machine && sharedWorkDir(isHost, a.MachineID, a.Cwd, t.Machine, t.Cwd) {
 				sameDir = true
 			}
 		}
@@ -47,7 +51,7 @@ func duplicateHints(t PlanTask, todos []Todo, sessions []proto.Session) []string
 		}
 		title := cmp.Or(c.Title, c.LastText)
 		where := fmt.Sprintf("%s 上的 Agent「%s」（session_id=%s）", c.MachineID, clip(oneLine(title), 40), short(c.SessionID))
-		sameDir := c.MachineID == t.Machine && dirsOverlap(c.Cwd, t.Cwd)
+		sameDir := c.MachineID == t.Machine && sharedWorkDir(isHost, c.MachineID, c.Cwd, t.Machine, t.Cwd)
 		if shared := sharedRef(refs, issueRefs(c.Title+" "+c.LastText)); shared != "" {
 			add("agent:"+c.MachineID+"/"+c.SessionID, where+"也在做 "+shared)
 		} else if sim := titleSimilarity(t.Title, c.Title); sim >= 0.7 || sameDir && sim >= 0.4 {
@@ -152,13 +156,23 @@ type reuseHint struct {
 }
 
 // reuseHints lists, at most limit, active agents on still-open to-dos conversation self opened or supervises whose
-// working directory overlaps cwd. Hints never block: only the model can tell whether the new work is the same topic.
-func (s *Service) reuseHints(ctx context.Context, self, cwd string, limit int) []reuseHint {
+// working directory overlaps cwd on machine ("" while the machine is not known: any machine). The same path on another
+// machine is another directory, and a host directory on either side is no shared one (hostDir). Hints never block:
+// only the model can tell whether the new work is the same topic.
+func (s *Service) reuseHints(ctx context.Context, self, machine, cwd string, limit int) []reuseHint {
 	if self == "" || cwd == "" || limit <= 0 || s.ensureTodosLoaded(ctx) != nil {
 		return nil
 	}
+	isHost := s.hostDirs(ctx)
+	if isHost(machine, cwd) {
+		return nil
+	}
+	type candidate struct {
+		hint reuseHint
+		cwd  string
+	}
 	s.todos.mu.RLock()
-	var out []reuseHint
+	var candidates []candidate
 	seen := map[string]bool{}
 	for _, t := range s.todos.todos {
 		if t.DoneAt != nil || (t.Origin != self && (t.Supervision == nil || t.Supervision.Supervisor != self)) {
@@ -173,10 +187,21 @@ func (s *Service) reuseHints(ctx context.Context, self, cwd string, limit int) [
 				continue
 			}
 			seen[key] = true
-			out = append(out, reuseHint{todoID: t.ID, todoTitle: t.Title, machineID: a.MachineID, sessionID: a.SessionID})
+			candidates = append(candidates, candidate{
+				hint: reuseHint{todoID: t.ID, todoTitle: t.Title, machineID: a.MachineID, sessionID: a.SessionID},
+				cwd:  a.Cwd,
+			})
 		}
 	}
 	s.todos.mu.RUnlock()
+	// Machines and their homes are read outside the to-do lock.
+	var out []reuseHint
+	for _, c := range candidates {
+		if machine != "" && !s.samePlanScopeMachine(ctx, c.hint.machineID, machine) || isHost(c.hint.machineID, c.cwd) {
+			continue
+		}
+		out = append(out, c.hint)
+	}
 	return s.liveReuseHints(ctx, out, limit)
 }
 
@@ -264,7 +289,7 @@ func (s *Service) planReuseHints(ctx context.Context, self string, tasks []PlanT
 	var out []reuseHint
 	seen := map[string]bool{}
 	for _, t := range tasks {
-		for _, h := range s.reuseHints(ctx, self, t.Cwd, 4) {
+		for _, h := range s.reuseHints(ctx, self, t.Machine, t.Cwd, 4) {
 			key := h.machineID + "/" + h.sessionID
 			if seen[key] {
 				continue
@@ -297,7 +322,8 @@ func (s *Service) planDuplicates(ctx context.Context, tasks []PlanTask, reuseSpa
 		s.todos.mu.RUnlock()
 	}
 	var sessions []proto.Session
-	for _, d := range s.devices(ctx) {
+	devices := s.devices(ctx)
+	for _, d := range devices {
 		if !d.Reachable {
 			continue
 		}
@@ -316,6 +342,7 @@ func (s *Service) planDuplicates(ctx context.Context, tasks []PlanTask, reuseSpa
 		}
 	}
 	var b strings.Builder
+	isHost := hostDirsIn(devices)
 	for _, t := range tasks {
 		todos := open
 		if t.Continues != "" {
@@ -323,7 +350,7 @@ func (s *Service) planDuplicates(ctx context.Context, tasks []PlanTask, reuseSpa
 			// (#6427: two continuations of one stopped task).
 			todos = slices.DeleteFunc(slices.Clone(open), func(o Todo) bool { return o.ID == t.Continues })
 		}
-		hints := duplicateHints(t, todos, sessions)
+		hints := duplicateHints(t, todos, sessions, isHost)
 		if len(hints) == 0 {
 			continue
 		}
@@ -331,7 +358,7 @@ func (s *Service) planDuplicates(ctx context.Context, tasks []PlanTask, reuseSpa
 	}
 	reuse := ""
 	if reuseSpace != nil && todosLoaded {
-		reuse = s.idlePlanReuse(*reuseSpace, tasks, sessions)
+		reuse = s.idlePlanReuse(*reuseSpace, tasks, sessions, isHost)
 	}
 	if b.Len() == 0 {
 		return reuse

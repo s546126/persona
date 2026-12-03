@@ -335,12 +335,21 @@ FILTERS = {
     "image": ["Dockerfile", ".dockerignore", "deploy/docker/**", "server/**", "sdk/go/**", "web/**", "integrations/**", "schema/extension/**", "spec/fixtures/**", "scripts/ci/hub-image.sh", ".github/workflows/release.yml", ".github/workflows/hub-image.yml"],
 }
 SHARED = [".github/workflows/ci.yml", "scripts/ci/common.sh", "scripts/ci/run.py", "scripts/ci/paths.py", "scripts/ci/test_ci.py"]
+# Spec files holding repository governance metadata validated only by the scripts lane (never read by platform builds).
+SCRIPTS_ONLY_PATHS = ("spec/cross-client-tracking.yaml",)
 
 
 def select(paths, all_platforms=False):
     shared = all_platforms or any(fnmatch.fnmatchcase(path, pattern) for path in paths for pattern in SHARED)
-    selected = {platform: shared or any(fnmatch.fnmatchcase(path, pattern) for path in paths for pattern in patterns)
-                for platform, patterns in FILTERS.items()}
+    platform_paths = [path for path in paths if path not in SCRIPTS_ONLY_PATHS]
+    selected = {
+        platform: shared or any(
+            fnmatch.fnmatchcase(path, pattern)
+            for path in (paths if platform == "scripts" else platform_paths)
+            for pattern in patterns
+        )
+        for platform, patterns in FILTERS.items()
+    }
     if not selected["desktop"] and any(path.startswith("scripts/mock/") and path.endswith(".py") for path in paths):
         # The synthetic minimal repositories used by the Web planner have no mock registry and no desktop input.
         registry = ROOT / "scripts/mock/mock_domains.py"

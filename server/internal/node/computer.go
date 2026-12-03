@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -234,12 +235,18 @@ func computerCall(ctx context.Context, params json.RawMessage) (*proto.ComputerR
 		KeepAwake bool `json:"keep_awake"`
 		// The plugin's "Click sound": none, foreground or all (cua_extras.go).
 		ClickSound string `json:"click_sound"`
+		// Secrets are run_steps' fills, staged after the user approved them (computer_fill.go); a node without
+		// nodeproto.ComputerSecretFill is never sent them.
+		Secrets *proto.ComputerSecretFill `json:"secrets"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, err
 	}
 	if !computerTools[p.Tool] {
 		return nil, fmt.Errorf("computer.call: %q is not a tool the hub may call", p.Tool)
+	}
+	if p.Secrets != nil && (p.Tool != "run_steps" || p.Session == "") {
+		return nil, errors.New("computer.call: secrets go with run_steps under the conversation's session")
 	}
 	if p.KeepAwake {
 		awake.operated()
@@ -266,19 +273,62 @@ func computerCall(ctx context.Context, params json.RawMessage) (*proto.ComputerR
 	if _, ok := args["session"]; !ok && p.Session != "" {
 		args["session"] = p.Session
 	}
-	playClicks(p.ClickSound, p.Tool, args)
-	input, _ := json.Marshal(args)
-	if out, _ := cuaRun(ctx, bin, "status"); !cuaDaemonRunning(out) {
-		startCua(ctx, bin)
+	var res *proto.ComputerResult
+	var err error
+	if p.Secrets != nil {
+		res, err = computerFillCall(ctx, bin, p.Session, p.ClickSound, *p.Secrets, args)
+	} else {
+		playClicks(p.ClickSound, p.Tool, args)
+		if out, _ := cuaRun(ctx, bin, "status"); !cuaDaemonRunning(out) {
+			startCua(ctx, bin)
+		}
+		input, _ := json.Marshal(args)
+		res, err = cuaInvoke(ctx, bin, p.Tool, input)
+		if err != nil && nodeSessions[p.Session] && cuaEnded(err) {
+			start, _ := json.Marshal(map[string]any{"session": p.Session})
+			if _, serr := cuaInvoke(ctx, bin, "start_session", start); serr == nil {
+				res, err = cuaInvoke(ctx, bin, p.Tool, input)
+			}
+		}
 	}
-	res, err := cuaInvoke(ctx, bin, p.Tool, input)
-	if err != nil && nodeSessions[p.Session] && cuaEnded(err) {
-		start, _ := json.Marshal(map[string]any{"session": p.Session})
-		if _, serr := cuaInvoke(ctx, bin, "start_session", start); serr == nil {
-			res, err = cuaInvoke(ctx, bin, p.Tool, input)
+	if scrub := computerFillMemory.scrubber(p.Session); scrub != nil {
+		scrubComputer(scrub, res)
+		if err != nil {
+			err = errors.New(scrubText(scrub, err.Error()))
 		}
 	}
 	return res, err
+}
+
+// computerFillCall is run_steps with secrets (computer_fill.go): the values taken from their ticket, the steps checked
+// and run, a password only after its field proved to be a password field.
+func computerFillCall(ctx context.Context, bin, session, sound string, sec proto.ComputerSecretFill, args map[string]any) (*proto.ComputerResult, error) {
+	fill, err := startComputerFill(sec)
+	if err != nil {
+		return nil, err
+	}
+	defer fill.stop()
+	nonce, err := randomHex(8)
+	if err != nil {
+		return nil, err
+	}
+	fills, err := fill.steps(args, nonce, time.Now())
+	if err != nil {
+		return nil, errors.New("Nothing was filled: " + err.Error())
+	}
+	// hidden from here on, in this call's answer and the conversation's next ones, failures included, also as JSON
+	// writes them inside a string (Cua Driver's errors quote its input)
+	for _, v := range slices.Concat(fill.values, fill.used) {
+		computerFillMemory.remember(session, fillForms(v)...)
+	}
+	if out, _ := cuaRun(ctx, bin, "status"); !cuaDaemonRunning(out) {
+		startCua(ctx, bin)
+	}
+	playClicks(sound, "run_steps", args)
+	return fill.run(func(tool string, input []byte) (*proto.ComputerResult, error) {
+		return cuaInvoke(ctx, bin, tool, input)
+	},
+		args, nonce, fills)
 }
 
 // cuaEnded: Cua Driver refused a call because its session had ended.

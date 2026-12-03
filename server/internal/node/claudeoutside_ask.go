@@ -202,6 +202,9 @@ func (n *Node) outsideAskCard(c claudeProc) (proto.Interaction, bool) {
 	ix.SessionID, ix.Agent, ix.ToolName, ix.ToolUseID = id, "claude", askTool, call.ToolUseID
 	// No Skip: the inbox carries messages only, and any message to the session is taken as its answer.
 	ix.CanCancel = false
+	// Without a waiting hook or plugin response, the inbox can only abort the
+	// question. Keep the answer owned and explain the fallback before doing so.
+	ix.CanQueueAnswer, ix.CanInterruptAnswer = true, true
 	ix.Cwd = c.Cwd
 	ix.CreatedAt = call.TS.UTC()
 	if call.TS.IsZero() {

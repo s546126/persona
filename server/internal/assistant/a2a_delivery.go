@@ -778,7 +778,9 @@ func a2aNotStarted(why string) string {
 func (s *Service) a2aLaunched(ctx context.Context, st a2aStore, t *a2aTask, session proto.Session, failed bool, why string) error {
 	t.Launch.Pending = false
 	if failed {
-		t.Events[0].Delivery = a2aDiscarded
+		if len(t.Events) > 0 {
+			t.Events[0].Delivery = a2aDiscarded
+		}
 		t.append(a2aReturn(t, a2aEvent{ID: randomHex(16), Kind: "status", State: a2aFailed, Text: a2aNotStarted(why)}))
 	} else {
 		t.TargetSession = session.SessionID
@@ -787,7 +789,7 @@ func (s *Service) a2aLaunched(ctx context.Context, st a2aStore, t *a2aTask, sess
 		}
 		// The first prompt may still be queued. Observe its exact message
 		// before treating the child as running.
-		if t.Events[0].Delivery != a2aDelivered {
+		if len(t.Events) > 0 && t.Events[0].Delivery != a2aDelivered {
 			t.Events[0].Delivery = a2aUncertain
 		}
 	}
@@ -821,13 +823,32 @@ func a2aIdle(sess proto.Session) bool {
 	return !sess.Starting && len(sess.Queued) == 0 && (sess.Status == proto.StatusIdle || sess.Status == proto.StatusDone)
 }
 
+func a2aEventIndex(t *a2aTask, seq int) int {
+	if t == nil || seq <= 0 {
+		return -1
+	}
+	if idx := seq - 1; idx < len(t.Events) && t.Events[idx].Seq == seq {
+		return idx
+	}
+	for i := range t.Events {
+		if t.Events[i].Seq == seq {
+			return i
+		}
+	}
+	return -1
+}
+
 func (s *Service) a2aReceipt(ctx context.Context, st a2aStore, id string, seq int, receipt string, reasons ...string) error {
 	for range 5 {
 		t, err := decodeA2A(st.A2AGet(ctx, id))
 		if err != nil || t == nil {
 			return err
 		}
-		e := &t.Events[seq-1]
+		idx := a2aEventIndex(t, seq)
+		if idx < 0 {
+			return nil
+		}
+		e := &t.Events[idx]
 		if !a2aActiveDelivery(*e) || e.Delivery == receipt {
 			return nil
 		}
@@ -836,7 +857,7 @@ func (s *Service) a2aReceipt(ctx context.Context, st a2aStore, id string, seq in
 			e.DeliveryReason = reasons[0]
 		}
 		if receipt == a2aQueued {
-			if changed, err := s.a2aExpireDelivery(ctx, st, t, seq-1); changed || err != nil {
+			if changed, err := s.a2aExpireDelivery(ctx, st, t, idx); changed || err != nil {
 				if errors.Is(err, errA2AConflict) {
 					continue
 				}

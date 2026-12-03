@@ -1571,9 +1571,16 @@ data class Interaction(
     @SerialName("delegate") val delegate: Delegate? = null,
     /** True when the card has no interactive computer terminal or UI to hand back to; absent/false keeps "Leave to computer". */
     @SerialName("no_hand_back") val noHandBack: Boolean = false,
-    /** The authoritative interaction whose display-only copy this is; absent on the authoritative card. Last to keep positional callers source-compatible. */
+    /** The authoritative interaction whose display-only copy this is; absent on the authoritative card. */
     @SerialName("mirror_of") val mirrorOf: String? = null,
+    /** The hub sets this for terminal Codex questions whose answers can be queued. */
+    @SerialName("can_queue_answer") val canQueueAnswer: Boolean? = null,
+    /** The delivery state of the answer to this terminal Codex question. See [AnswerDelivery] (#18270). */
+    @SerialName("answer_delivery") val answerDelivery: String? = null,
 ) {
+    val answerDeliveryState: AnswerDelivery? get() = AnswerDelivery.entries.firstOrNull { it.wire == answerDelivery }
+    val answerLocked: Boolean get() = answerDeliveryState?.locksAnswer == true
+
     val sessionKey: SessionKey get() = SessionKey(machineId, sessionId)
     /** Aggregate surfaces count the authoritative request; conversation views still show both cards. */
     val isDisplayMirror: Boolean get() = !mirrorOf.isNullOrEmpty()

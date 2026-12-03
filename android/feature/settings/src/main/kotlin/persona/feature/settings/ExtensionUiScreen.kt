@@ -34,6 +34,7 @@ import persona.core.contracts.api.ExtensionViewPush
 import persona.core.navigation.ExtensionUiRoute
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PhIcons
+import persona.core.domain.views.AssistantOpenTarget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -121,6 +122,7 @@ fun ExtensionUiPage(extensions: ExtensionManagement?, extensionId: String, uiId:
                     onCompose: ((String, String?) -> Unit)? = null,
                     onSettings: ((String, String?) -> Unit)? = null,
                     onConversation: ((String, String) -> Unit)? = null,
+                    onOpenTask: ((String) -> Unit)? = null,
                     notificationActionToken: String? = null,
                     notificationIntent: Intent? = null,
                     notificationStore: ExtensionNotificationActionStore = ExtensionNotificationActionStore.shared,
@@ -194,12 +196,19 @@ fun ExtensionUiPage(extensions: ExtensionManagement?, extensionId: String, uiId:
             kotlinx.coroutines.withTimeoutOrNull(5000) { adapter.close() }
         }
     }
+    val routeOpenTarget: (AssistantOpenTarget) -> Unit = { target ->
+        when (target) {
+            is AssistantOpenTarget.Session -> onConversation?.invoke(target.machine, target.session)
+            is AssistantOpenTarget.Task -> onOpenTask?.invoke(target.id)
+            else -> Unit
+        }
+    }
     if (adapter != null && !nativeUnsupported) {
         require(adapter.session.identity.extension == extensionId && adapter.session.identity.contribution == uiId)
         // The bar hides Back at a regular-width root; a stream pop still leaves the page (onBack).
         NativeExtensionStreamPage(adapter, title, onBack, showBack = barBack != null, onPush = { push ->
             ExtensionViewText.pushed(extensionId, uiId, title, depth, push, binding?.manager ?: pageManager)?.let(onPush)
-        }, presentations = owned?.presentations)
+        }, presentations = owned?.presentations, onOpenTarget = routeOpenTarget)
         return
     }
     if (extensions == null) {
@@ -244,7 +253,7 @@ fun ExtensionUiPage(extensions: ExtensionManagement?, extensionId: String, uiId:
         }
     }, onPush = { push ->
         ExtensionViewText.pushed(extensionId, uiId, title, depth, push, pageManager)?.let { model.covered(); onPush(it) }
-    }, onPop = onBack)
+    }, onPop = onBack, onOpenTarget = routeOpenTarget)
     var notificationActionStarted by remember(model) { mutableStateOf(false) }
     LaunchedEffect(model, notification) {
         val execution = notification?.execution

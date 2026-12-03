@@ -26,6 +26,8 @@ import { loadLaunchers } from "../../lib/launcher-list";
 import { hubHasExt } from "../../lib/extension-api";
 import { ExtensionOwnerScope } from "../../lib/extension-owner";
 import { assistantAdminUrl, currentAssistant, ownedAssistant } from "../../lib/scoped-assistant-api";
+import { useAdminReachable } from "../../lib/admin-reach";
+import { BASE } from "../../lib/base";
 import { Button, cx, Dialog, EASE, IconButton, Loading, Spinner, toast } from "../../ui/atoms";
 import { SEARCHABLE_SELECT_THRESHOLD, SearchableSelect } from "../../ui/SearchableSelect";
 import { TriageRuleField } from "../../ui/TriageRuleField";
@@ -734,6 +736,9 @@ function ExtensionResourceDetail({ binding, id, manager, onBack: back, headerBac
 export function SandboxGroup({ s, id, name, assistantId, embedded = false }: { s: ExtensionSandbox; id: string; name: string; assistantId?: string; embedded?: boolean }) {
   const e = s.egress;
   const blocked = e?.denied ?? 0;
+  // Outside the hub's admin scope the admin page does not exist from this browser: say where to open it instead of
+  // linking to the web client's "page not found" (#21792).
+  const adminHere = useAdminReachable();
   const body = (
     <>
       <div className="flex items-start gap-3 px-4 py-2.5">
@@ -762,9 +767,15 @@ export function SandboxGroup({ s, id, name, assistantId, embedded = false }: { s
                 {tRich("settings-extensions.sandbox_blocked_sentence", { name, host: <span className="font-mono text-label select-text">{e.last_denied}</span> })}
               </p>
               {e.denied_at && <p className="mt-0.5 text-submeta text-ink-3">{ago(e.denied_at)}</p>}
-              <Button tone="secondary" icon="external" className="mt-2" onClick={() => window.open(adminNetworkURL(id, assistantId), "_blank", "noopener")}>
-                {t("settings-extensions.sandbox_go_admin")}
-              </Button>
+              {adminHere === false ? (
+                <p className="mt-1.5 text-submeta leading-snug break-words text-ink-2" data-sandbox-admin-elsewhere>
+                  {t("settings-extensions.sandbox_admin_elsewhere", { name })}
+                </p>
+              ) : (
+                <Button tone="secondary" icon="external" className="mt-2" onClick={() => window.open(adminNetworkURL(id, assistantId), "_blank", "noopener")}>
+                  {t("settings-extensions.sandbox_go_admin")}
+                </Button>
+              )}
             </div>
           </div>
         </div>
@@ -870,7 +881,7 @@ export function Permissions({
 /** Where the admin page shows an extension's network and isolation (its row opened at that block, #5696). */
 export function adminNetworkURL(id: string, assistantId?: string): string {
   const path = `extensions?extension=${encodeURIComponent(id)}#network`;
-  return assistantId === undefined ? `/admin/${path}` : assistantAdminUrl(assistantId, path);
+  return assistantId === undefined ? `${BASE}/admin/${path}` : assistantAdminUrl(assistantId, path);
 }
 
 // ── the form ────────────────────────────────────────────

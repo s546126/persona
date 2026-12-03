@@ -1794,3 +1794,581 @@ func TestUsageWindowsPreservesCanonicalMachineIDs(t *testing.T) {
 		t.Fatalf("pass-through fold did not preserve MachineIDs: %+v", folded)
 	}
 }
+
+func TestMergeUsageAccountsAntigravityVerifiedKeyMergesAcrossMachinesAndTierChanges(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0).UTC()
+	fiveOld, weekOld := now.Add(2*time.Hour), now.Add(3*24*time.Hour)
+	fiveNew, weekNew := now.Add(4*time.Hour+17*time.Second), now.Add(6*24*time.Hour+9*time.Second)
+	dayOld := now.Add(20 * time.Hour)
+	mw := func(label string, minutes int, used float64, resets time.Time, model string) proto.UsageWindow {
+		w := uw(label, minutes, used, resets)
+		w.Model = model
+		return w
+	}
+
+	t.Run("cross-machine reset drift and provider alias merge without label 2 split", func(t *testing.T) {
+		mac := proto.UsageAccount{
+			Provider: "agy", Name: "alice@example.com", Plan: "Google AI Pro", CodexAccountKey: "agy-key-alice",
+			Local: true, Origin: "mac/0", Machines: []string{"Mac"}, MachineIDs: []wireids.MachineID{"mac"},
+			SampledAt: now.Add(-5 * time.Minute),
+			Windows: []proto.UsageWindow{
+				mw("5h", 300, 40, fiveOld, "Gemini Models"),
+				mw("7d", 10080, 30, weekOld, "Gemini Models"),
+			},
+		}
+		linux := proto.UsageAccount{
+			Provider: "antigravity", Name: "alice@example.com", Plan: "Google AI Pro", CodexAccountKey: "agy-key-alice",
+			Local: true, Origin: "linux/0", Machines: []string{"Linux"}, MachineIDs: []wireids.MachineID{"linux"},
+			SampledAt: now.Add(-time.Minute),
+			Windows: []proto.UsageWindow{
+				mw("5h", 300, 48, fiveOld.Add(5*time.Second), "Gemini Models"),
+				mw("7d", 10080, 34, weekOld.Add(2*time.Second), "Gemini Models"),
+			},
+		}
+		got := mergeUsageAccounts([]proto.UsageAccount{mac, linux}, now)
+		if len(got) != 1 {
+			t.Fatalf("expected 1 merged account without label 2 split, got %d: %+v", len(got), got)
+		}
+		a := got[0]
+		if a.Provider != "antigravity" || a.Name != "alice@example.com" || a.Plan != "Google AI Pro" ||
+			!a.SampledAt.Equal(linux.SampledAt) || a.Stale ||
+			!slices.Equal(a.Machines, []string{"Linux", "Mac"}) ||
+			!slices.Equal(a.MachineIDs, []wireids.MachineID{"linux", "mac"}) {
+			t.Fatalf("unexpected merged account: %+v", a)
+		}
+		if len(a.Windows) != 2 || a.Windows[0].UsedPercent != 48 || a.Windows[1].UsedPercent != 34 {
+			t.Fatalf("expected newest sample windows, got %+v", a.Windows)
+		}
+		if rev := mergeUsageAccounts([]proto.UsageAccount{linux, mac}, now); !reflect.DeepEqual(got, rev) {
+			t.Fatalf("input order changed merged result:\nforward=%+v\nreverse=%+v", got, rev)
+		}
+	})
+
+	t.Run("plan and tier change uses latest windows without leaking obsolete tier windows or splitting", func(t *testing.T) {
+		oldTier := proto.UsageAccount{
+			Provider: "agy", Name: "alice@example.com", Plan: "Google AI Pro", CodexAccountKey: "agy-key-alice",
+			Local: true, Origin: "mac/0", Machines: []string{"Mac"}, MachineIDs: []wireids.MachineID{"mac"},
+			SampledAt: now.Add(-2 * time.Hour), // stale old-tier reading
+			Windows: []proto.UsageWindow{
+				mw("5h", 300, 85, fiveOld, "Gemini Models"),
+				mw("1d", 1440, 92, dayOld, "Gemini Models"),
+			},
+		}
+		newTier := proto.UsageAccount{
+			Provider: "agy", Name: "alice@example.com", Plan: "Google AI Ultra", CodexAccountKey: "agy-key-alice",
+			Local: true, Origin: "linux/0", Machines: []string{"Linux"}, MachineIDs: []wireids.MachineID{"linux"},
+			SampledAt: now.Add(-time.Minute),
+			Windows: []proto.UsageWindow{
+				mw("5h", 300, 12, fiveNew, "Gemini Models"),
+				mw("7d", 10080, 6, weekNew, "Gemini Models"),
+				{Label: "5h", WindowMinutes: 300, UsedPercent: 0, Model: "Claude and GPT models"},
+			},
+		}
+		got := mergeUsageAccounts([]proto.UsageAccount{oldTier, newTier}, now)
+		if len(got) != 1 {
+			t.Fatalf("tier change split verified account into %d rows: %+v", len(got), got)
+		}
+		a := got[0]
+		if a.Name != "alice@example.com" || a.Plan != "Google AI Ultra" || a.Stale ||
+			!slices.Equal(a.Machines, []string{"Linux", "Mac"}) ||
+			!slices.Equal(a.MachineIDs, []wireids.MachineID{"linux", "mac"}) {
+			t.Fatalf("unexpected merged tier-changed account: %+v", a)
+		}
+		if len(a.Windows) != 3 {
+			t.Fatalf("expected only latest tier's 3 windows (no stale 1d leak), got %+v", a.Windows)
+		}
+		for _, w := range a.Windows {
+			if w.WindowMinutes == 1440 {
+				t.Fatalf("obsolete old-tier 1d window leaked into merged account: %+v", a.Windows)
+			}
+		}
+		if rev := mergeUsageAccounts([]proto.UsageAccount{newTier, oldTier}, now); !reflect.DeepEqual(got, rev) {
+			t.Fatalf("tier change merge depended on input order:\nforward=%+v\nreverse=%+v", got, rev)
+		}
+	})
+
+	t.Run("fresh degraded reading preserves verified identity and never clobbers named account", func(t *testing.T) {
+		staleVerified := proto.UsageAccount{
+			Provider: "agy", Name: "alice@example.com", Plan: "Google AI Ultra", CodexAccountKey: "agy-key-alice",
+			Local: true, Origin: "mac/0", Machines: []string{"Mac"}, MachineIDs: []wireids.MachineID{"mac"},
+			SampledAt: now.Add(-2 * time.Hour),
+			Windows:   []proto.UsageWindow{mw("5h", 300, 90, fiveOld, "Gemini Models")},
+		}
+		freshDegraded := proto.UsageAccount{
+			Provider: "agy", Name: "Antigravity", Plan: "", CodexAccountKey: "agy-key-alice",
+			Local: true, Origin: "linux/0", Machines: []string{"Linux"}, MachineIDs: []wireids.MachineID{"linux"},
+			SampledAt: now.Add(-time.Minute),
+			Windows:   []proto.UsageWindow{mw("5h", 300, 22, fiveNew, "Gemini Models")},
+		}
+		got := mergeUsageAccounts([]proto.UsageAccount{staleVerified, freshDegraded}, now)
+		if len(got) != 1 || got[0].Stale || got[0].Name != "alice@example.com" || got[0].Plan != "Google AI Ultra" ||
+			got[0].Windows[0].UsedPercent != 22 || !slices.Equal(got[0].Machines, []string{"Linux", "Mac"}) {
+			t.Fatalf("unexpected fresh-degraded + stale-verified merge: %+v", got)
+		}
+
+		// Newer named sample with empty plan backfills plan without letting older unnamed sample clobber Name.
+		newerNamedNoPlan := proto.UsageAccount{
+			Provider: "agy", Name: "alice@example.com", Plan: "", CodexAccountKey: "agy-key-alice",
+			Local: true, Origin: "linux/0", Machines: []string{"Linux"},
+			SampledAt: now.Add(-time.Minute),
+			Windows:   []proto.UsageWindow{mw("5h", 300, 18, fiveNew, "Gemini Models")},
+		}
+		olderUnnamedWithPlan := proto.UsageAccount{
+			Provider: "agy", Name: "Antigravity", Plan: "Google AI Pro", CodexAccountKey: "agy-key-alice",
+			Local: true, Origin: "mac/0", Machines: []string{"Mac"},
+			SampledAt: now.Add(-10 * time.Minute),
+			Windows:   []proto.UsageWindow{mw("5h", 300, 50, fiveOld, "Gemini Models")},
+		}
+		got = mergeUsageAccounts([]proto.UsageAccount{olderUnnamedWithPlan, newerNamedNoPlan}, now)
+		if len(got) != 1 || got[0].Name != "alice@example.com" || got[0].Plan != "Google AI Pro" || got[0].Windows[0].UsedPercent != 18 {
+			t.Fatalf("older unnamed sample clobbered newer account name: %+v", got)
+		}
+	})
+
+	t.Run("expired latest verified snapshot does not revive older snapshot", func(t *testing.T) {
+		older := proto.UsageAccount{
+			Provider: "agy", Name: "alice@example.com", Plan: "Google AI Pro", CodexAccountKey: "agy-key-alice",
+			Local: true, Origin: "mac/0", Machines: []string{"Mac"},
+			SampledAt: now.Add(-2 * time.Hour),
+			Windows:   []proto.UsageWindow{mw("5h", 300, 50, fiveOld, "Gemini Models")},
+		}
+		newerExpired := proto.UsageAccount{
+			Provider: "agy", Name: "alice@example.com", Plan: "Google AI Pro", CodexAccountKey: "agy-key-alice",
+			Local: true, Origin: "linux/0", Machines: []string{"Linux"},
+			SampledAt: now.Add(-time.Minute),
+			Windows:   []proto.UsageWindow{mw("5h", 300, 99, now.Add(-time.Second), "Gemini Models")},
+		}
+		if got := mergeUsageAccounts([]proto.UsageAccount{older, newerExpired}, now); len(got) != 0 {
+			t.Fatalf("expired latest Antigravity snapshot revived older snapshot: %+v", got)
+		}
+	})
+
+	t.Run("distinct keys, empty keys, superseded reset isolation, and order determinism", func(t *testing.T) {
+		in := []proto.UsageAccount{
+			// Alice older reading (T1) on Mac
+			{
+				Provider: "agy", Name: "alice@example.com", Plan: "Google AI Pro", CodexAccountKey: "agy-key-alice",
+				Local: true, Origin: "mac/0", Machines: []string{"Mac"}, MachineIDs: []wireids.MachineID{"mac"},
+				SampledAt: now.Add(-2 * time.Hour),
+				Windows:   []proto.UsageWindow{mw("5h", 300, 80, fiveOld, "Gemini Models")},
+			},
+			// Alice newer reading (T2) on Linux
+			{
+				Provider: "agy", Name: "alice@example.com", Plan: "Google AI Ultra", CodexAccountKey: "agy-key-alice",
+				Local: true, Origin: "linux/0", Machines: []string{"Linux"}, MachineIDs: []wireids.MachineID{"linux"},
+				SampledAt: now.Add(-time.Minute),
+				Windows:   []proto.UsageWindow{mw("5h", 300, 15, fiveNew, "Gemini Models")},
+			},
+			// Bob (distinct account_key) sharing Alice's newest reset T2
+			{
+				Provider: "agy", Name: "bob@example.com", Plan: "Google AI Ultra", CodexAccountKey: "agy-key-bob",
+				Local: true, Origin: "work/0", Machines: []string{"Work"}, MachineIDs: []wireids.MachineID{"work"},
+				SampledAt: now.Add(-time.Minute),
+				Windows:   []proto.UsageWindow{mw("5h", 300, 60, fiveNew, "Gemini Models")},
+			},
+			// Unkeyed legacy sample on another machine sharing Alice's SUPERSEDED reset T1 must NOT hijack Alice
+			{
+				Provider: "agy", Name: "Antigravity", Plan: "", CodexAccountKey: "",
+				Local: true, Origin: "legacy/0", Machines: []string{"Legacy"}, MachineIDs: []wireids.MachineID{"legacy"},
+				SampledAt: now.Add(-30 * time.Second),
+				Windows:   []proto.UsageWindow{mw("5h", 300, 77, fiveOld, "Gemini Models")},
+			},
+			// Unkeyed unnamed second origin on Mac sharing Alice's newest reset T2 must NOT merge into Alice
+			{
+				Provider: "agy", Name: "Antigravity", Plan: "", CodexAccountKey: "",
+				Local: true, Origin: "mac/1", Machines: []string{"Mac"}, MachineIDs: []wireids.MachineID{"mac"},
+				SampledAt: now.Add(-time.Minute),
+				Windows:   []proto.UsageWindow{mw("5h", 300, 33, fiveNew, "Gemini Models")},
+			},
+		}
+		want := mergeUsageAccounts(in, now)
+		if len(want) != 4 {
+			t.Fatalf("expected 4 accounts (Alice merged, Bob, Legacy unkeyed, Mac unnamed #2), got %d: %+v", len(want), want)
+		}
+		var alice, bob *proto.UsageAccount
+		for i := range want {
+			switch want[i].Name {
+			case "alice@example.com":
+				alice = &want[i]
+			case "bob@example.com":
+				bob = &want[i]
+			}
+		}
+		if alice == nil || alice.Plan != "Google AI Ultra" || alice.Windows[0].UsedPercent != 15 ||
+			!slices.Equal(alice.Machines, []string{"Linux", "Mac"}) {
+			t.Fatalf("Alice corrupted by unkeyed or distinct samples: %+v", alice)
+		}
+		if bob == nil || !slices.Equal(bob.Machines, []string{"Work"}) || bob.Windows[0].UsedPercent != 60 {
+			t.Fatalf("Bob corrupted: %+v", bob)
+		}
+		for range 30 {
+			shuffled := slices.Clone(in)
+			rand.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
+			if got := mergeUsageAccounts(shuffled, now); !reflect.DeepEqual(got, want) {
+				t.Fatalf("shuffled merge differed:\ngot =%+v\nwant=%+v", got, want)
+			}
+		}
+
+		// Even without Bob, an unnamed second origin on Mac sharing Alice's newest reset T2 must not merge
+		// through Linux into Alice's component (which already holds Mac's mac/0 origin).
+		withoutBob := []proto.UsageAccount{in[0], in[1], in[4]}
+		gotNoBob := mergeUsageAccounts(withoutBob, now)
+		if len(gotNoBob) != 2 {
+			t.Fatalf("same-machine unnamed origin merged across machines into Alice: %+v", gotNoBob)
+		}
+		if revNoBob := mergeUsageAccounts([]proto.UsageAccount{in[4], in[1], in[0]}, now); !reflect.DeepEqual(gotNoBob, revNoBob) {
+			t.Fatalf("same-machine component conflict depended on order:\nfwd=%+v\nrev=%+v", gotNoBob, revNoBob)
+		}
+	})
+
+	t.Run("equal SampledAt tie-break deterministically prefers verified named sample", func(t *testing.T) {
+		verified := proto.UsageAccount{
+			Provider: "agy", Name: "alice@example.com", Plan: "Google AI Ultra", CodexAccountKey: "agy-key-alice",
+			Local: true, Origin: "z-node/0", Machines: []string{"Z"},
+			SampledAt: now,
+			Windows:   []proto.UsageWindow{mw("5h", 300, 14, fiveNew, "Gemini Models")},
+		}
+		unkeyed := proto.UsageAccount{
+			Provider: "antigravity", Name: "Antigravity", Plan: "", CodexAccountKey: "",
+			Local: true, Origin: "a-node/0", Machines: []string{"A"},
+			SampledAt: now,
+			Windows:   []proto.UsageWindow{mw("5h", 300, 99, fiveNew, "Gemini Models")},
+		}
+		fwd := mergeUsageAccounts([]proto.UsageAccount{verified, unkeyed}, now)
+		rev := mergeUsageAccounts([]proto.UsageAccount{unkeyed, verified}, now)
+		if !reflect.DeepEqual(fwd, rev) {
+			t.Fatalf("equal-timestamp merge depended on order:\nfwd=%+v\nrev=%+v", fwd, rev)
+		}
+		if len(fwd) != 1 || fwd[0].Name != "alice@example.com" || fwd[0].Windows[0].UsedPercent != 14 ||
+			!slices.Equal(fwd[0].Machines, []string{"A", "Z"}) {
+			t.Fatalf("expected verified sample to win equal-timestamp tie: %+v", fwd)
+		}
+	})
+
+	t.Run("hub poll merges verified antigravity account across machines end-to-end", func(t *testing.T) {
+		var hub usageWindowsHub
+		sources := []usageSource{
+			{
+				id: "mac", name: "MacBook", online: true,
+				ask: func(context.Context) (proto.UsageSnapshot, error) {
+					return proto.UsageSnapshot{
+						Enabled: true,
+						Accounts: []proto.UsageNodeAccount{{
+							AccountKey: "agy-key-alice", SourceKey: "runtime:agy:agy-key-alice",
+							UsageAccount: proto.UsageAccount{
+								Provider: "agy", Name: "alice@example.com", Plan: "Google AI Pro",
+								SampledAt: now.Add(-10 * time.Minute),
+								Windows:   []proto.UsageWindow{mw("5h", 300, 70, fiveOld, "Gemini Models")},
+							},
+						}},
+					}, nil
+				},
+			},
+			{
+				id: "linux", name: "DevBox", online: true,
+				ask: func(context.Context) (proto.UsageSnapshot, error) {
+					return proto.UsageSnapshot{
+						Enabled: true,
+						Accounts: []proto.UsageNodeAccount{{
+							AccountKey: "agy-key-alice", SourceKey: "runtime:agy:agy-key-alice",
+							UsageAccount: proto.UsageAccount{
+								Provider: "agy", Name: "alice@example.com", Plan: "Google AI Ultra",
+								SampledAt: now.Add(-time.Minute),
+								Windows: []proto.UsageWindow{
+									mw("5h", 300, 12, fiveNew, "Gemini Models"),
+									mw("7d", 10080, 4, weekNew, "Gemini Models"),
+								},
+							},
+						}},
+					}, nil
+				},
+			},
+		}
+		got := hub.poll(context.Background(), sources, now)
+		if len(got) != 1 {
+			t.Fatalf("expected 1 merged account across polled machines, got %d: %+v", len(got), got)
+		}
+		a := got[0]
+		if a.Provider != "antigravity" || a.Name != "alice@example.com" || a.Plan != "Google AI Ultra" ||
+			!slices.Equal(a.Machines, []string{"DevBox", "MacBook"}) ||
+			!slices.Equal(a.MachineIDs, []wireids.MachineID{"linux", "mac"}) ||
+			len(a.Windows) != 2 || a.Windows[0].UsedPercent != 12 {
+			t.Fatalf("unexpected polled merged account: %+v", a)
+		}
+	})
+
+	t.Run("plan-window multi-identity shared reset stays deterministic across shuffles", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			keyA     string
+			keyB     string
+			nameA    string
+			nameB    string
+			wantRows int
+		}{
+			{"distinct account keys", "agy-key-alice", "agy-key-bob", "alice@example.com", "bob@example.com", 3},
+			{"distinct emails without keys", "", "", "alice@example.com", "bob@example.com", 3},
+			{"distinct keys with placeholder names", "agy-key-alice", "agy-key-bob", "Antigravity", "Antigravity", 3},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				in := []proto.UsageAccount{
+					{
+						Provider: "agy", Name: tc.nameA, Plan: "Google AI Ultra", CodexAccountKey: tc.keyA,
+						Local: true, Origin: "node-a/0", Machines: []string{"A"}, MachineIDs: []wireids.MachineID{"node-a"},
+						SampledAt: now.Add(-time.Minute),
+						Windows:   []proto.UsageWindow{uw("5h", 300, 15, fiveNew)},
+					},
+					{
+						Provider: "agy", Name: tc.nameB, Plan: "Google AI Pro", CodexAccountKey: tc.keyB,
+						Local: true, Origin: "node-b/0", Machines: []string{"B"}, MachineIDs: []wireids.MachineID{"node-b"},
+						SampledAt: now.Add(-time.Minute),
+						Windows:   []proto.UsageWindow{uw("5h", 300, 60, fiveNew)},
+					},
+					{
+						Provider: "agy", Name: "Antigravity", Plan: "", CodexAccountKey: "",
+						Local: true, Origin: "node-c/0", Machines: []string{"C"}, MachineIDs: []wireids.MachineID{"node-c"},
+						SampledAt: now.Add(-30 * time.Second),
+						Windows:   []proto.UsageWindow{uw("5h", 300, 33, fiveNew)},
+					},
+				}
+				want := mergeUsageAccounts(in, now)
+				if len(want) != tc.wantRows {
+					t.Fatalf("expected %d separate accounts (unnamed must not attach to either seat), got %d: %+v", tc.wantRows, len(want), want)
+				}
+				for range 30 {
+					shuffled := slices.Clone(in)
+					rand.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
+					if got := mergeUsageAccounts(shuffled, now); !reflect.DeepEqual(got, want) {
+						t.Fatalf("plan-window shared-reset merge depended on input order:\ngot =%+v\nwant=%+v", got, want)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("superseded keyed snapshot still enforces same-machine isolation for plan windows and identical-identity pass", func(t *testing.T) {
+		// Plan-window path (Model == ""): mac/1 (unnamed) shares fiveNew with linux/0 (Alice rep), while mac/0
+		// is Alice's superseded older reading (fiveOld). mac/1 must NOT merge into Alice through linux/0.
+		macOldPlan := proto.UsageAccount{
+			Provider: "agy", Name: "alice@example.com", Plan: "Google AI Pro", CodexAccountKey: "agy-key-alice",
+			Local: true, Origin: "mac/0", Machines: []string{"Mac"}, MachineIDs: []wireids.MachineID{"mac"},
+			SampledAt: now.Add(-2 * time.Hour),
+			Windows:   []proto.UsageWindow{uw("5h", 300, 80, fiveOld)},
+		}
+		linuxNewPlan := proto.UsageAccount{
+			Provider: "agy", Name: "alice@example.com", Plan: "Google AI Ultra", CodexAccountKey: "agy-key-alice",
+			Local: true, Origin: "linux/0", Machines: []string{"Linux"}, MachineIDs: []wireids.MachineID{"linux"},
+			SampledAt: now.Add(-time.Minute),
+			Windows:   []proto.UsageWindow{uw("5h", 300, 15, fiveNew)},
+		}
+		macUnnamedPlan := proto.UsageAccount{
+			Provider: "agy", Name: "Antigravity", Plan: "", CodexAccountKey: "",
+			Local: true, Origin: "mac/1", Machines: []string{"Mac"}, MachineIDs: []wireids.MachineID{"mac"},
+			SampledAt: now.Add(-time.Minute),
+			Windows:   []proto.UsageWindow{uw("5h", 300, 33, fiveNew)},
+		}
+		planOrders := [][]proto.UsageAccount{
+			{macOldPlan, linuxNewPlan, macUnnamedPlan},
+			{macOldPlan, macUnnamedPlan, linuxNewPlan},
+			{linuxNewPlan, macOldPlan, macUnnamedPlan},
+			{linuxNewPlan, macUnnamedPlan, macOldPlan},
+			{macUnnamedPlan, macOldPlan, linuxNewPlan},
+			{macUnnamedPlan, linuxNewPlan, macOldPlan},
+		}
+		wantPlan := mergeUsageAccounts(planOrders[0], now)
+		if len(wantPlan) != 2 {
+			t.Fatalf("plan-window same-machine unnamed origin merged across machines into Alice: %+v", wantPlan)
+		}
+		for _, order := range planOrders[1:] {
+			if got := mergeUsageAccounts(order, now); !reflect.DeepEqual(got, wantPlan) {
+				t.Fatalf("plan-window same-machine isolation depended on order:\ngot =%+v\nwant=%+v", got, wantPlan)
+			}
+		}
+
+		// mergeIdenticalAntigravityAccounts path: a component already holding {other/0 (unkeyed alice@example.com, T3),
+		// mac/1 (unnamed Antigravity, T3)} must NOT merge into Alice's component {mac/0 (superseded T1), linux/0 (rep idle)}
+		// because mac/0 and mac/1 are distinct unverified origins on the same machine.
+		fiveOther := now.Add(3*time.Hour + 23*time.Second)
+		macOldIdle := proto.UsageAccount{
+			Provider: "agy", Name: "alice@example.com", Plan: "Google AI Pro", CodexAccountKey: "agy-key-alice",
+			Local: true, Origin: "mac/0", Machines: []string{"Mac"}, MachineIDs: []wireids.MachineID{"mac"},
+			SampledAt: now.Add(-2 * time.Hour),
+			Windows:   []proto.UsageWindow{mw("5h", 300, 80, fiveOld, "Gemini Models")},
+		}
+		linuxIdleRep := proto.UsageAccount{
+			Provider: "agy", Name: "alice@example.com", Plan: "Google AI Ultra", CodexAccountKey: "agy-key-alice",
+			Local: true, Origin: "linux/0", Machines: []string{"Linux"}, MachineIDs: []wireids.MachineID{"linux"},
+			SampledAt: now.Add(-time.Minute),
+			Windows:   []proto.UsageWindow{{Label: "5h", WindowMinutes: 300, UsedPercent: 0, Model: "Gemini Models"}},
+		}
+		otherNamed := proto.UsageAccount{
+			Provider: "agy", Name: "alice@example.com", Plan: "", CodexAccountKey: "",
+			Local: true, Origin: "other/0", Machines: []string{"Other"}, MachineIDs: []wireids.MachineID{"other"},
+			SampledAt: now.Add(-2 * time.Minute),
+			Windows:   []proto.UsageWindow{mw("5h", 300, 44, fiveOther, "Gemini Models")},
+		}
+		macUnnamedPeer := proto.UsageAccount{
+			Provider: "agy", Name: "Antigravity", Plan: "", CodexAccountKey: "",
+			Local: true, Origin: "mac/1", Machines: []string{"Mac"}, MachineIDs: []wireids.MachineID{"mac"},
+			SampledAt: now.Add(-2 * time.Minute),
+			Windows:   []proto.UsageWindow{mw("5h", 300, 44, fiveOther, "Gemini Models")},
+		}
+		identIn := []proto.UsageAccount{macOldIdle, linuxIdleRep, otherNamed, macUnnamedPeer}
+		wantIdent := mergeUsageAccounts(identIn, now)
+		if len(wantIdent) != 2 {
+			t.Fatalf("mergeIdenticalAntigravityAccounts bypassed same-machine isolation via superseded snapshot: %+v", wantIdent)
+		}
+		for range 20 {
+			shuffled := slices.Clone(identIn)
+			rand.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
+			if got := mergeUsageAccounts(shuffled, now); !reflect.DeepEqual(got, wantIdent) {
+				t.Fatalf("identical-identity same-machine isolation depended on order:\ngot =%+v\nwant=%+v", got, wantIdent)
+			}
+		}
+	})
+
+	t.Run("failed empty reading does not wipe healthy reading and mixed rolling-upgrade windows are position-independent", func(t *testing.T) {
+		healthy := proto.UsageAccount{
+			Provider: "agy", Name: "alice@example.com", Plan: "Google AI Ultra", CodexAccountKey: "agy-key-alice",
+			Local: true, Origin: "mac/0", Machines: []string{"Mac"}, MachineIDs: []wireids.MachineID{"mac"},
+			SampledAt: now.Add(-5 * time.Minute),
+			Windows: []proto.UsageWindow{
+				mw("5h", 300, 25, fiveNew, "Gemini Models"),
+				mw("7d", 10080, 10, weekNew, "Gemini Models"),
+			},
+		}
+		failedEmpty := proto.UsageAccount{
+			Provider: "agy", Name: "alice@example.com", Plan: "Google AI Ultra", CodexAccountKey: "agy-key-alice",
+			Local: true, Origin: "linux/0", Machines: []string{"Linux"}, MachineIDs: []wireids.MachineID{"linux"},
+			SampledAt: now.Add(-time.Minute),
+			Problem:   "failed",
+			Windows:   []proto.UsageWindow{},
+		}
+		got := mergeUsageAccounts([]proto.UsageAccount{healthy, failedEmpty}, now)
+		if len(got) != 1 || len(got[0].Windows) != 2 || got[0].Windows[0].UsedPercent != 25 || got[0].Windows[1].UsedPercent != 10 ||
+			!got[0].SampledAt.Equal(healthy.SampledAt) || !slices.Equal(got[0].Machines, []string{"Linux", "Mac"}) {
+			t.Fatalf("failed empty reading wiped or corrupted healthy reading: %+v", got)
+		}
+		if rev := mergeUsageAccounts([]proto.UsageAccount{failedEmpty, healthy}, now); !reflect.DeepEqual(got, rev) {
+			t.Fatalf("failed-empty protection depended on order:\nfwd=%+v\nrev=%+v", got, rev)
+		}
+
+		// Rolling upgrade mixed group: newest unkeyed sample has only 5h, while older members (one unkeyed, one keyed)
+		// have extra window lengths. Whether the keyed member is 2nd or 3rd, precomputed latestSnapshotOnly must
+		// consistently take only the newest snapshot's windows.
+		newestUnkeyed := proto.UsageAccount{
+			Provider: "agy", Name: "Antigravity", Plan: "", CodexAccountKey: "",
+			Local: true, Origin: "node-a/0", Machines: []string{"A"},
+			SampledAt: now.Add(-time.Minute),
+			Windows:   []proto.UsageWindow{mw("5h", 300, 19, fiveNew, "Gemini Models")},
+		}
+		midKeyed := proto.UsageAccount{
+			Provider: "agy", Name: "alice@example.com", Plan: "Google AI Ultra", CodexAccountKey: "agy-key-alice",
+			Local: true, Origin: "node-b/0", Machines: []string{"B"},
+			SampledAt: now.Add(-2 * time.Minute),
+			Windows: []proto.UsageWindow{
+				mw("5h", 300, 15, fiveNew, "Gemini Models"),
+				mw("7d", 10080, 7, weekNew, "Gemini Models"),
+			},
+		}
+		oldUnkeyed := proto.UsageAccount{
+			Provider: "agy", Name: "Antigravity", Plan: "", CodexAccountKey: "",
+			Local: true, Origin: "node-c/0", Machines: []string{"C"},
+			SampledAt: now.Add(-3 * time.Minute),
+			Windows: []proto.UsageWindow{
+				mw("5h", 300, 10, fiveNew, "Gemini Models"),
+				mw("1d", 1440, 88, dayOld, "Gemini Models"),
+			},
+		}
+		// Variant where keyed member is oldest instead of middle:
+		midUnkeyed := midKeyed
+		midUnkeyed.CodexAccountKey, midUnkeyed.Name, midUnkeyed.Plan = "", "Antigravity", ""
+		oldKeyed := oldUnkeyed
+		oldKeyed.CodexAccountKey, oldKeyed.Name, oldKeyed.Plan = "agy-key-alice", "alice@example.com", "Google AI Ultra"
+
+		gotKeyMid := mergeUsageAccounts([]proto.UsageAccount{newestUnkeyed, midKeyed, oldUnkeyed}, now)
+		gotKeyOld := mergeUsageAccounts([]proto.UsageAccount{newestUnkeyed, midUnkeyed, oldKeyed}, now)
+		if len(gotKeyMid) != 1 || len(gotKeyOld) != 1 {
+			t.Fatalf("rolling-upgrade group split: mid=%+v old=%+v", gotKeyMid, gotKeyOld)
+		}
+		if len(gotKeyMid[0].Windows) != 1 || gotKeyMid[0].Windows[0].UsedPercent != 19 ||
+			len(gotKeyOld[0].Windows) != 1 || gotKeyOld[0].Windows[0].UsedPercent != 19 {
+			t.Fatalf("mixed rolling-upgrade window collection depended on keyed member position: mid=%+v old=%+v", gotKeyMid[0].Windows, gotKeyOld[0].Windows)
+		}
+
+		// Non-local samples without Local=true must not qualify as identified local Antigravity samples.
+		if isIdentifiedAntigravitySample(proto.UsageAccount{Provider: "antigravity", Local: false, CodexAccountKey: "agy-key-alice"}) {
+			t.Fatal("non-local sample unexpectedly qualified as identified local Antigravity sample")
+		}
+	})
+}
+
+func TestReconcileAntigravityUsageWithMultiMachineMergedKeyedAccount(t *testing.T) {
+	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	fiveG, weekG := now.Add(2*time.Hour), now.Add(5*24*time.Hour)
+	weekC := now.Add(6 * 24 * time.Hour)
+	mw := func(label string, minutes int, used float64, resets *time.Time, model string) proto.UsageWindow {
+		return proto.UsageWindow{Label: label, WindowMinutes: minutes, UsedPercent: used, ResetsAt: resets, Model: model}
+	}
+	fiveDrift := fiveG.Add(-2 * time.Second)
+	weekDrift := weekG.Add(-2 * time.Second)
+
+	mac := proto.UsageAccount{
+		Provider: "agy", Name: "alice@example.com", Plan: "Google AI Pro", CodexAccountKey: "agy-key-alice",
+		Local: true, Origin: "mac/0", Machines: []string{"Mac"}, MachineIDs: []wireids.MachineID{"mac"},
+		SampledAt: now.Add(-5 * time.Minute),
+		Windows: []proto.UsageWindow{
+			mw("5h", 300, 20, &fiveDrift, "Gemini Models"),
+			mw("7d", 10080, 30, &weekDrift, "Gemini Models"),
+		},
+	}
+	linux := proto.UsageAccount{
+		Provider: "agy", Name: "alice@example.com", Plan: "Google AI Ultra", CodexAccountKey: "agy-key-alice",
+		Local: true, Origin: "linux/0", Machines: []string{"Linux"}, MachineIDs: []wireids.MachineID{"linux"},
+		SampledAt: now.Add(-time.Minute),
+		Windows: []proto.UsageWindow{
+			mw("5h", 300, 25, &fiveG, "Gemini Models"),
+			mw("7d", 10080, 35, &weekG, "Gemini Models"),
+			mw("5h", 300, 0, nil, "Claude and GPT models"),
+			mw("7d", 10080, 45, &weekC, "Claude and GPT models"),
+		},
+	}
+	extGemini := gw("Gateway", "seat-g", "antigravity", "Antigravity · Gemini", now.Add(-2*time.Minute),
+		uw("5h", 300, 22, fiveG), uw("7d", 10080, 33, weekG))
+	extClaude := gw("Gateway", "seat-c", "antigravity", "Antigravity · Claude/GPT", now.Add(-2*time.Minute),
+		uw("7d", 10080, 40, weekC))
+
+	merged := mergeUsageAccounts([]proto.UsageAccount{mac, linux, extGemini, extClaude}, now)
+	if len(merged) != 3 {
+		t.Fatalf("expected 1 merged local row + 2 external rows in poll cache, got %d: %+v", len(merged), merged)
+	}
+	before, err := json.Marshal(merged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reconciled := usageWindowsAnswer(merged, nil, now)["accounts"].([]proto.UsageAccount)
+	after, err := json.Marshal(merged)
+	if err != nil || string(before) != string(after) {
+		t.Fatalf("display reconciliation mutated poll cache: %s -> %s (%v)", before, after, err)
+	}
+	if len(reconciled) != 2 {
+		t.Fatalf("expected 2 reconciled external rows with no leftover local row, got %d: %+v", len(reconciled), reconciled)
+	}
+	byName := map[string]proto.UsageAccount{}
+	for _, a := range reconciled {
+		byName[a.Name] = a
+	}
+	g := byName["Antigravity · Gemini"]
+	if !g.Local || !slices.Equal(g.Machines, []string{"Linux", "Mac"}) ||
+		!slices.Equal(g.MachineIDs, []wireids.MachineID{"linux", "mac"}) ||
+		len(g.Windows) != 2 || g.Windows[0].UsedPercent != 25 || g.Windows[1].UsedPercent != 35 {
+		t.Fatalf("unexpected reconciled Gemini row: %+v", g)
+	}
+	c := byName["Antigravity · Claude/GPT"]
+	if !c.Local || !slices.Equal(c.Machines, []string{"Linux", "Mac"}) ||
+		!slices.Equal(c.MachineIDs, []wireids.MachineID{"linux", "mac"}) ||
+		len(c.Windows) != 2 || c.Windows[0].WindowMinutes != 300 || c.Windows[0].ResetsAt != nil ||
+		c.Windows[1].WindowMinutes != 10080 || c.Windows[1].UsedPercent != 45 {
+		t.Fatalf("unexpected reconciled Claude/GPT row (sibling idle 5h expected): %+v", c)
+	}
+}

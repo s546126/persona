@@ -352,11 +352,14 @@ func TestParkedDueComesOnceAtItsTimeAndAfterARestart(t *testing.T) {
 	s.superviseWatch(ctx, due.Add(time.Minute))
 	waitFor(t, "the parked_due message", func() bool { return len(f.notices()) > before })
 	n := f.notices()[before]
-	for _, want := range []string{"搁置到期了", "The design team has to pick the icon set first", "等别人", "已经连续搁置 1 次", "剩余搁置次数 3",
+	for _, want := range []string{"搁置到期了", "The design team has to pick the icon set first", "等别人", "identical wait readings 1", "reminder only, no hard re-park limit",
 		"signal=parked_due"} {
 		if !strings.Contains(n, want) {
 			t.Errorf("the message lacks %q:\n%s", want, n)
 		}
+	}
+	if strings.Contains(n, "剩余搁置次数") || strings.Contains(n, "remaining identical readings") { // i18n-ignore: legacy supervision prompt
+		t.Fatalf("external reply wait still advertises a hard re-park budget: %s", n)
 	}
 	waitFor(t, "the mark on the review", func() bool {
 		r := todoNow(s, todo.ID).Supervision.parking()
@@ -463,41 +466,23 @@ func TestUnansweredParkedDueIsResentAndCapped(t *testing.T) {
 	}
 }
 
-// Parked again and again with no agent turn in between is the old habit under a new name: three re-parks are taken,
-// the fourth is refused with the count; an agent turn starts the count again.
-func TestFourthReparkIsRefused(t *testing.T) {
+// Typed external replies are reminders, never a reason to forbid waiting.
+func TestExternalReplyReparksOnlyRemind(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
-	for n := 1; n <= 1+maxReparks; n++ {
-		args := waitingPark()
-		args["reason"] = "Still waiting for the design team, round " + string(rune('0'+n))
-		if _, err := reviewErr(s, todo.ID, args); err != nil {
+	for n := 1; n <= 6; n++ {
+		if _, err := reviewErr(s, todo.ID, waitingPark()); err != nil {
 			t.Fatalf("park %d: %v", n, err)
 		}
 		if p := todoNow(s, todo.ID).Supervision.Parked; p == nil || p.Count != n {
-			t.Fatalf("park %d: parked = %+v", n, p)
+			t.Fatalf("park %d: %+v", n, p)
 		}
 	}
-	before := todoNow(s, todo.ID).Supervision
-	_, err := reviewErr(s, todo.ID, waitingPark())
-	if err == nil {
-		t.Fatal("the fourth re-park was taken")
-	}
-	for _, want := range []string{"parked 4 times in a row (re-parked 3 times)", "its agent did not work in between", "Close it", "needs_user"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the refusal lacks %q: %v", want, err)
-		}
-	}
-	if v := todoNow(s, todo.ID).Supervision; len(v.Reviews) != len(before.Reviews) || v.Parked.Count != 4 ||
-		v.Parked.Reason != before.Parked.Reason {
-		t.Fatalf("the refused park changed the ledger: %+v", v)
-	}
-	// Its agent works again: the task is parked no longer, and a park after that is the first of a new row.
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	if _, err := reviewErr(s, todo.ID, waitingPark()); err != nil {
 		t.Fatal(err)
 	}
-	if p := todoNow(s, todo.ID).Supervision.Parked; p == nil || p.Count != 1 {
-		t.Fatalf("parked after an agent turn = %+v", p)
+	if p := todoNow(s, todo.ID).Supervision.Parked; p == nil || p.Count != 7 {
+		t.Fatalf("Agent turn reset event reading: %+v", p)
 	}
 }
 
@@ -598,4 +583,73 @@ func TestGoldenParked(t *testing.T) {
 	golden(t, "routine_facts.parked", prompts.RenderBriefFacts(prompts.BriefFacts{Card: true, Hours: 12, Briefs: []prompts.BriefTask{
 		{Date: "2026-11-05", Words: "Move the reports to the new store", Now: "The plan is written", Parked: "Whether this goes ahead of the billing work"},
 	}}))
+}
+
+// Queue admission records DueAt before the relay drains. That receipt must not
+// invalidate the exact reminder which is still waiting to reach its supervisor.
+func TestParkedDueQueueReceiptKeepsReminderDeliverable(t *testing.T) {
+	s, f, todo := newSupervisedService(t)
+	ctx := t.Context()
+	args := waitingPark()
+	args["until"] = "2h"
+	if _, err := reviewErr(s, todo.ID, args); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.parking().Until = time.Now().Add(-3 * time.Hour); return true }); err != nil {
+		t.Fatal(err)
+	}
+	current := todoNow(s, todo.ID)
+	due, ok := parkedDueSignal(current, time.Now())
+	if !ok {
+		t.Fatal("missing due signal")
+	}
+	msg := relayMsg{Tool: superviseTool, Signals: encodeDigestSignals([]superviseSignal{due})}
+	s.queueRelay("conv1", msg)
+	msg = queuedRelays(s, "conv1")[0]
+	s.parkedDueTold(ctx, []superviseSignal{due})
+	if p := todoNow(s, todo.ID).Supervision.parking(); p == nil || p.DueAt.IsZero() || !p.DueDeliveredAt.IsZero() {
+		t.Fatalf("expected queued but undelivered receipt: %+v", p)
+	}
+	nextKey := parkDueKey(todoNow(s, todo.ID).Supervision.parking())
+	if nextKey != due.Key+"#resend=1" {
+		t.Fatalf("admission did not advance the next key: queued=%s next=%s", due.Key, nextKey)
+	}
+	t.Logf("queued key=%s; next key after admission=%s", due.Key, nextKey)
+	_, stale, retry := s.recheckQueuedDigest(ctx, "conv1", msg)
+	if stale || retry {
+		t.Fatalf("queue receipt discarded its own reminder: stale=%v retry=%v", stale, retry)
+	}
+	if entry, ok := s.digestEntry(ctx, due, ""); !ok || entry.Parked.Resent != 0 {
+		t.Fatalf("initial reminder changed resend number: %+v, ok=%v", entry, ok)
+	}
+	before := len(f.noticesTo("conv1"))
+	drainQueuedDigest(t, s, f)
+	notices := f.noticesTo("conv1")
+	if len(notices) != before+1 || !strings.Contains(notices[before], "signal=parked_due") {
+		t.Fatalf("initial due reminder did not reach the supervisor: %q", notices[before:])
+	}
+	if p := todoNow(s, todo.ID).Supervision.parking(); p == nil || p.DueDeliveredAt.IsZero() || p.DueResends != 0 {
+		t.Fatalf("delivery was not recorded: %+v", p)
+	}
+	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.parking().DueAt = time.Now().Add(-2 * time.Hour); return true }); err != nil {
+		t.Fatal(err)
+	}
+	resend, ok := parkedDueSignal(todoNow(s, todo.ID), time.Now())
+	if !ok {
+		t.Fatal("missing resend")
+	}
+	s.parkedDueTold(ctx, []superviseSignal{resend})
+	if _, stale, retry := s.recheckQueuedDigest(ctx, "conv1", msg); !stale || retry {
+		t.Fatalf("older admission remained valid: stale=%v retry=%v", stale, retry)
+	}
+	if entry, ok := s.digestEntry(ctx, resend, ""); !ok || entry.Parked.Resent != 1 {
+		t.Fatalf("resend number changed after admission: %+v, ok=%v", entry, ok)
+	}
+	msg.Signals = encodeDigestSignals([]superviseSignal{resend})
+	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = ""; return true }); err != nil {
+		t.Fatal(err)
+	}
+	if _, stale, retry := s.recheckQueuedDigest(ctx, "conv1", msg); !stale || retry {
+		t.Fatalf("ended park still delivers: stale=%v retry=%v", stale, retry)
+	}
 }

@@ -717,7 +717,7 @@ func (e *workspaceExecutor) cleanup(ctx context.Context, req taskworkspace.Reque
 			if !r.Removed && r.State == "ready" {
 				if _, err := os.Lstat(r.Path); errors.Is(err, os.ErrNotExist) && e.sameGitDir(r) {
 					fields, err := workspaceWorktreeList(ctx, r.CommonDir)
-					if err == nil && !slices.Contains(fields, "worktree "+r.Path) {
+					if err == nil && !workspaceStillListed(fields, r.Path) {
 						r.Removed = true
 					}
 				}

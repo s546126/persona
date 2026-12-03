@@ -106,6 +106,7 @@ func (n *Node) runtimeEvent(h *runtimeConn, event string, params json.RawMessage
 			raw := n.echoedRaw(p.SessionID, params, "items") // echo.go
 			raw = n.toolViews.attachRaw(p.SessionID, raw, "items", true)
 			raw = n.ttft.annotateRaw(p.SessionID, raw, "items", true)
+			raw = markTextLangRaw(raw, "items")
 			_ = n.peer.Notify("session.items", raw)
 		}
 	case "session.delta":
@@ -361,18 +362,29 @@ func (n *Node) runtimeWatch(h *runtimeConn, id string, since int) error {
 // interaction (one with an id the runtime chose or a tool call id) answers with code node_gone: the runtime asks the
 // next node with the same id.
 func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMessage) (any, error) {
+	// Decode interaction via RawMessage rather than embedding proto.Interaction:
+	// (*proto.Interaction).UnmarshalJSON (#19406) would otherwise promote onto an
+	// outer struct and silently drop sibling fields such as permission_mode.
 	var p struct {
-		Interaction struct {
-			proto.Interaction
-			PermissionMode string `json:"permission_mode"`
-		} `json:"interaction"`
+		Interaction json.RawMessage `json:"interaction"`
 		// TimeoutSeconds: how long the runtime waits at most (default: the hook timeout).
 		TimeoutSeconds int `json:"timeout_seconds"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, fmt.Errorf("bad interaction: %w", err)
 	}
-	ix := p.Interaction.Interaction
+	var ix proto.Interaction
+	var ixMeta struct {
+		PermissionMode string `json:"permission_mode"`
+	}
+	if len(p.Interaction) > 0 {
+		if err := json.Unmarshal(p.Interaction, &ix); err != nil {
+			return nil, fmt.Errorf("bad interaction: %w", err)
+		}
+		if err := json.Unmarshal(p.Interaction, &ixMeta); err != nil {
+			return nil, fmt.Errorf("bad interaction: %w", err)
+		}
+	}
 	switch ix.Kind {
 	case proto.IxQuestion, proto.IxPlan, proto.IxPermission, proto.IxElicitation:
 	default:
@@ -444,6 +456,13 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 				if !badRawCwd && len(resolvedCwds) > 0 {
 					inboxBaseCwd = resolvedCwds[0]
 				}
+			}
+			if !badRawCwd && n.inboxRuntimePermissionMemoryDenied(ix.ToolName, ix.ToolInput, inboxBaseCwd, sessionCwd) {
+				return proto.Resolution{
+					Allow:   proto.Bool(false),
+					Reason:  "inbox_memory_deny",
+					Message: inboxMemoryWriteRefusal,
+				}, nil
 			}
 			if badRawCwd || (rawCwd != "" && n.inboxSecretPathDeniedWithMode(rawCwd, sessionCwd, false)) || n.inboxRuntimePermissionSecretDenied(ix.ToolName, ix.ToolInput, inboxBaseCwd) {
 				return proto.Resolution{
@@ -532,7 +551,7 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 	if h.assistantEnvironment() && ix.Kind == proto.IxPermission && strings.EqualFold(ix.ToolName, "Bash") && isAsstSession {
 		requestMode := ""
 		if rt == agyRuntimeID && ix.SessionID == assistantSid {
-			requestMode = p.Interaction.PermissionMode
+			requestMode = ixMeta.PermissionMode
 		}
 		if res, handled, err := n.runtimeAssistantCommandGate(ctx, ix, assistantSid, sessionCwd, execCwd, hasRow, s, requestMode); handled || err != nil {
 			return res, err

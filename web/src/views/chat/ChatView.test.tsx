@@ -8,7 +8,8 @@ import { loadPages } from "../../lib/lazy-page";
 import { outboxKey, type OutboxEntry } from "../../lib/outbox";
 import { toast } from "../../ui/atoms";
 import { t } from "../../i18n";
-import { ChatView, ComposerSource, footerRows } from "./ChatView";
+import { ChatView } from "./ChatView";
+import { ComposerSource, footerRows } from "./AgentStatusLine";
 
 const captured = vi.hoisted(() => ({
   onSend: undefined as ((out: Outgoing) => Promise<boolean>) | undefined,

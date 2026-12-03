@@ -163,6 +163,18 @@ class PathTests(unittest.TestCase):
         self.assertTrue(paths.select([".github/workflows/release.yml"])["image"])
         self.assertTrue(paths.select([".github/workflows/hub-image.yml"])["image"])
 
+    def test_cross_client_tracking_yaml_selects_scripts_only_while_spec_fixtures_keep_platform_lanes(self):
+        tracking_only = paths.select(["spec/cross-client-tracking.yaml"])
+        self.assertTrue(tracking_only["scripts"])
+        for lane in ("server", "web", "android", "apple", "core", "runtimes", "desktop", "image"):
+            self.assertFalse(tracking_only[lane], lane)
+
+        fixture = paths.select(["spec/fixtures/input-clip/cases.json"])
+        for lane in ("server", "android", "apple", "runtimes", "scripts", "image"):
+            self.assertTrue(fixture[lane], lane)
+
+        self.assertTrue(all(paths.select(["spec/cross-client-tracking.yaml"], all_platforms=True).values()))
+
 
 class PullRequestBaseTests(unittest.TestCase):
     """A PR is compared with the base branch as it is now, not where the PR was opened.

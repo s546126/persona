@@ -64,10 +64,16 @@ export function keepLabel(keep: ScreenTarget["keep"]): string {
   return keep === "mac" ? t("screen-share-screen.keep_mac") : t("screen-share-screen.keep_phone");
 }
 
-/** What the page tells the app that opened it (its WKScriptMessageHandler "screen"); nothing in a browser. */
+/** What the page tells the app that opened it: the Apple apps' WKScriptMessageHandler "screen", or the Android
+ * headset app's JavaScript interface "personaScreenAndroid" (it takes strings only, so the message goes as JSON);
+ * nothing in a browser. */
 export function toApp(message: Record<string, unknown>): void {
-  const w = window as unknown as { webkit?: { messageHandlers?: { screen?: { postMessage(m: unknown): void } } } };
+  const w = window as unknown as {
+    webkit?: { messageHandlers?: { screen?: { postMessage(m: unknown): void } } };
+    personaScreenAndroid?: { postMessage(json: string): void };
+  };
   w.webkit?.messageHandlers?.screen?.postMessage(message);
+  w.personaScreenAndroid?.postMessage(JSON.stringify(message));
 }
 
 /** The keysyms that type text on a Mac's lock screen (one-tap unlock): printable Latin-1 as itself, anything else as X11's

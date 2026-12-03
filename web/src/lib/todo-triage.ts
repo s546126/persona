@@ -8,10 +8,11 @@ export { normalizedPR, openMergePRs, PR_STATUS_FRESH_MS };
 import { TODO_LIST_SECTIONS, TODO_REASONS } from "./todo-view-wire";
 
 /** Where a to-do shows: merge waits join explicit holds on the web (#9325); cancelled stays apart from Done (#5732). */
-export type TriageSection = "waiting" | "working" | "parked" | "just_done" | "other" | "shelved" | "done" | "cancelled" | "can_wait" | "todo";
+export type TriageSection = "waiting" | "working" | "parked" | "just_done" | "check" | "other" | "shelved" | "done" | "cancelled" | "can_wait" | "todo";
 
-/** The standard order (#5707). The server board provides its own order and two additional sections. */
-export const TRIAGE_SECTIONS: readonly TriageSection[] = ["waiting", "working", "parked", "other", "just_done", "shelved", "done", "cancelled"];
+/** The standard order (#5707): Check and close, a finished turn the owner has seen on a to-do nobody closed, comes after
+ *  Just finished and stays open (#19378). The server board provides its own order and two additional sections. */
+export const TRIAGE_SECTIONS: readonly TriageSection[] = ["waiting", "working", "parked", "other", "just_done", "check", "shelved", "done", "cancelled"];
 export const ALL_TRIAGE_SECTIONS: readonly TriageSection[] = [...TRIAGE_SECTIONS, "can_wait", "todo"];
 
 /** Sections that start folded by default: unfinished to-dos stay open (#5707); cancelled folds apart from Done (#5732). */
@@ -145,12 +146,13 @@ function shelvable(todo: Todo, now: number): boolean {
  *  7. finished_unseen its delivery is live, not accepted                → Delivered · awaiting review, with no timeout
  *  8. finished_unseen an agent finished unseen, awaits review, or a done ask → Delivered · awaiting review
  *  9. pr_open         fresh matching open non-draft PR facts, nothing active or awaiting owner → Parked (merge wait)
- *  9a. seen           rule 8 without supervision, seen since it last moved, no PR open → Done
- *
- * Seen (#5707) files only an unsupervised finished turn. A supervised task or an unaccepted live delivery remains
- * awaiting review even after the owner opens it (#5732).
- * 10. stale           a task with no activity for 48 h                  → Shelved
+ * 10. stale           a task with no activity for 48 h                  → Shelved (before 9a)
+ *  9a. seen           rule 8 without supervision, seen since it last moved, no PR open → Check and close, open (#19378)
  * 11. rest            anything else                                     → Other open
+ *
+ * Seen (#5707) files only an unsupervised finished turn, and never in Done: nobody closed it, so the owner checks and
+ * ticks it (#19378). A supervised task or an unaccepted live delivery remains awaiting review even after the owner opens
+ * it (#5732).
  */
 export function triage(todo: Todo, lookup: SessionLookup | undefined, now: number, restoredAt = 0, superseded = false): Triage {
   const last = lastActivity(todo, lookup, restoredAt);
@@ -202,14 +204,16 @@ export function triage(todo: Todo, lookup: SessionLookup | undefined, now: numbe
   if (!concern && todo.delivery?.state === "live") return at("just_done", "finished_unseen");
   // Live returned above. Every other supervised or review-pending task still needs acceptance after Seen.
   if (finished && (!seen(last) || acceptanceRequired)) return at("just_done", "finished_unseen");
-  // seen since it last moved, and no PR waits on the owner (an open concern is never Done open)
-  if (finished && !concern) return at("done", "seen");
+  // rule 10 before 9a: a seen finished turn nobody closed shelves after 48 h without a move, as any task does
   if (shelvable(todo, now) && now - last >= SHELVE_AFTER_MS) return at("shelved", "stale");
+  // 9a: seen since it last moved, no PR waits on the owner, and nobody closed it: open, for the owner to check and tick
+  // (#19378); an open concern waits for its report in Other open instead
+  if (finished && !concern) return at("check", "seen");
   return at("other", "rest");
 }
 
 /** When a to-do the triage filed with the finished ones (Just finished or Done) finished, ms: the moment its rule reads
- *  above — its close, its accepting review, its deploy — else its last move (a finished turn the owner has seen since).
+ *  above — its close, its accepting review, its deploy — else its last move.
  *  The Assistant's Finished entry lists what finished less than JUST_DONE_MS ago, seen or not (#10922). 0 when nothing
  *  says. */
 export function finishedAt(todo: Todo, t: Triage): number {

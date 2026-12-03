@@ -128,9 +128,11 @@ fun RequestEditor(
     val local by store.storage.collectAsStateWithLifecycle()
     val version by store.version.collectAsStateWithLifecycle()
     val storageScope = local?.scope
-    var transient by remember(storageScope, request) { mutableStateOf(AnswerDraft()) }
+    // Delivery-only updates keep what the user typed, including on a page without draft storage (#21607).
+    val draftRequest = remember(request) { request.copy(canQueueAnswer = null, answerDelivery = null) }
+    var transient by remember(storageScope, draftRequest) { mutableStateOf(AnswerDraft()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle, request, storageScope) {
+    DisposableEffect(lifecycle, draftRequest, storageScope) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) transient = AnswerDraft() }
         lifecycle.addObserver(observer)
         onDispose { transient = AnswerDraft(); lifecycle.removeObserver(observer) }
@@ -154,8 +156,11 @@ fun RequestEditor(
     InteractionForm(shown, machine, draft, update, busy || !online, uncertain, full,
         { action, submitted, read ->
             if (requestBlock == null || stoppedWork) {
-                storageScope?.let { store.clear(it, request) }
-                transient = AnswerDraft()
+                // An accepted Codex answer can still be refused by the terminal. Keep the draft until the card ends.
+                if (request.canQueueAnswer != true && request.answerDeliveryState == null) {
+                    storageScope?.let { store.clear(it, request) }
+                    transient = AnswerDraft()
+                }
                 onAnswer(action, submitted, read)
             }
         }, onTerminal, onExpand, items.items, readOnly, linkVisible, blockedReason = requestBlock, showTerminalHelp = terminalHelp,

@@ -13,9 +13,9 @@ import (
 
 func decisionAgentReplyService(t *testing.T) (*Service, *fakeHub, Todo) {
 	t.Helper()
-	s, f, todo := newSupervisedService(t)
 	presenceTimes(t, 0, 0)
 	ownerTurnTimes(t, 0, 0)
+	s, f, todo := newSupervisedService(t)
 	waitsForReview(t, s, f, todo.ID, "The agent needs a choice between two rollout options.")
 	if _, err := reviewErr(s, todo.ID, rolloutDecision()); err != nil {
 		t.Fatal(err)

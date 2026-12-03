@@ -17,7 +17,9 @@ export struct AttachmentStrip {
   @Event onPreview: (item: ChatAttachment) => void = () => {};
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Builder imageMenu(item: ChatAttachment) {
-    Menu() { MenuItem({ content: tr('edit') }).enabled(this.actionsEnabled).onClick(() => this.onEdit(item.id)) }
+    Menu() {
+      MenuItem({ content: tr('annotate') }).enabled(this.actionsEnabled).onClick(() => this.onEdit(item.id)).id('chat.attachment.edit.' + item.id)
+    }
   }
   @Builder item(item: ChatAttachment) {
     Row({ space: Tokens.gap }) {

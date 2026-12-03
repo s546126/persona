@@ -41,9 +41,10 @@ func scheduleJSON(t *testing.T, v any) map[string]any {
 func TestScheduleTodoAssociationRegression(t *testing.T) {
 	for _, tool := range []string{"schedule_followup", "schedule_routine"} {
 		t.Run(tool, func(t *testing.T) {
-			s, _, todo := scheduledTodoFixture(t)
+			s, f, todo := scheduledTodoFixture(t)
+			attestScheduleOwnerTurn(t, s, f, "server", "conv1", "每天定时帮我新建或修改这个周期任务")
 			args := map[string]any{"title": "Backfill check", "prompt": "Advance the backfill",
-				"todo_id": todo.ID, "push": "asked"}
+				"todo_id": todo.ID, "push": "asked", "user_requested": true}
 			if tool == "schedule_followup" {
 				args["every"] = "30m"
 			} else {
@@ -89,9 +90,10 @@ func TestScheduleTodoAuthorityRegression(t *testing.T) {
 
 func TestScheduledTodoQuietNoProgressRegression(t *testing.T) {
 	s, f, todo := scheduledTodoFixture(t)
+	attestScheduleOwnerTurn(t, s, f, "server", "conv1", "每天定时帮我新建或修改这个周期任务")
 	if _, err := runJSON(t, s, "conv1", "schedule_followup", map[string]any{
 		"title": "Backfill check", "prompt": "Advance the backfill", "todo_id": todo.ID,
-		"every": "30m", "new_conversation": true, "push": "asked",
+		"every": "30m", "new_conversation": true, "push": "asked", "user_requested": true,
 	}); err != nil {
 		t.Fatal(err)
 	}

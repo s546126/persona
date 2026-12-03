@@ -51,7 +51,7 @@ internal object KnowledgeEdits {
 }
 
 internal class KnowledgeViewModel(
-    connection: KnowledgeConnection,
+    private val connection: KnowledgeConnection,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
     edits: StateFlow<Int> = KnowledgeEdits.revision,
     initialKind: KnowledgeKind = KnowledgeKind.Projects,
@@ -61,6 +61,11 @@ internal class KnowledgeViewModel(
     private val names = mutableMapOf<String, KnowledgeEntry>()
     private var namesScope: HubScope? = null
     private var last: KnowledgePage? = null
+    private val _topicsCuration = MutableStateFlow(TopicsCurationState())
+    val topicsCuration = _topicsCuration.asStateFlow()
+    private val curationReload = MutableStateFlow(0)
+    private var curationToggleJob: Job? = null
+    private var curationScope: HubScope? = null
 
     val page = combine(connection.current, filter, edits) { repository, selection, _ -> repository to selection }
         .flatMapLatest { (repository, selection) -> flow {
@@ -113,9 +118,85 @@ internal class KnowledgeViewModel(
         val listed = if (kind == KnowledgeKind.Recordings) KnowledgeKind.Meetings else kind
         filter.update { it.copy(kind = listed, tag = null) }
     }
+    init {
+        viewModelScope.launch {
+            combine(
+                connection.current,
+                filter.map { it.kind }.distinctUntilChanged(),
+                curationReload,
+            ) { repository, kind, _ -> repository to kind }
+                .collectLatest { (repository, kind) ->
+                    if (repository == null) {
+                        curationToggleJob?.cancel()
+                        curationScope = null
+                        _topicsCuration.value = TopicsCurationState()
+                        return@collectLatest
+                    }
+                    if (curationScope != repository.scope) {
+                        curationToggleJob?.cancel()
+                        curationScope = repository.scope
+                        _topicsCuration.value = TopicsCurationState()
+                    }
+                    if (kind != KnowledgeKind.Topics) return@collectLatest
+                    val current = _topicsCuration.value
+                    if (current.loaded && current.loadError == null) return@collectLatest
+                    try {
+                        val enabled = repository.topicsCurationEnabled()
+                        if (connection.current.value?.scope == repository.scope) {
+                            _topicsCuration.value = TopicsCurationState(supported = true, loaded = true, enabled = enabled)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: UnsupportedOperationException) {
+                        if (connection.current.value?.scope == repository.scope) {
+                            _topicsCuration.value = TopicsCurationState(supported = false, loaded = true)
+                        }
+                    } catch (error: Exception) {
+                        if (connection.current.value?.scope == repository.scope) {
+                            _topicsCuration.value = TopicsCurationState(
+                                supported = true,
+                                loaded = true,
+                                enabled = null,
+                                loadError = operationFeedback(error).text,
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
+    fun setTopicsCuration(enabled: Boolean) {
+        val current = _topicsCuration.value
+        if (!current.supported || current.busy || current.enabled == null) return
+        val repository = connection.current.value ?: return
+        val previous = current.enabled
+        _topicsCuration.value = current.copy(enabled = enabled, busy = true, saveError = null)
+        curationToggleJob?.cancel()
+        curationToggleJob = viewModelScope.launch {
+            try {
+                val confirmed = repository.setTopicsCurationEnabled(enabled)
+                if (connection.current.value?.scope == repository.scope) {
+                    _topicsCuration.update { it.copy(enabled = confirmed, busy = false, saveError = null) }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (connection.current.value?.scope == repository.scope) {
+                    _topicsCuration.update { it.copy(enabled = previous, busy = false, saveError = operationFeedback(error).text) }
+                }
+            }
+        }
+    }
+
     fun tag(tag: String?) { filter.update { it.copy(tag = tag) } }
     fun query(query: String) { filter.update { it.copy(query = query) } }
-    fun refresh() { filter.update { it.copy(revision = it.revision + 1) } }
+    fun refresh() {
+        filter.update { it.copy(revision = it.revision + 1) }
+        if (filter.value.kind == KnowledgeKind.Topics) {
+            _topicsCuration.update { if (it.supported) it.copy(loaded = false, loadError = null) else it }
+            curationReload.update { it + 1 }
+        }
+    }
 }
 
 internal data class KnowledgeDetailPage(

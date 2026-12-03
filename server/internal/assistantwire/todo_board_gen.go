@@ -78,6 +78,8 @@ type TodoBoardEntry struct {
 	FoldedCount      int               `json:"folded_count,omitempty"`
 	ChildSummary     *TodoChildSummary `json:"child_summary,omitempty"`
 	ParentTitle      string            `json:"parent_title,omitempty"`
+	// The visible open parent in the same direction, supplied by the Task Workspace tree query.
+	PartOf wireids.TodoID `json:"part_of,omitempty"`
 }
 
 // TodoBoardStatusGroup: one board section. Total count includes folded rows. Visible count includes top-level and

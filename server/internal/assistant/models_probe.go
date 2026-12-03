@@ -587,6 +587,9 @@ func (s *Service) providerTest(ctx context.Context, in probeInput) map[string]an
 		out["error"] = i18n.Localize(err, i18n.From(ctx))
 		return out
 	}
+	if warning := claudeAPIWarning(i18n.From(ctx), t.base, t.model); warning != "" {
+		out["api_warning"] = warning
+	}
 	if t.chatAlias != nil && t.api == "chat" {
 		model, err := resolveAPITierAlias(*t.chatAlias, t.model)
 		if err != nil {
@@ -621,7 +624,7 @@ func (s *Service) providerTest(ctx context.Context, in probeInput) map[string]an
 	}
 	if t.api == "chat" && ai.OmitChatEffort(t.base, t.key, t.model, t.via, t.effort) {
 		t.effort = ""
-	} else if messagesAPI(t.api) && ai.OmitMessagesEffort(t.base, t.key, t.model, t.via, t.effort) {
+	} else if messagesAPI(t.api) && ai.OmitMessagesEffort(proto.MessagesBaseURL(t.base), t.key, t.model, t.via, t.effort) {
 		t.effort = ""
 	}
 	if !ai.ApplyReasoningEffort(payload, t.api, t.model, t.effort) {
@@ -650,7 +653,7 @@ func (s *Service) providerTest(ctx context.Context, in probeInput) map[string]an
 		if messagesAPI(t.api) {
 			if readErr == nil && !droppedEffort && (payload["thinking"] != nil || payload["output_config"] != nil) {
 				if rejected, fieldOnly := ai.MessagesRejectsEffort(raw); rejected {
-					ai.RememberMessagesEffortRejection(t.base, t.key, t.model, t.via, t.effort, fieldOnly)
+					ai.RememberMessagesEffortRejection(proto.MessagesBaseURL(t.base), t.key, t.model, t.via, t.effort, fieldOnly)
 					droppedEffort = true
 					delete(payload, "thinking")
 					delete(payload, "output_config")
@@ -1050,6 +1053,7 @@ func parseModelsList(raw []byte) (models []proto.ProviderModel, guessed map[stri
 }
 
 func (s *Service) providerProbeRoutes() {
+	s.handle("POST /api/v1/launchers/api-risk", s.apiRiskRoute())
 	s.handle("POST /api/v1/launchers/test", s.probeRoute(s.providerTest))
 	s.handle("POST /api/v1/launchers/discover", s.probeRoute(s.providerDiscover))
 }

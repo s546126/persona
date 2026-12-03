@@ -474,10 +474,10 @@ func TestRoundToolSet(t *testing.T) {
 	retry := phoneToolRetry
 	phoneToolRetry = time.Millisecond // the fake has no phone: its tools are asked for briefly
 	t.Cleanup(func() { phoneToolRetry = retry })
-	s, _, _ := newBackgroundService(t)
 	devices := newFleetDevs()
 	devices.add("server", "server")
-	s.devs = devices
+	s, _ := newQuietServiceWithOpts(t, nil, shortSuperviseTimings, Options{Devices: devices})
+	s.noBackground = false
 	names := func(set string) []string {
 		t.Helper()
 		params := map[string]any{"session_id": "conv1", "assistant": true}

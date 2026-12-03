@@ -4,7 +4,8 @@ import Testing
 import PersonaWire
 
 /// Replays the section bar's shared cases (#9053, docs/assistant/inbox.md "Section bar"): spec/fixtures/inbox/bar.json,
-/// bar_landing.json and bar_search.json, which the web app and Android replay too. The items go through the projection
+/// bar_landing.json and bar_search.json, which the web app and Android replay too, with Collapsed's own choice laid over
+/// the first two from `collapsed/` (#21821; the web app too, Android in #21822). The items go through the projection
 /// and filters the Inbox page draws from (`InboxProjection`, `InboxBar.waiting`, `InboxBar.Rows`).
 @MainActor
 struct InboxBarFixtureTests {
@@ -12,6 +13,17 @@ struct InboxBarFixtureTests {
 
     private static func data(_ name: String) throws -> Data {
         try Data(contentsOf: repo.appending(path: "spec/fixtures/inbox/" + name))
+    }
+
+    /// A file's cases as a client with Collapsed's own choice replays them (#21821, spec/fixtures/inbox/README.md
+    /// "Collapsed's own choice"): each replaced by the case of the same name in `collapsed/<file>`, whose new cases follow.
+    private static func withCollapsed<C>(_ base: [C], _ over: [C], name: (C) -> String) -> [C] {
+        var byName: [String: C] = [:]
+        for c in over { byName[name(c)] = c }
+        let names = Set(base.map(name))
+        let replaced: [C] = base.map { byName[name($0)] ?? $0 }
+        let added: [C] = over.filter { !names.contains(name($0)) }
+        return replaced + added
     }
 
     // MARK: bar.json
@@ -73,10 +85,13 @@ struct InboxBarFixtureTests {
     }
 
     @Test func everyBarCaseMatches() throws {
-        let fixture = try JSON.decoder.decode(BarFixture.self, from: Self.data("bar.json"))
-        #expect(fixture.operation == "inbox_bar")
-        #expect(!fixture.cases.isEmpty)
-        for c in fixture.cases {
+        let base = try JSON.decoder.decode(BarFixture.self, from: Self.data("bar.json"))
+        let over = try JSON.decoder.decode(BarFixture.self, from: Self.data("collapsed/bar.json"))
+        #expect(base.operation == "inbox_bar")
+        #expect(over.operation == "inbox_bar")
+        let cases = Self.withCollapsed(base.cases, over.cases) { $0.name }
+        #expect(!cases.isEmpty)
+        for c in cases {
             let s = c.input.settings
             let chosen = try #require(InboxChoice(rawValue: s.chosen), "\(c.name): chosen \(s.chosen)")
             let filter = InboxProjection.Filter(source: s.source, kind: s.kind, query: s.query)
@@ -118,18 +133,22 @@ struct InboxBarFixtureTests {
 
         struct Expected: Decodable {
             var choice: String
-            var open_collapsed: Bool
         }
     }
 
     @Test func everyLandingCaseMatches() throws {
-        let fixture = try JSON.decoder.decode(LandingFixture.self, from: Self.data("bar_landing.json"))
-        #expect(fixture.operation == "inbox_bar_landing")
-        #expect(!fixture.cases.isEmpty)
-        for c in fixture.cases {
+        let base = try JSON.decoder.decode(LandingFixture.self, from: Self.data("bar_landing.json"))
+        let over = try JSON.decoder.decode(LandingFixture.self, from: Self.data("collapsed/bar_landing.json"))
+        #expect(base.operation == "inbox_bar_landing")
+        #expect(over.operation == "inbox_bar_landing")
+        // every landing case has its Collapsed-choice version: none is replayed as it was with `open_collapsed`
+        let overNames = Set(over.cases.map { $0.name })
+        #expect(base.cases.allSatisfy { overNames.contains($0.name) })
+        let cases = Self.withCollapsed(base.cases, over.cases) { $0.name }
+        #expect(!cases.isEmpty)
+        for c in cases {
             let landing = InboxBar.landing(c.input.item)
-            #expect(landing.choice.rawValue == c.expected.choice, "\(c.name): choice \(landing.choice)")
-            #expect(landing.openCollapsed == c.expected.open_collapsed, "\(c.name): open collapsed")
+            #expect(landing.rawValue == c.expected.choice, "\(c.name): choice \(landing)")
         }
     }
 

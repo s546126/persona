@@ -107,7 +107,7 @@ impl Session {
     pub fn received(&mut self, batch: Batch) -> Step {
         let backlog = batch.backlog;
         let gap = self.reducer.apply(batch);
-        self.verified = gap == Gap::None && (backlog || self.verified);
+        self.verified = gap == Gap::None && !self.reducer.is_reloading_history() && (backlog || self.verified);
         Step {
             gap: Some(gap),
             requests: self.settle(gap),
@@ -169,7 +169,7 @@ impl Session {
         // Android's catch-up rule (`HubChatRepository.catchUp`): a complete answer with nothing past the covered
         // point verifies the chat again, so a recovered fill restores what a gap cleared. An item beyond `covered`
         // means a live push overtook the page, which is not yet whole.
-        self.verified = gap == Gap::None && !self.overtaken();
+        self.verified = gap == Gap::None && !self.reducer.is_reloading_history() && !self.overtaken();
         self.fill_pages += 1;
         let progressed = self.reducer.covered() > covered_before || to_seq.is_some_and(|to| to > covered_before);
         // A late capped page whose range is already covered must not request the same position again.
@@ -197,6 +197,7 @@ impl Session {
     pub fn finish_fill(&mut self) {
         self.filling = false;
         self.fill_pages = 0;
+        self.reducer.clear_pending_reload();
     }
 
     /// The latest page fetched instead of filling.
@@ -364,5 +365,84 @@ impl Session {
             }
             None => self.openings.clear(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lightweight_tip_reset_requests_latest_once_and_recovers_after_failed_reload() {
+        let mut session = Session::new();
+        let initial = Item::list_from_json(
+            r#"[{"id":"10#0","seq":10,"role":"user","kind":"text","text":"Hi"},{"id":"11#0","seq":11,"role":"assistant","kind":"text","text":"Hello"}]"#,
+        )
+        .unwrap();
+        let step = session.received(Batch {
+            items: initial,
+            history: Some("v1".into()),
+            from_seq: None,
+            to_seq: Some(11),
+            backlog: true,
+            has_more: Some(true),
+            more_after: false,
+        });
+        assert_eq!(step.gap, Some(Gap::None));
+        assert!(session.verified());
+
+        // Tip-reset requests FetchLatest once without clearing items or has_more, and marks session unverified.
+        let reset = session.received(Batch {
+            items: Vec::new(),
+            history: Some("v2".into()),
+            from_seq: Some(11),
+            to_seq: Some(11),
+            backlog: false,
+            has_more: None,
+            more_after: false,
+        });
+        assert_eq!(reset.gap, Some(Gap::Reload));
+        assert_eq!(reset.requests, vec![Request::FetchLatest { fold_work: true }]);
+        assert!(!session.verified());
+        assert_eq!(session.reducer().items().len(), 2);
+        assert_eq!(session.reducer().has_more(), Some(true));
+
+        // Duplicate tip-reset (even with backlog=true) while reload is in flight does not re-verify or re-request.
+        let dup = session.received(Batch {
+            items: Vec::new(),
+            history: Some("v2".into()),
+            from_seq: Some(11),
+            to_seq: Some(11),
+            backlog: true,
+            has_more: None,
+            more_after: false,
+        });
+        assert_eq!(dup.gap, Some(Gap::None));
+        assert!(dup.requests.is_empty());
+        assert!(!session.verified());
+
+        // Failed reload clears pending reload state so a subsequent tip-reset retries FetchLatest.
+        session.finish_fill();
+        let retry = session.received(Batch {
+            items: Vec::new(),
+            history: Some("v2".into()),
+            from_seq: Some(11),
+            to_seq: Some(11),
+            backlog: false,
+            has_more: None,
+            more_after: false,
+        });
+        assert_eq!(retry.gap, Some(Gap::Reload));
+        assert_eq!(retry.requests, vec![Request::FetchLatest { fold_work: true }]);
+
+        // Successful reload commits the new history and restores verified state.
+        let reloaded =
+            Item::list_from_json(r#"[{"id":"11#0","seq":11,"role":"assistant","kind":"text","text":"Updated"}]"#)
+                .unwrap();
+        session.reload(reloaded, Some("v2".into()), Some(11), true);
+        assert!(session.verified());
+        assert_eq!(session.reducer().history(), Some("v2"));
+        assert_eq!(session.reducer().has_more(), Some(true));
+        assert_eq!(session.reducer().items().len(), 1);
     }
 }

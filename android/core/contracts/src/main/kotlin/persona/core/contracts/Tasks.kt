@@ -17,6 +17,8 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.intOrNull
 import persona.core.contracts.generated.TodoDecisionOption
 import persona.core.contracts.generated.TodoCounts
+import persona.core.contracts.generated.TodoBoardProjection
+import persona.core.contracts.generated.TodoChildSummary
 import persona.core.contracts.generated.TodoSummary
 import persona.core.contracts.generated.TodoWait
 
@@ -201,6 +203,17 @@ data class TodoLineageStep(
     val current: Boolean = false,
 )
 
+/** An external responsible party recorded on a to-do (`responsible` on GET /api/v1/todos, #12712). */
+@KeepGeneratedSerializer
+@Serializable(with = TodoResponsibleSerializer::class)
+data class TodoResponsible(
+    @WireEnum("session", "person", "unknown")
+    val kind: String = "unknown",
+    val name: String = "",
+    @SerialName("machine_id") val machineId: String? = null,
+    @SerialName("session_id") val sessionId: String? = null,
+)
+
 /** A todo (docs/assistant/todos.md); a task is one whose [origin] is an assistant conversation. */
 @KeepGeneratedSerializer
 @Serializable(with = TodoSerializer::class)
@@ -281,6 +294,16 @@ data class Todo(
     @WireTime @SerialName("someday_until") val somedayUntil: String? = null,
     /** Server-computed view summary (`view` on GET /api/v1/todos); null from older hubs or without `todo_view`. */
     val view: TodoSummary? = null,
+    /** Private images attached when this to-do was created (`images` on GET /api/v1/todos, #11084); metadata only. */
+    val images: List<TodoImage> = emptyList(),
+    /** Optional knowledge-base project slug (`project` on GET /api/v1/todos, #2581); null when unassigned. */
+    val project: String? = null,
+    /** Optional external responsible party (`responsible` on GET /api/v1/todos, #12712); null when none. */
+    val responsible: TodoResponsible? = null,
+    /** Parent goal title populated under `todos_v2` (`parent_title` on GET /api/v1/todos); null on older hubs. */
+    @SerialName("parent_title") val parentTitle: String? = null,
+    /** Server-computed direct child summary under `todos_v2` (`child_summary` on GET /api/v1/todos); null on older hubs. */
+    @SerialName("child_summary") val childSummary: TodoChildSummary? = null,
 ) {
     val isDone: Boolean get() = doneAt != null
     /** Closed by cancellation, including the legacy supervision-only representation; never counted as completed (#5732). */
@@ -313,6 +336,9 @@ data class Todo(
         is TodoDue.At -> copy(dueAt = due.at.toString(), dueDate = null)
         is TodoDue.Day -> copy(dueAt = null, dueDate = due.day.toString())
     }
+
+    /** The to-do with both `due_at` and `due_date` cleared, matching `PATCH /api/v1/todos/{id}` `{due_at: null}`. */
+    fun withoutDue(): Todo = copy(dueAt = null, dueDate = null)
 }
 
 /** A to-do's due date as `PATCH /api/v1/todos/{id}` sets it: a moment (`due_at`) or a day in the user's time zone (`due_date`). */
@@ -580,6 +606,8 @@ const val TODO_VIEW_FEATURE = "todo_view"
 data class TodosPageResponse(
     val todos: List<Todo> = emptyList(),
     val counts: TodoCounts? = null,
+    val board: TodoBoardProjection? = null,
+    @SerialName("boards_by_manager") val boardsByManager: Map<String, TodoBoardProjection>? = null,
     @SerialName("next_cursor") val nextCursor: String? = null,
     @SerialName("has_more") val hasMore: Boolean? = null,
 )
@@ -663,6 +691,7 @@ object TodoSpaceSerializer : WireSerializer<TodoSpace>(TodoSpace.generatedSerial
 object TodoAgentSerializer : WireSerializer<TodoAgent>(TodoAgent.generatedSerializer())
 object TodoLineageStepSerializer : WireSerializer<TodoLineageStep>(TodoLineageStep.generatedSerializer())
 object TodoPRStatusSerializer : WireSerializer<TodoPRStatus>(TodoPRStatus.generatedSerializer())
+object TodoResponsibleSerializer : WireSerializer<TodoResponsible>(TodoResponsible.generatedSerializer())
 object TodoSerializer : WireSerializer<Todo>(Todo.generatedSerializer())
 object ReviewCheckSerializer : WireSerializer<ReviewCheck>(ReviewCheck.generatedSerializer())
 object TaskReviewSerializer : WireSerializer<TaskReview>(TaskReview.generatedSerializer())

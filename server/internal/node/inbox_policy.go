@@ -19,6 +19,9 @@ const (
 	originInbox = "inbox"
 	// inboxLarkRefusal is deliberately actionable: the model has a supported way to finish its turn without sending.
 	inboxLarkRefusal = "Inbox conversations cannot make outbound Lark calls directly; use inbox_suggest so the owner can confirm the action."
+	// inboxMemoryWriteRefusal tells an Inbox AI twin to record durable conclusions in the knowledge base instead of
+	// shared auto-memory, without blocking on an approval card (#21454).
+	inboxMemoryWriteRefusal = "Inbox conversations do not write to shared auto-memory; record conclusions in the knowledge base with kb_update instead."
 )
 
 // inboxPermissionMode accepts only the manager's dedicated AI-twin field. Missing, Plan and unknown values stay in
@@ -278,12 +281,181 @@ func (n *Node) inboxAgySecretDenyPaths() []string {
 	return patterns
 }
 
-func (n *Node) inboxRuntimePolicy() inboxRuntimePolicy {
+func (n *Node) inboxRuntimePolicy(cwds ...string) inboxRuntimePolicy {
+	patterns := n.inboxAgySecretDenyPaths()
+	for _, pat := range n.inboxSharedMemoryDenyPaths(cwds...) {
+		if !slices.Contains(patterns, pat) {
+			patterns = append(patterns, pat)
+		}
+	}
 	return inboxRuntimePolicy{
-		DenyReadPaths:     n.inboxAgySecretDenyPaths(),
+		DenyReadPaths:     patterns,
 		ForbidElicitation: true,
 		ForceCommandAsk:   true,
 	}
+}
+
+// assistantSharedMemoryDirs returns the assistant's shared auto-memory directories (default profile and any other
+// configured profile copies) for the assistant workspace(s) in cwds, n.dir/assistant, and n.home/.persona/assistant.
+func (n *Node) assistantSharedMemoryDirs(cwds ...string) []string {
+	var dirs []string
+	add := func(dir string) {
+		if dir == "" {
+			return
+		}
+		dir = filepath.Clean(dir)
+		if !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	var candidates []string
+	addCwd := func(c string) {
+		if c = strings.TrimSpace(c); c != "" && !slices.Contains(candidates, c) {
+			candidates = append(candidates, c)
+		}
+	}
+	for _, c := range cwds {
+		addCwd(c)
+	}
+	if n.dir != "" {
+		addCwd(filepath.Join(n.dir, "assistant"))
+	}
+	if n.home != "" {
+		addCwd(identity.AssistantDir(n.home))
+	}
+	for _, cwd := range candidates {
+		if !oneMemory(cwd) {
+			continue
+		}
+		key := memoryKey(cwd)
+		add(n.memoryDir(cwd))
+		for _, p := range n.projectDirs() {
+			add(filepath.Join(p, key, "memory"))
+		}
+	}
+	return dirs
+}
+
+func (n *Node) inboxSharedMemoryDenyPaths(cwds ...string) []string {
+	var patterns []string
+	for _, dir := range n.assistantSharedMemoryDirs(cwds...) {
+		for _, p := range inboxOriginalAndResolved(dir) {
+			pat := filepath.ToSlash(filepath.Clean(p))
+			if pat == "" {
+				continue
+			}
+			pat += "/**"
+			if !slices.Contains(patterns, pat) {
+				patterns = append(patterns, pat)
+			}
+		}
+	}
+	return patterns
+}
+
+func (n *Node) isInboxSharedMemoryPath(rawPath, baseCwd string, sessionCwds ...string) bool {
+	p := strings.TrimSpace(rawPath)
+	if p == "" {
+		return false
+	}
+	if decoded, isURI, bad := inboxDecodeFileURI(p); isURI {
+		if bad {
+			return false
+		}
+		p = decoded
+	}
+	p = proto.ExpandHome(p, n.home)
+	uncleaned := p
+	if !filepath.IsAbs(uncleaned) {
+		if baseCwd != "" {
+			uncleaned = inboxJoinUncleaned(baseCwd, uncleaned)
+		} else {
+			uncleaned = absPath(uncleaned)
+		}
+	}
+	clean := filepath.Clean(uncleaned)
+	candidates := inboxOriginalAndResolved(clean)
+	for _, probe := range []string{uncleaned, clean} {
+		if real, err := n.realPath(probe); err == nil && real != "" && !slices.Contains(candidates, real) {
+			candidates = append(candidates, real)
+		}
+	}
+	patterns := n.inboxSharedMemoryDenyPaths(append(slices.Clone(sessionCwds), baseCwd)...)
+	for _, cand := range candidates {
+		for _, pat := range patterns {
+			if inboxDenyPatternMatches(cand, pat) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (n *Node) isInboxSharedMemoryWrite(toolName string, toolInput json.RawMessage, baseCwd string, sessionCwds ...string) bool {
+	switch toolName {
+	case "Write", "Edit", "MultiEdit", "NotebookEdit":
+	default:
+		return false
+	}
+	p := workspaceToolPath(toolName, toolInput)
+	if p == "" {
+		return false
+	}
+	return n.isInboxSharedMemoryPath(p, baseCwd, sessionCwds...)
+}
+
+func (n *Node) codexPathsTouchSharedMemory(paths []string, grantRoot, cwd, sessionCwd string) bool {
+	for _, p := range paths {
+		if n.isInboxSharedMemoryPath(p, cwd, sessionCwd) {
+			return true
+		}
+	}
+	return grantRoot != "" && n.isInboxSharedMemoryPath(grantRoot, cwd, sessionCwd)
+}
+
+func (n *Node) inboxRuntimePermissionMemoryDenied(toolName string, toolInput json.RawMessage, baseCwd, sessionCwd string) bool {
+	isBash := strings.EqualFold(strings.TrimSpace(toolName), "bash") || strings.EqualFold(strings.TrimSpace(toolName), "run_command")
+	if isBash {
+		return false
+	}
+	if strings.TrimSpace(string(toolInput)) == "" {
+		return false
+	}
+	var v any
+	if err := json.Unmarshal(toolInput, &v); err != nil {
+		return false
+	}
+	var paths, cwds, patterns []string
+	if collectInboxToolPaths(v, 0, &paths, &cwds, &patterns) {
+		return false
+	}
+	bases := []string{}
+	if baseCwd != "" {
+		bases = append(bases, baseCwd)
+	}
+	for _, c := range cwds {
+		if n.isInboxSharedMemoryPath(c, baseCwd, sessionCwd) {
+			return true
+		}
+		if resolved, bad := n.resolveInboxBaseDir(c, baseCwd); !bad {
+			for _, r := range resolved {
+				if r != "" && !slices.Contains(bases, r) {
+					bases = append(bases, r)
+				}
+			}
+		}
+	}
+	if len(bases) == 0 {
+		bases = []string{""}
+	}
+	for _, p := range paths {
+		for _, b := range bases {
+			if n.isInboxSharedMemoryPath(p, b, sessionCwd) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // inboxSecretPathDenied reports whether rawPath (or its resolved symlink target) refers to a credential or secret path

@@ -37,6 +37,7 @@ const (
 	RouteTaskRemoveGate       = "DELETE /api/v1/tasks/{id}/gates/{gid}"
 	RouteTaskListLinks        = "GET /api/v1/tasks/{id}/links"
 	RouteTaskUpdateLink       = "PUT /api/v1/tasks/{id}/links"
+	RouteTaskPatchLink        = "PATCH /api/v1/tasks/{id}/links"
 	RouteTaskAddLink          = "POST /api/v1/tasks/{id}/links"
 	RouteTaskRemoveLink       = "DELETE /api/v1/tasks/{id}/links"
 	RouteTaskPutExternalRun   = "PUT /api/v1/tasks/{id}/external-run"
@@ -50,7 +51,7 @@ var TaskWriteRoutes = []string{
 	RouteTaskListDecisions, RouteTaskRecordDecision, RouteTaskEditDecision, RouteTaskSeen, RouteTaskUnsee, RouteTaskQuiet,
 	RouteTaskBindAgent, RouteTaskUnbindAgent, RouteTaskListHandoffs, RouteTaskHandoff,
 	RouteTaskListGates, RouteTaskAddGate, RouteTaskSatisfyGate, RouteTaskRemoveGate,
-	RouteTaskListLinks, RouteTaskUpdateLink, RouteTaskAddLink, RouteTaskRemoveLink, RouteTaskPutExternalRun, RouteTaskClearExternalRun,
+	RouteTaskListLinks, RouteTaskUpdateLink, RouteTaskPatchLink, RouteTaskAddLink, RouteTaskRemoveLink, RouteTaskPutExternalRun, RouteTaskClearExternalRun,
 }
 
 func init() {

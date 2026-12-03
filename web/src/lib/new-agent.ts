@@ -165,13 +165,17 @@ export interface NewAgentPreset {
   prompt?: string;
   machineId?: string;
   cwd?: string;
-  /** The exact desktop launcher and native project selected by the source page. */
+  /** Prefer the source's host and launcher when the chosen computer still offers them. */
+  host?: string;
   launcher?: string;
+  /** The exact native desktop project selected by the source page. */
   desktopProjectId?: string;
   /** Messages forwarded to a new Agent (#3899; several at once, #3838): their card over the first message, which carries
    *  them in front; and the pictures they had, attached. */
   forwards?: ContextRef[];
   images?: DraftImage[];
+  /** Starting from a read-only conversation keeps its active to-do on the new Agent. */
+  continuation?: { todo?: Session["todo"] };
   /** An exact workspace destination takes precedence over the legacy machine/folder preset. */
   workspace?: WorkspaceTarget;
   /** Hears the Agent started from this opening once its launch is ready, its first message sent (Inbox's "Hand to AI" ›

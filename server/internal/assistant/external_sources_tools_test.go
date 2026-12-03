@@ -19,6 +19,12 @@ func TestGoldenExternalSourceTools(t *testing.T) {
 	mcptoolgolden.CheckList(t, "testdata/prompts/external_sources", "main", s.externalSourceTools(t.Context(), "server", "main"))
 }
 
+func TestGoldenExternalWatchTool(t *testing.T) {
+	s, _ := externalSourceHTTPFixture(t)
+	s.hub.(*fakeHub).hello.Locale = "en"
+	mcptoolgolden.CheckList(t, "testdata/prompts/external_watches", "assistant", s.externalWatchTools(t.Context(), "server", "side"))
+}
+
 func TestExternalSourceToolsRequireMainConversationAndOwnerApproval(t *testing.T) {
 	s, store := externalSourceHTTPFixture(t)
 	ctx := t.Context()

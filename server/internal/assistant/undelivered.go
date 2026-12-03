@@ -109,9 +109,11 @@ type keptMessage struct {
 	// WaitCompaction: the latest try was refused because the conversation was compacting its context
 	// (assistantwire.CodeConversationCompacting). A session list that shows it still compacting does not wake it;
 	// one that shows compaction ended (done, failed, or cleared) wakes it at once.
-	WaitCompaction bool   `json:"wait_compaction,omitempty"`
-	Error          string `json:"error,omitempty"`
-	SignedOut      bool   `json:"signed_out,omitempty"`
+	WaitCompaction bool `json:"wait_compaction,omitempty"`
+	// WaitBehind: never tried yet because earlier messages were already queued ahead of it (CodeUndeliveredAhead).
+	WaitBehind bool   `json:"wait_behind,omitempty"`
+	Error      string `json:"error,omitempty"`
+	SignedOut  bool   `json:"signed_out,omitempty"`
 }
 
 // inDoubt: the latest try may have gone in and nobody said to send it again, so it is only looked for (undeliveredLook).
@@ -233,7 +235,7 @@ func (s *Service) KeepUndelivered(ctx context.Context, p assistantwire.KeepUndel
 	}
 	if p.Code == assistantwire.CodeUndeliveredAhead {
 		// never tried: it goes right after the ones ahead of it, and says so
-		k.Attempts, k.NextAt, k.Error = 0, now, i18n.T(lang, "assistant-undelivered.behind")
+		k.Attempts, k.NextAt, k.WaitBehind, k.Error = 0, now, true, i18n.T(lang, "assistant-undelivered.behind")
 	}
 	if p.Code == assistantwire.CodeDeliveryUnknown {
 		// The first attempt may have typed it: only looked for, never sent again by itself (undeliveredLook), even if
@@ -275,8 +277,12 @@ func undeliveredReason(lang i18n.Lang, code string) string {
 	return i18n.T(lang, "assistant-undelivered.not_started")
 }
 
+func (k keptMessage) queued() bool {
+	return k.State == proto.UndeliveredWaiting && !k.inDoubt() && (k.WaitIdle || k.WaitCompaction || k.WaitBehind)
+}
+
 func (k keptMessage) wire() proto.UndeliveredMessage {
-	m := proto.UndeliveredMessage{ID: k.ID, Text: k.text(), Images: k.images(), At: k.At, State: k.State, Attempts: k.Attempts, Error: k.Error, DeleteOnly: k.SignedOut}
+	m := proto.UndeliveredMessage{ID: k.ID, Text: k.text(), Images: k.images(), At: k.At, State: k.State, Attempts: k.Attempts, Error: k.Error, DeleteOnly: k.SignedOut, Queued: k.queued()}
 	if k.State == proto.UndeliveredWaiting && !k.NextAt.IsZero() {
 		next := k.NextAt
 		m.NextAt = &next
@@ -731,6 +737,7 @@ func (s *Service) undeliveredSend(ctx context.Context, id string) string {
 				m.Error = undeliveredReason(i18n.Lang(m.Lang), code)
 				m.WaitIdle = code == assistantwire.CodeConversationBusy
 				m.WaitCompaction = compacting
+				m.WaitBehind = false
 				// Nothing typed: the mark is as before the try. A first try's is cleared (the next need not look
 				// first); an owner's Retry after a try in doubt still has that try to look for, and stays a Retry.
 				m.TriedAt, m.OwnerRetry = k.TriedAt, k.OwnerRetry
@@ -1032,7 +1039,7 @@ func (s *Service) undeliveredRoutes() {
 					// A new day of tries from now, sent even after a try in doubt: the owner looked and said so.
 					// The line it may have written is still looked for first.
 					m.State, m.At, m.NextAt, m.Attempts, m.OwnerRetry = proto.UndeliveredWaiting, now, now, 0, true
-					m.LookUntil, m.Looks, m.WaitIdle, m.WaitCompaction = time.Time{}, 0, false, false
+					m.LookUntil, m.Looks, m.WaitIdle, m.WaitCompaction, m.WaitBehind = time.Time{}, 0, false, false, false
 				})
 			}
 		}

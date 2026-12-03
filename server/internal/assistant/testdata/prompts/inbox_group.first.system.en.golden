@@ -44,7 +44,7 @@ summary: one sentence in English (at most 40 characters), explaining the current
 reason: at most 12 characters, explaining the tier.
 urgent: true only for tier=action with someone waiting for the user's reply or an imminent deadline (today, within hours); false otherwise.
 settled: include only when an open event is over after this batch and no longer needs the user. Use "replied" if the user themselves replied or handled it in the conversation; "over" if the other party says OK / resolved / no longer needed,
-or someone else answered for them. Its tier cannot then be action. Omit when anything still needs the user or is uncertain.
+or someone else answered for them. Its tier cannot then be action. Omit when anything still needs the user or is uncertain. A user who only took on further work ("I'll send it tomorrow") has not replied: omit it.
 
 What event meta means (connector description):
 示例 meta 说明：messages 是这件事的消息，旧的在前

@@ -45,6 +45,11 @@ internal fun shellSidebarOrganizerPages(
     showHealth: Boolean,
 ): List<SidebarOrganizerPage> = buildList {
     add(SidebarOrganizerPage(
+        key = "home",
+        label = stringResource(persona.feature.assistant.R.string.assistant_overview_title),
+        icon = PersonaIcons.home,
+    ))
+    add(SidebarOrganizerPage(
         key = "inbox",
         label = stringResource(persona.feature.assistant.R.string.assistant_origin_inbox),
         icon = PersonaIcons.inbox,

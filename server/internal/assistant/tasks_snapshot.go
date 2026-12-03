@@ -238,8 +238,10 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 				st = taskStateCanWait
 			case rule == ruleOwnerDecides:
 				st = "owner_wait"
-			case rule == ruleAccepted || rule == ruleSeen:
+			case rule == ruleAccepted:
 				st = "done"
+			case rule == ruleSeen:
+				st = taskStateSeenOpen // the owner has seen it, nobody closed it: open, theirs to tick (#19378)
 			}
 			if st == "not_started" || st == "followup" {
 				var gate *assistantwire.RepoGate
@@ -354,7 +356,7 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 				// A completed round's last reply says more than its earlier progress.
 				// Explicit conclusions, outstanding questions, and progress newer than
 				// the last result timestamp still have their own line.
-				resultReady := st == "done" || st == "auto_done" || st == "awaiting_review" ||
+				resultReady := st == "done" || st == "auto_done" || st == "awaiting_review" || st == taskStateSeenOpen ||
 					(t.Supervision.state(t) == reviewUserCheck && (st == "owner_wait" || st == "followup"))
 				resultAt := lead.UpdatedAt
 				if t.DoneAt != nil && t.DoneAt.After(resultAt) {
@@ -594,6 +596,10 @@ func agentWaits(c proto.Session) bool {
 // taskStateCanWait is the snapshot state of a deferred owner wait: the list section's own name.
 const taskStateCanWait = string(assistantwire.TodoListSectionCanWait)
 
+// taskStateSeenOpen is an ordinary finished turn the owner has seen on a task nobody closed (rule 9a, the To-dos page's
+// Check and close, #19378): open work, not done.
+const taskStateSeenOpen = "seen_open"
+
 func taskStateLabel(st string) string {
 	return map[string]string{"done": "已完成", "auto_done": "已完成（hub 判断做完了，自动关的）", "failed": "没开起来", "needs_you": "等用户",
 		"owner_wait": "等你处理", "awaiting_review": "已交付·待看", taskStateCanWait: "可稍后处理", // i18n-ignore: the model reads these snapshot labels
@@ -605,6 +611,6 @@ func taskStateLabel(st string) string {
 		"stopped":      "随对话一起被停下了（没做完：用户停了交出它的对话，它还没有任何输出；等用户让它继续）",
 		"pr_conflicts": "PR 有冲突", "pr_changes_requested": "PR 待修改", "pr_checks_failed": "PR 检查失败", // i18n-ignore: the model reads these snapshot labels
 		"pr_in_review": "PR 评审中", "pr_checks_pending": "PR 检查中", "pr_waiting_merge": "等合入", // i18n-ignore: the model reads these snapshot labels
-		"parked": "已搁置", "tracking": "跟进中", // i18n-ignore: the model reads these snapshot labels
+		"parked": "已搁置", "tracking": "跟进中", taskStateSeenOpen: "做完一轮，用户看过了，还没关（等用户确认完成后勾掉）", // i18n-ignore: the model reads these snapshot labels
 		"cancelled": "已取消", "waiting": "在等（后台命令、子 Agent 或外部条件，hub 会叫醒它，不用管）", "usage_limit": "订阅的用量额度用完了，等额度重置（没做完；重置前发「继续」也会被拒）"}[st] // i18n-ignore: the model reads it
 }

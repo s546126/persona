@@ -18,11 +18,12 @@ import { TodoListItem } from "./TodoListItem";
 import { ownerCount, OwnerMarkCount } from "./TodoRowMarks";
 
 const SECTION_TONE: Record<TriageSection, string> = {
-  waiting: "text-attention",
+  waiting: "text-status-needs-ink",
   can_wait: "text-ink-2",
   working: "text-orange",
   parked: "text-ink-2",
   just_done: "text-green",
+  check: "text-ink-2",
   other: "text-ink-2",
   todo: "text-ink-2",
   shelved: "text-ink-3",

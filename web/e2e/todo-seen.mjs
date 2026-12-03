@@ -1,6 +1,7 @@
 // End-to-end check of the To-dos page's section order and Got it (#5707, docs/assistant/todo-status-sop.md): unfinished
 // to-dos (PR to merge, Other open) are listed open above Just finished, Shelved and Done stay folded with Done last, and
-// Got it on a Just finished row files it into Done at once, without opening the to-do, its toast's Undo putting it back.
+// Got it on a Just finished row files it into Check and close at once, open and not into Done (#19378), without opening
+// the to-do, its toast's Undo putting it back.
 // Got it sits at the row's right, under the time, on the status line (#6578): the row is as tall and its title as wide
 // as without it, and a finger hits it across 44 px.
 //
@@ -134,7 +135,7 @@ try {
     await sectionShot(page, `todos-${phase}-justdone-${width}-${theme}`);
     if (phase === "after") {
       const names = order.map((s) => s.section);
-      const want = ["waiting", "working", "pr", "other", "just_done", "shelved", "done"].filter((s) => names.includes(s));
+      const want = ["waiting", "working", "pr", "other", "just_done", "check", "shelved", "done"].filter((s) => names.includes(s));
       if (names.join() !== want.join()) fail(`${where}: sections in order ${names.join(", ")}, want ${want.join(", ")}`);
       const folded = order.filter((s) => !s.open).map((s) => s.section);
       if (folded.join() !== ["shelved", "done"].filter((s) => names.includes(s)).join()) fail(`${where}: folded ${folded.join(", ")}, want shelved, done`);
@@ -167,22 +168,21 @@ try {
       if ((await gotIt.innerText()).trim() !== "知道了") fail(`${theme}: Got it reads ${await gotIt.innerText()}`);
       await shot(page, `todos-after-gotit-row-${theme}`);
       await gotIt.click();
-      // filed into Done at once, before the hub's answer comes back
+      // filed into Check and close at once, before the hub's answer comes back
       await page.waitForFunction((tid) => !document.querySelector(`[data-section="just_done"] [data-testid="todo-triage-row"][data-id="${tid}"]`), id, { timeout: 2000 });
       // and the press stayed on Got it: the row under it did not open the to-do
       if (new URL(page.url()).searchParams.has("id")) fail(`${theme}: Got it also opened the to-do (${page.url()})`);
       ok(`${theme}: Got it did not open the to-do`);
-      await page.waitForFunction((tid) => {
-        const s = document.querySelector('[data-testid="todo-section"][data-section="done"]');
-        return s && Number(s.getAttribute("data-todos")) > 0 && s.querySelector("button[aria-expanded]") && !document.querySelector(`[data-section="just_done"] [data-id="${tid}"]`);
-      }, id, { timeout: 5000 });
+      // open, in Check and close with its empty tick, never in Done: nobody closed it (#19378)
+      await page.waitForFunction((tid) => document.querySelector(`[data-section="check"] [data-testid="todo-triage-row"][data-id="${tid}"]`) &&
+        !document.querySelector(`[data-section="done"] [data-id="${tid}"]`) && !document.querySelector(`[data-section="just_done"] [data-id="${tid}"]`), id, { timeout: 5000 });
       const toast = page.getByRole("button", { name: "撤销", exact: true }).first();
       await toast.waitFor({ timeout: 3000 });
       await page.waitForTimeout(300);
       if (shots) await page.screenshot({ path: join(shots, `todos-after-gotit-toast-${theme}.png`) });
       const seen = (await (await hub("/todos")).json()).todos.find((t) => t.id === id)?.seen_at;
       if (!seen) fail(`${theme}: the hub has no seen_at for ${id} after Got it`);
-      ok(`${theme}: Got it filed ${id} into Done and the hub keeps seen_at`);
+      ok(`${theme}: Got it filed ${id} into Check and close and the hub keeps seen_at`);
       await toast.click();
       await page.waitForFunction((tid) => document.querySelector(`[data-section="just_done"] [data-testid="todo-triage-row"][data-id="${tid}"]`), id, { timeout: 5000 });
       const after = (await (await hub("/todos")).json()).todos.find((t) => t.id === id)?.seen_at;

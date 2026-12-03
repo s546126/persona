@@ -183,11 +183,11 @@ func entriesQuery(r *http.Request) (proto.AssistantEntriesParams, error) {
 		case "trust":
 			p.Trust = v
 		case "status":
-			p.Status = v
+			p.Status = proto.AssistantEntryStatus(v)
 		case "tag":
 			p.Tag = v
 		case "type":
-			p.Type = v
+			p.Type = proto.AssistantEntryType(v)
 		case "scope":
 			if err := strictParams("scope", json.RawMessage(v), &p.Scope); err != nil {
 				return p, err
@@ -210,7 +210,7 @@ func (s *Service) markEntryWrong(ctx context.Context, id string) (proto.Assistan
 	if err != nil {
 		return e, err
 	}
-	e.ID = "entry_wrong_" + id
+	e.ID = proto.AssistantEntryID("entry_wrong_" + id)
 	e.Supersedes = id
 	e.Status = "wrong"
 	e.At = time.Time{}
@@ -219,7 +219,7 @@ func (s *Service) markEntryWrong(ctx context.Context, id string) (proto.Assistan
 		return e, err
 	}
 	if publisher, ok := s.hub.(entriesEventPublisher); ok {
-		if err := publisher.EntriesEvent(assistantwire.EventAssistantEntriesChanged, assistantwire.AssistantEntriesChanged{ID: id, RecordID: e.ID, Status: "wrong", Personal: e.Scope.Personal}); err != nil {
+		if err := publisher.EntriesEvent(assistantwire.EventAssistantEntriesChanged, assistantwire.AssistantEntriesChanged{ID: id, RecordID: string(e.ID), Status: "wrong", Personal: e.Scope.Personal}); err != nil {
 			s.logf("entries: change notification could not be delivered")
 		}
 	}

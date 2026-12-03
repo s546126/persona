@@ -452,7 +452,9 @@ func (s *Service) remedyStarted(ctx context.Context, planID, conversation string
 	}
 	_ = s.patchPlanTask(ctx, planID, i, func(pt *PlanTask) {
 		if pt.Start != nil {
-			pt.Start.State, pt.Start.Pane, pt.Start.At = remedyStarted, "", time.Now().UTC()
+			st := *pt.Start
+			st.State, st.Pane, st.At = remedyStarted, "", time.Now().UTC()
+			pt.Start = &st
 		}
 	})
 	s.remedyStep(ctx, conversation, t.TodoID, startRemedyBody{Action: "started", By: cmp.Or(t.Start.By, "assistant"), Attempt: t.Start.Attempt})

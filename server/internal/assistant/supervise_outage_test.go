@@ -312,15 +312,16 @@ func TestOutageHoldPreservesOwnerDecisionAndUnrelatedFailures(t *testing.T) {
 			TurnError: "503 Service Unavailable", UpdatedAt: time.Now().Add(-time.Second),
 		},
 	)
-	if len(codexTodo.Agents) > 0 {
-		s.todos.mu.Lock()
-		if cur := s.todos.todos[codexTodo.ID]; cur != nil && len(cur.Agents) > 0 {
-			cur.Agents[0].SessionID = "s2"
-			cur.Agents[0].Agent = "codex"
-			codexTodo = *cur
-		}
-		s.todos.mu.Unlock()
+	// Its agent links off the plan's goroutine: wait for it, or the task stays claude's, in the claude outage below
+	// (superviseJudged reads the task as it is now, #21624).
+	waitFor(t, "the codex task's agent", func() bool { return len(todoNow(s, codexTodo.ID).Agents) > 0 })
+	s.todos.mu.Lock()
+	if cur := s.todos.todos[codexTodo.ID]; cur != nil && len(cur.Agents) > 0 {
+		cur.Agents[0].SessionID = "s2"
+		cur.Agents[0].Agent = "codex"
+		codexTodo = *cur
 	}
+	s.todos.mu.Unlock()
 
 	// Only claude is in a provider-wide outage.
 	d.setCapacity(saturated("claude", time.Now().Add(10*time.Minute), false))

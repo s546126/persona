@@ -26,7 +26,9 @@ func TestTaskWorkspaceOrchestrationRelayed(t *testing.T) {
 	w := hubCall(h, http.MethodGet, prefix+"/hierarchy/"+parent.ID, "")
 	var got assistantwire.WorkspaceHierarchy
 	if err := json.Unmarshal(w.Body.Bytes(), &got); w.Code != http.StatusOK || err != nil ||
-		!slices.Equal(got.Children, []assistantwire.TaskID{assistantwire.TaskID(child.ID)}) {
+		!slices.Equal(got.Children, []assistantwire.TaskID{assistantwire.TaskID(child.ID)}) || len(got.ChildItems) != 1 ||
+		got.ChildItems[0].ID.String() != child.ID || got.ChildItems[0].Title != "Run the smoke tests" ||
+		got.ChildItems[0].Manager.String() != assistantwire.AssistantID {
 		t.Fatalf("hub hierarchy GET: %d %s (%v)", w.Code, w.Body, err)
 	}
 }

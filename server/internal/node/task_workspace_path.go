@@ -3,6 +3,7 @@ package node
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -79,4 +80,15 @@ func workspaceSamePath(a, b string) bool {
 	}
 	sb, err := os.Lstat(b)
 	return err == nil && os.SameFile(sa, sb)
+}
+
+// workspaceStillListed reports whether `git worktree list --porcelain` still
+// names path, a checkout whose directory may already be gone. Git for Windows
+// lists paths with forward slashes, so a listed path is compared in native
+// form; nothing else about it is relaxed (#21550).
+func workspaceStillListed(fields []string, path string) bool {
+	return slices.ContainsFunc(fields, func(field string) bool {
+		listed, ok := strings.CutPrefix(strings.TrimSpace(field), "worktree ")
+		return ok && listed != "" && filepath.Clean(filepath.FromSlash(listed)) == path
+	})
 }

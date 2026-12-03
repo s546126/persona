@@ -279,3 +279,41 @@ func TestParseInjectedAskLater(t *testing.T) {
 		t.Fatal("a user's text taken for an ask_later message")
 	}
 }
+
+func TestParseAskLaterAnswers(t *testing.T) {
+	raw := RenderAskLater(AskLater{
+		When:      "12-03 21:00",
+		Questions: []string{"Add tomorrow's event to reminders?", "Notify me later?", "Deploy?", "Deploy? → stage"},
+		Answers: []AskTodoChoice{
+			{Question: "Add tomorrow's event to reminders?", Choice: "Don't add"},
+			{Question: "Notify me later?", Choice: "No\n  thanks"},
+			{Question: "Deploy?", Choice: "Yes → staging → canary"},
+			{Question: "Deploy? → stage", Choice: "Skip → keep current"},
+		},
+	})
+	wrapped := RenderCardWakeRetry(CardWakeRetry{Language: "English", Original: raw, OwnerAnswer: true})
+	for _, sample := range []struct {
+		name, text string
+	}{
+		{"raw", raw},
+		{"retry_wrapped", wrapped},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			got := ParseAskLaterAnswers(sample.text)
+			if len(got) != 4 ||
+				got[0].Question != "Add tomorrow's event to reminders?" || got[0].Choice != "Don't add" ||
+				got[1].Question != "Notify me later?" || got[1].Choice != "No thanks" ||
+				got[2].Question != "Deploy?" || got[2].Choice != "Yes → staging → canary" ||
+				got[3].Question != "Deploy? → stage" || got[3].Choice != "Skip → keep current" {
+				t.Fatalf("ParseAskLaterAnswers(%s) = %+v", sample.name, got)
+			}
+		})
+	}
+	if got := ParseAskLaterAnswers("用户在卡片上回答了：\n- Q → A"); len(got) != 0 {
+		t.Fatalf("ParseAskLaterAnswers accepted text without ask_later marker: %+v", got)
+	}
+	expired := RenderAskLater(AskLater{When: "12-03 21:00", Questions: []string{"Q?"}, Expired: "Moved to to-do."})
+	if got := ParseAskLaterAnswers(expired); len(got) != 0 {
+		t.Fatalf("ParseAskLaterAnswers returned answers for expired card: %+v", got)
+	}
+}

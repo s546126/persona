@@ -42,7 +42,8 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 	lang := s.commandInputLang(p.Interactions)
 	for _, ix := range p.Interactions {
 		// Display-copy, approval-batch, decision-class and outbound-sender fields are manager-owned at every node-controlled ingress.
-		ix.MirrorOf, ix.MirrorMain, ix.AnswerDelivery = "", false, ""
+		ix.MirrorOf, ix.MirrorMain = "", false
+		ix.AnswerState = proto.AnswerDelivery{}
 		ix.Delegating, ix.Delegate, ix.PushLevel = false, nil, ""
 		ix.ApprovalBatchID, ix.ApprovalItemID = "", ""
 		ix.OwnerProposal, ix.NoExpiry = false, false
@@ -94,7 +95,7 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 		}
 		if _, ok := listed[id]; ok {
 			replaced[id] = true
-		} else if pd.answerDelivery == proto.AnswerQueued {
+		} else if pd.answerDelivery.IsQueued() {
 			// A rollout receipt may withdraw the card before the in-flight node
 			// call returns. Let that call decide whether our answer delivered.
 			continue

@@ -65,24 +65,24 @@ func TestMemoryExtensionStandingChoiceUTF8Boundary(t *testing.T) {
 		f := standingMain
 		f.ExtensionStanding = budget
 		// 3-byte runes: an entry of exactly budget bytes is carried alone.
-		exact := proto.AssistantEntry{ID: memoryExtensionIDPrefix + "qa-exact", Text: strings.Repeat("记", budget/3) + strings.Repeat("a", budget%3)}
+		exact := proto.AssistantEntry{ID: proto.AssistantEntryID(memoryExtensionIDPrefix + "qa-exact"), Text: strings.Repeat("记", budget/3) + strings.Repeat("a", budget%3)}
 		if len(exact.Text) != budget {
 			t.Fatalf("exact entry is %d bytes, want %d", len(exact.Text), budget)
 		}
-		if got := entryIDList(assembleEntries([]proto.AssistantEntry{exact}, f, knownGeneral).Entries); !slices.Equal(got, []string{exact.ID}) {
+		if got := entryIDList(assembleEntries([]proto.AssistantEntry{exact}, f, knownGeneral).Entries); !slices.Equal(got, []string{string(exact.ID)}) {
 			t.Errorf("budget %d: the entry of exactly the budget = %v", budget, got)
 		}
 		// One more 4-byte rune past it: left out whole, the smaller older one still goes.
-		over := proto.AssistantEntry{ID: memoryExtensionIDPrefix + "qa-over", Text: exact.Text[:budget-3] + "😀"}
-		small := proto.AssistantEntry{ID: memoryExtensionIDPrefix + "qa-small", Text: "记忆"}
+		over := proto.AssistantEntry{ID: proto.AssistantEntryID(memoryExtensionIDPrefix + "qa-over"), Text: exact.Text[:budget-3] + "😀"}
+		small := proto.AssistantEntry{ID: proto.AssistantEntryID(memoryExtensionIDPrefix + "qa-small"), Text: "记忆"}
 		a := assembleEntries([]proto.AssistantEntry{small, over}, f, knownGeneral)
-		if got := entryIDList(a.Entries); !slices.Equal(got, []string{small.ID}) {
+		if got := entryIDList(a.Entries); !slices.Equal(got, []string{string(small.ID)}) {
 			t.Errorf("budget %d: one byte over = %v, want only the small one", budget, got)
 		}
 		// Mixed CJK entries: whole, valid, within the budget.
 		var mixed []proto.AssistantEntry
 		for i := range 200 {
-			mixed = append(mixed, proto.AssistantEntry{ID: memoryExtensionIDPrefix + "qa-cjk-" + strconv.Itoa(i), Text: strings.Repeat("原则画像", 10+i%7) + "😀"})
+			mixed = append(mixed, proto.AssistantEntry{ID: proto.AssistantEntryID(memoryExtensionIDPrefix + "qa-cjk-" + strconv.Itoa(i)), Text: strings.Repeat("原则画像", 10+i%7) + "😀"})
 		}
 		total := 0
 		for _, e := range assembleEntries(mixed, f, knownGeneral).Entries {

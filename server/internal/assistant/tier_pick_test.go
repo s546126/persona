@@ -279,7 +279,9 @@ func TestTaskStartRecordsTheDispatch(t *testing.T) {
 	if w := request(s, http.MethodPost, "/api/v1/task-plans/"+p.ID+"/start", ""); w.Code != http.StatusOK {
 		t.Fatalf("start: %d %s", w.Code, w.Body)
 	}
-	waitFor(t, "the dispatch record", func() bool { return len(st.memStore.modelRoutings()) >= 2 })
+	waitFor(t, "the dispatch record and linked agent", func() bool {
+		return len(st.memStore.modelRoutings()) >= 2 && len(onlyTodo(s).Agents) == 1
+	})
 	rows := st.memStore.modelRoutings()
 	todo := onlyTodo(s)
 	if len(rows) != 2 || len(todo.Agents) != 1 {

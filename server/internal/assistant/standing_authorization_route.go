@@ -207,7 +207,13 @@ func (s *Service) approveStandingInteraction(ix proto.Interaction) bool {
 		directories = append(directories, grant.Directory)
 	}
 	assessment, err := s.assessStandingInteraction(ctx, ix, task.Title+"\n"+task.Notes, directories...)
-	if err != nil || !assessment.WithinTask || !assessment.Complete || !assessment.Proceed {
+	if err != nil {
+		if _, _, _, plain := standingInteractionAction(ix); !plain {
+			s.markStandingFallback(ix) // the judge could not decide: the card is the owner's, as the grant promised
+		}
+		return false
+	}
+	if !assessment.WithinTask || !assessment.Complete || !assessment.Proceed {
 		return false
 	}
 	for _, action := range assessment.Actions {
@@ -524,4 +530,15 @@ func (s *Service) standingTaskAllows(ctx context.Context, task Todo, action stri
 		}
 	}
 	return false
+}
+
+// markStandingFallback records that the standing-authorization judge could not decide on card ix (its model was
+// unavailable, too slow, or gave no usable verdict). The card goes back to the owner as an escalated card, so the hold
+// on unrouted internal Agent cards (holdUnroutedInternalAgentCard, #21546) does not keep it from them.
+func (s *Service) markStandingFallback(ix proto.Interaction) {
+	s.fleet.mu.Lock()
+	defer s.fleet.mu.Unlock()
+	if p := s.fleet.interactions[ix.ID]; p != nil && p.ix.CreatedAt.Equal(ix.CreatedAt) {
+		p.standingFallback = true
+	}
 }

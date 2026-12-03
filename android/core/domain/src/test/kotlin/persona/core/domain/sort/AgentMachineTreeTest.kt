@@ -85,7 +85,7 @@ class AgentMachineTreeTest {
         val rows = listOf(row("one", "space", "work-new", date = 3), row("one", "space", "unread", "unread"),
             row("one", "space", "needs", "needs_you"), row("one", "space", "work-old"))
         val tree = buildAgentList(rows, settings = MachineSpaceTree)
-        assertEquals(listOf("needs", "work-new", "work-old", "unread"), (tree.groups.single().visibleRows.map { it.session.sessionId }).zhAny())
+        assertEquals(listOf("needs", "unread", "work-new", "work-old"), (tree.groups.single().visibleRows.map { it.session.sessionId }).zhAny())
         assertEquals(tree, buildAgentList(rows.reversed(), settings = MachineSpaceTree))
         val state = buildAgentList(rows, settings = AgentListSettings(grouping = AgentGrouping.State))
         assertTrue(state.machines.isEmpty())

@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -169,9 +171,12 @@ func (s *Service) checkMatchedDispatchReuseAt(ctx context.Context, taskIndex int
 	for _, reason := range task.DistinctFrom {
 		if strings.TrimSpace(reason.TodoID) == todo.ID && strings.TrimSpace(reason.Reason) != "" {
 			if (ownerStarts(ctx) && strings.TrimSpace(reason.Reason) == ownerOverlapOverrideReason) ||
-				(!s.todoHasActiveAgent(ctx, todo) && !s.reusableDispatchAgent(ctx, todo)) ||
-				s.dispatchSeparation(ctx, task, todo, reason.Reason) {
+				(!s.todoHasActiveAgent(ctx, todo) && !s.reusableDispatchAgent(ctx, todo)) {
 				return nil
+			}
+			separate, err := s.dispatchSeparation(ctx, task, todo, reason.Reason)
+			if err != nil || separate {
+				return err
 			}
 			break
 		}
@@ -228,19 +233,23 @@ func (s *Service) reusableDispatchAgent(ctx context.Context, t Todo) bool {
 }
 
 // Validate the explanation semantically; uncertainty keeps the original Agent.
-func (s *Service) dispatchSeparation(ctx context.Context, task PlanTask, todo Todo, reason string) bool {
+func (s *Service) dispatchSeparation(ctx context.Context, task PlanTask, todo Todo, reason string) (bool, error) {
 	judgeCtx, cancel := context.WithTimeout(ctx, dispatchSimilarityTimeout)
 	defer cancel()
 	raw, _ := json.Marshal(map[string]string{"existing": todo.Title, "proposed": task.Title + "\n" + task.Goal + "\n" + stripContext(task.Prompt), "reason": reason})
 	var result struct {
-		Separate bool   `json:"separate"`
+		Separate *bool  `json:"separate"`
 		Evidence string `json:"evidence"`
 	}
-	if err := s.purposeModelFor("inbox.judge", "dispatch_reuse").JSON(judgeCtx, prompts.RenderDispatchSeparation(), string(raw), &result); err != nil {
-		return false
+	err := s.purposeModelFor("inbox.judge", "dispatch_reuse").JSON(judgeCtx, prompts.RenderDispatchSeparation(), string(raw), &result)
+	if err != nil || result.Separate == nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(judgeCtx.Err(), context.DeadlineExceeded) {
+			return false, i18n.Err("assistant-tasks.automatic_start_timeout")
+		}
+		return false, i18n.Err("assistant-tasks.automatic_start_unavailable")
 	}
 	quote := strings.TrimSpace(result.Evidence)
-	return result.Separate && len([]rune(quote)) >= 4 && strings.Contains(reason, quote)
+	return *result.Separate && len([]rune(quote)) >= 4 && strings.Contains(reason, quote), nil
 }
 
 func sessionIDPrefix(token, session string) bool {

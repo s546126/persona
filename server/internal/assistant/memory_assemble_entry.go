@@ -218,7 +218,7 @@ func (s *Service) memoryExtensionEntries(ctx context.Context, personal bool) mem
 func (b memoryExtensionBatch) assistantEntries() []proto.AssistantEntry {
 	out := make([]proto.AssistantEntry, 0, len(b.Entries))
 	for _, e := range b.Entries {
-		out = append(out, proto.AssistantEntry{ID: memoryExtensionIDPrefix + e.ID, Text: e.Text, OriginSpace: e.OriginSpace,
+		out = append(out, proto.AssistantEntry{ID: proto.AssistantEntryID(memoryExtensionIDPrefix + e.ID), Text: e.Text, OriginSpace: e.OriginSpace,
 			Category: e.Categories, Tag: e.Tags, Scope: proto.AssistantEntryScope{Executor: "any", Personal: true}, Status: "active"})
 	}
 	return out
@@ -257,7 +257,7 @@ func (s *Service) memorySources(ctx context.Context, ledger []proto.AssistantEnt
 	ledgerUse, extUse := s.memoryEntryUses(ctx, ledger), s.memoryExtensionUses(ctx, ext.Tagged)
 	all := append(extEntries, ledger...)
 	return all, func(e proto.AssistantEntry) infoUse {
-		if strings.HasPrefix(e.ID, memoryExtensionIDPrefix) {
+		if strings.HasPrefix(string(e.ID), memoryExtensionIDPrefix) {
 			return extUse(e)
 		}
 		return ledgerUse(e)

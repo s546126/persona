@@ -1,6 +1,8 @@
 import { canonicalPersonaLink } from '../core/WireCompatibility';
 import { url, util } from '@kit.ArkTS';
-import type { ExtensionPresentation } from '../core/ExtensionPresentation';
+import { HTML_CARD_MAX_REPLY, HTML_CARD_MAX_URL } from '../core/AssistantHTMLCard';
+import type { HTMLCardRequest } from '../core/AssistantHTMLCard';
+import type { AssistantActionDisplayEntry, ExtensionPresentation } from '../core/ExtensionPresentation';
 import { extensionUIActionSlotsForView } from '../core/ExtensionViewTree';
 import type { ExtensionViewRecord } from '../core/ExtensionViewTree';
 import type { ClientModel } from './ClientModel';
@@ -799,6 +801,27 @@ export class AssistantViewModel implements ExtensionPresentation {
   get hasActionRecord(): boolean { return !!this.actionRecord; }
   get actionState(): string { return Wire.text(this.actionRecord || {}, 'status'); }
   get actionError(): string { return Wire.text(this.actionRecord || {}, 'error'); }
+  get actionRecordText(): string { return Wire.text(this.actionRecord || {}, 'text'); }
+  get actionRecordEntries(): AssistantActionDisplayEntry[] {
+    const record = this.actionRecord;
+    if (!record) return [];
+    const values = Wire.record(record['values']);
+    const entries: AssistantActionDisplayEntry[] = [];
+    for (const name of Object.keys(values).sort()) {
+      const value = values[name];
+      if (typeof value === 'string') entries.push({ label: name, value: value as string });
+    }
+    return entries;
+  }
+  get htmlExecutionEnabled(): boolean {
+    const features = this.client?.features;
+    const bridgeAllowed = Array.isArray(features) && features.includes('assistant_html_bridge');
+    return this.active && this.ownerCurrent() && this.complete && this.valid && !this.forcedReadOnly &&
+      !!this.client && this.client.connected && bridgeAllowed;
+  }
+  get htmlBridgeEnabled(): boolean { return this.htmlExecutionEnabled && this.registered; }
+  get htmlAnswered(): boolean { return !!(this.actionRecord || this.attempt || this.acknowledged || this.locked); }
+  get htmlFallbackText(): string { return this.fallbackText; }
   get canRetryOriginal(): boolean { return !!this.attempt && !this.attempt.sending && this.attempt.state === 'uncertain' && !this.acknowledged; }
   get selectedSummaryKey(): string {
     if (this.actionRecord) return 'assistant_view_selected_' + (['pending', 'sent', 'failed'].includes(this.actionState) ? this.actionState : 'unknown');
@@ -1194,6 +1217,189 @@ export class AssistantViewModel implements ExtensionPresentation {
   private actionPath(): string {
     return '/api/v1/assistant/conversations/' + segment(this.conversation) + '/views/' + segment(this.key) +
       '/actions?manager=' + segment(this.owner);
+  }
+
+  private htmlActionPath(): string {
+    return '/api/v1/assistant/conversations/' + segment(this.conversation) + '/views/' + segment(this.key) +
+      '/html-actions?manager=' + segment(this.owner);
+  }
+
+  private hasHTMLComponent(componentKey: string): boolean {
+    if (!componentKey) return false;
+    for (const sectionValue of array(this.view['sections'])) {
+      const section = Wire.record(sectionValue);
+      for (const itemValue of array(section['items'])) {
+        const item = Wire.record(itemValue);
+        if (Wire.text(item, 'type') === 'html' && Wire.text(item, 'key') === componentKey) return true;
+      }
+    }
+    return false;
+  }
+
+  async performHTMLAction(componentKey: string, request: HTMLCardRequest, expectedVersion: number): Promise<boolean> {
+    if (!this.htmlBridgeEnabled || !this.admitted()) {
+      this.error = !this.registered ? 'assistant_view_unavailable' : 'offline';
+      this.revision++;
+      return false;
+    }
+    if (expectedVersion !== this.viewVersion) {
+      this.error = 'assistant_view_changed';
+      this.changedNeedsConfirmation = true;
+      this.revision++;
+      return false;
+    }
+    if (!this.hasHTMLComponent(componentKey)) {
+      this.error = 'assistant_view_unavailable';
+      this.revision++;
+      return false;
+    }
+    const repository = this.repository;
+    const client = this.client;
+    if (!repository || !client) {
+      this.error = 'offline';
+      this.revision++;
+      return false;
+    }
+    const id = util.generateRandomUUID();
+    const path = this.htmlActionPath();
+    const generation = this.clientGeneration;
+    const scope = this.scopeKey;
+    const targetKey = this.targetKey;
+    const activityVisit = this.activityVisit;
+    const page = this.currentPage;
+
+    if (request.kind === 'open') {
+      if (!request.url || request.url.length > HTML_CARD_MAX_URL) {
+        this.error = 'assistant_view_invalid_target';
+        this.revision++;
+        return false;
+      }
+      const target = assistantViewOpenTarget(request.url);
+      if (!target) {
+        this.error = 'assistant_view_invalid_target';
+        this.revision++;
+        return false;
+      }
+      const keys = ['kind', 'component_key', 'expected_version', 'url', 'client_msg_id', 'confirmed'];
+      const vals: Object[] = ['open', componentKey, expectedVersion, request.url, id, true];
+      if (page) { keys.push('page'); vals.push(page); }
+      const body = Wire.payload(keys, vals);
+      const admit = (): boolean => this.activityVisit === activityVisit && this.admitted(generation, scope, targetKey);
+      this.busy = true;
+      this.error = '';
+      this.revision++;
+      try {
+        const result = await repository.call(path, 'POST', body, id, admit);
+        if (!this.admitted(generation, scope, targetKey) || this.activityVisit !== activityVisit) return false;
+        const resolvedUrl = Wire.text(result, 'open') || request.url;
+        const verified = assistantViewOpenTarget(resolvedUrl);
+        if (!verified) {
+          this.error = 'assistant_view_invalid_target';
+          this.revision++;
+          return false;
+        }
+        this.effect = Wire.payload(['kind', 'address'], [verified.kind, verified.address]);
+        this.effectRevision++;
+        this.error = '';
+        this.revision++;
+        return true;
+      } catch (error) {
+        if (this.admitted(generation, scope, targetKey) && this.activityVisit === activityVisit) {
+          await this.handleHTMLActionError(error as Error);
+        }
+        return false;
+      } finally {
+        if (this.ownerCurrent(generation, scope, targetKey)) {
+          this.busy = false;
+          this.revision++;
+        }
+      }
+    }
+
+    const trimmed = request.text.trim();
+    if (!trimmed || Array.from(trimmed).length > HTML_CARD_MAX_REPLY) {
+      this.error = 'assistant_view_form_invalid';
+      this.revision++;
+      return false;
+    }
+    if (this.actionRecord || this.attempt || this.acknowledged || this.locked) {
+      this.error = 'assistant_view_syncing';
+      this.revision++;
+      return false;
+    }
+    const keys = ['kind', 'component_key', 'expected_version', 'text', 'client_msg_id', 'confirmed'];
+    const vals: Object[] = ['reply', componentKey, expectedVersion, trimmed, id, true];
+    if (page) { keys.push('page'); vals.push(page); }
+    const body = Wire.payload(keys, vals);
+    const admit = (): boolean => this.activityVisit === activityVisit && this.admitted(generation, scope, targetKey) &&
+      !this.actionRecord && !this.acknowledged && !this.locked;
+    this.busy = true;
+    this.error = '';
+    this.revision++;
+    try {
+      const result = await repository.call(path, 'POST', body, id, admit);
+      if (!this.admitted(generation, scope, targetKey) || this.activityVisit !== activityVisit) return false;
+      const action = Wire.object(result, 'action');
+      if (this.validActionRecord(action)) {
+        this.mergeActionRecord(action);
+      } else {
+        this.acknowledged = true;
+        this.locked = true;
+      }
+      this.error = this.actionRecord ? '' : 'assistant_view_syncing';
+      this.revision++;
+      const feed = this.feed;
+      if (feed) {
+        feed.refresh().then(() => {
+          if (this.active && this.ownerCurrent(generation, scope, targetKey)) this.mergeSources();
+        }).catch(() => {});
+      }
+      return true;
+    } catch (error) {
+      if (this.admitted(generation, scope, targetKey) && this.activityVisit === activityVisit) {
+        await this.handleHTMLActionError(error as Error);
+      }
+      return false;
+    } finally {
+      if (this.ownerCurrent(generation, scope, targetKey)) {
+        this.busy = false;
+        this.revision++;
+      }
+    }
+  }
+
+  private async handleHTMLActionError(error: Error): Promise<void> {
+    const fields = error as Object as Record<string, Object>;
+    const status = typeof fields['status'] === 'number' ? fields['status'] as number : 0;
+    const code = Wire.text(fields, 'code', error.message);
+    if (status === 409 && code === 'view_changed') {
+      this.acknowledged = false;
+      this.locked = false;
+      this.error = 'assistant_view_changed';
+      this.changedNeedsConfirmation = true;
+      this.selection = undefined;
+      this.confirmationRevision++;
+      this.revision++;
+      await this.recoverFeed();
+      return;
+    }
+    if (status === 409 && code === 'already_answered') {
+      this.acknowledged = false;
+      this.locked = true;
+      this.error = 'assistant_view_syncing';
+      this.revision++;
+      await this.recoverFeed();
+      return;
+    }
+    if (code === 'pending_action') {
+      this.locked = true;
+      this.error = 'assistant_view_syncing';
+      this.revision++;
+      await this.recoverFeed();
+      return;
+    }
+    this.error = status === 401 || status === 403 ? 'permission_denied' : status === 404 ? 'assistant_view_unavailable' : 'assistant_view_submit_failed';
+    this.revision++;
   }
 
   private async sendAttempt(attempt: AssistantAttempt, retry: boolean): Promise<void> {

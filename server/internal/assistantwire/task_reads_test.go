@@ -15,7 +15,7 @@ func TestReadTaskPageFiltersCorePhases(t *testing.T) {
 		{TaskListFilterActive, []CoreTaskPhase{
 			CoreTaskPhaseIdle, CoreTaskPhaseWorking, CoreTaskPhaseWaiting, CoreTaskPhaseNeedsYou, CoreTaskPhasePendingReview,
 		}},
-		{TaskListFilterNeedsYou, []CoreTaskPhase{CoreTaskPhaseNeedsYou}},
+		{TaskListFilterNeedsYou, []CoreTaskPhase{CoreTaskPhaseNeedsYou, CoreTaskPhasePendingReview}},
 		{TaskListFilterClosed, []CoreTaskPhase{CoreTaskPhaseDone, CoreTaskPhaseCancelled}},
 	} {
 		page, err := ReadTaskPage(url.Values{"filter": {string(tc.filter)}})

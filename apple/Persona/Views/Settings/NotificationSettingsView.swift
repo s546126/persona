@@ -248,7 +248,7 @@ struct NotificationSettingsView: View {
                               accessibilityID: "notify.lowDistraction",
                               isOn: Binding { on } set: { saveLowDistraction($0) })
         } footer: {
-            Text("For all your devices. When on, questions, approvals, decisions only you can make, your reminders and the main conversation's notices still notify you; task results, “Please verify” requests and other conversations' notices wait for the briefing and Held Pushes, and finished agents stay silent.")
+            Text("For all your devices. When on, questions, approvals, decisions only you can make, your reminders and the main conversation's notices still notify you; task results, “Please verify” requests and other conversations' notices wait for the briefing and Notifications, and finished agents stay silent in Notifications.")
         }
     }
 
@@ -272,6 +272,9 @@ struct NotificationSettingsView: View {
                 let saved = try await api.setPushLnMode(on)
                 guard request == lowDistractionRequest else { return }
                 lowDistraction = saved.enabled
+                #if os(iOS)
+                AssistantNotificationsStore.shared.handlePushGradingChanged(enabled: saved.enabled)
+                #endif
                 Haptics.success()
             } catch {
                 guard request == lowDistractionRequest else { return }

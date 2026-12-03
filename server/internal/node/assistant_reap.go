@@ -319,10 +319,12 @@ func (n *Node) compactIdle(p *assistantProc) {
 	startedAt := time.Now().UTC()
 	p.compacting, p.compacted = true, true
 	p.releaseCompaction = state.IsMain
+	p.compactionStartedAt = startedAt
 	p.compactLang, p.compactCanceled = "", false
 	p.lastActive = startedAt
 	p.mu.Unlock()
 	if state.IsMain {
+		n.beginAutomaticCompact(p.id)
 		n.state.update(p.id, func(st *sessionState) bool {
 			st.Compaction = &proto.Compaction{State: proto.CompactionRunning, StartedAt: startedAt}
 			if st.IdleCompaction != nil && !st.IdleCompaction.Attempted {

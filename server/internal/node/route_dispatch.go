@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -379,6 +380,29 @@ func (n *Node) codexSessionIDForRoute(id string, route proto.SessionRouteRef) st
 		return pub
 	}
 	return id
+}
+
+// codexTerminalControlRoute selects the live Codex pane on this session's own row.
+// The caller has already checked the lease epoch. An app-server lease can carry chat,
+// but only this pane can take its screen's keys or close its terminal.
+func (n *Node) codexTerminalControlRoute(method, id string) proto.SessionRouteRef {
+	if method != "session.keys" && method != "session.close" {
+		return proto.SessionRouteRef{}
+	}
+	a, ok := n.agent(id)
+	if !ok || a.Agent != "codex" || a.PaneID == "" || a.AgentStatus == proto.StatusOffline || n.isAssistantSession(id) {
+		return proto.SessionRouteRef{}
+	}
+	h, _, err := n.paneHost(a.PaneID)
+	if err != nil || !drivesScreen(h) {
+		return proto.SessionRouteRef{}
+	}
+	if method == "session.close" {
+		if _, ok := h.(host.Organizer); !ok {
+			return proto.SessionRouteRef{}
+		}
+	}
+	return terminalAgentRoute(a).Ref()
 }
 
 // codexLoadedSummary aggregates status and core metadata across ready app-server instances holding id's thread

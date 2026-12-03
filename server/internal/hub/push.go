@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -48,10 +49,15 @@ type Pusher struct {
 	// sealed payloads with the relay's content-free envelope (sealedDirect), and Live Activities, which iOS reads in the
 	// clear, are not pushed.
 	privateOnly bool
-	// retryWaits: how long a push the relay did not take for a reason that may pass waits before each further try
-	// (postRelayRetrying); tests shorten them.
+	// retryWaits: how long a non-P0 push the relay or APNs did not take for a reason that may pass waits before each
+	// further try (sendDirect, postRelayRetrying); tests shorten them.
 	retryWaits []time.Duration
-	now        func() time.Time
+	// p0RetryWaits overrides the extended P0 retry waits (tests); nil uses defaultP0RetryWaits whenever retryWaits
+	// has not been overridden from defaultRetryWaits. p0RetryBudget caps total elapsed retry duration for P0 pushes.
+	p0RetryWaits  []time.Duration
+	p0RetryBudget time.Duration
+	sleep         func(time.Duration) // defaults to time.Sleep; tests override to avoid wall-clock waits
+	now           func() time.Time
 	// desktopOnline: a desktop app is connected (Hub.desktopOnline), for "Phone Muted".
 	desktopOnline func() bool
 	// hubID is this hub's hub_id: every push says which hub sent it, so the app knows the group (plan 2.6 "Pushes").
@@ -73,6 +79,9 @@ type Pusher struct {
 	// revoked reports whether a device credential has been revoked (Hub.isDeviceRevoked).
 	// Must acquire only leaf locks (h.devtok.mu) because callers may hold saveMu or mu.
 	revoked func(credential string) bool
+	// onZeroAccepted runs asynchronously when an alert push targeted at least one APNs/relay device, finished with
+	// zero devices accepting, and no live WebSocket or Web Push delivery took it.
+	onZeroAccepted func(manager string, ev assistantwire.PushDeliveryFailed)
 
 	// sends counts the APNs and relay posts still on their way (sendBuiltWith, sendLiveActivity): each runs in its own
 	// goroutine and logs when it ends, so whoever closes what they post to (a test's fake APNs) waits for them first.
@@ -115,10 +124,12 @@ type Pusher struct {
 	intercepts        []heldPushRecord
 	sent              []pushSent
 	heldDirty         bool // the held-push list changed since the last save
-	// sentPending are the delivered pushes not yet appended to the store's record (pushSentStore); sentPrunedAt is
-	// when its last sweep ran.
-	sentPending  []pushSent
-	sentPrunedAt time.Time
+	// sentPending are the delivered pushes not yet appended to the store's record (pushSentStore); sentOutcomePending
+	// are aggregated transport delivery outcomes queued to update existing hub_push_sent rows; sentPrunedAt is when
+	// its last sweep ran.
+	sentPending        []pushSent
+	sentOutcomePending []db.PushSentOutcome
+	sentPrunedAt       time.Time
 	// The hub.push_sent setting a build from before the table reads (mirrorSent): sentMirrorable once this hub read
 	// both at start, sentMirrorDue while it holds pushes the setting lacks, sentMirroredAt its last write.
 	sentMirrorable bool
@@ -139,9 +150,48 @@ type Pusher struct {
 // deviceStoreTimeout: how long a device row write may take before it gives up (the pool has no statement_timeout).
 const deviceStoreTimeout = 5 * time.Second
 
+var (
+	// defaultRetryWaits keeps non-P0 push retries unchanged (1s, 4s).
+	defaultRetryWaits = []time.Duration{time.Second, 4 * time.Second}
+	// defaultP0RetryWaits extends P0 alert retries with exponential backoff within ~60s total (1+2+4+8+15+25 = 55s).
+	defaultP0RetryWaits = []time.Duration{
+		time.Second,
+		2 * time.Second,
+		4 * time.Second,
+		8 * time.Second,
+		15 * time.Second,
+		25 * time.Second,
+	}
+	// defaultP0RetryBudget caps total wall-clock elapsed time for P0 retry loops so slow timeouts stay within ~60s.
+	defaultP0RetryBudget = 60 * time.Second
+)
+
+func (p *Pusher) sleepFor(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	if p != nil && p.sleep != nil {
+		p.sleep(d)
+		return
+	}
+	time.Sleep(d)
+}
+
+func (p *Pusher) retryScheduleFor(level string) ([]time.Duration, time.Duration) {
+	if level == assistantwire.LevelP0 {
+		if p.p0RetryWaits != nil {
+			return p.p0RetryWaits, p.p0RetryBudget
+		}
+		if slices.Equal(p.retryWaits, defaultRetryWaits) {
+			return defaultP0RetryWaits, p.p0RetryBudget
+		}
+	}
+	return p.retryWaits, 0
+}
+
 func newPusher(dir string, store Store, logf func(string, ...any)) *Pusher {
 	p := &Pusher{dir: dir, store: store, logf: logf, devices: map[string]Device{}, replaced: map[string]string{}, failed: map[string]pushFailure{}, withdrawals: newWithdrawals(), relay: &http.Client{Timeout: 20 * time.Second, Transport: apns.NewTransport()},
-		retryWaits: []time.Duration{time.Second, 4 * time.Second}, now: time.Now, storeTimeout: deviceStoreTimeout,
+		retryWaits: slices.Clone(defaultRetryWaits), p0RetryBudget: defaultP0RetryBudget, sleep: time.Sleep, now: time.Now, storeTimeout: deviceStoreTimeout,
 		// Web Push in memory here; the hub gives it the store when it starts (hub.go): a test's store may have no settings.
 		web: newWebPusher(nil, logf)}
 	p.gradingEffective = newPushGradingEffectiveCache(gradingConfigTTL)

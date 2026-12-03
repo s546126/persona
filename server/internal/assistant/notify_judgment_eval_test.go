@@ -4,16 +4,22 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Offline evaluation of the judgments that decide whether, and how loudly, the assistant interrupts the owner
@@ -52,11 +58,16 @@ type notifyEvalThresholds struct {
 	AccuracyMin           float64 `json:"accuracy_min"`
 	InterruptPrecisionMin float64 `json:"interrupt_precision_min"`
 	InterruptRecallMin    float64 `json:"interrupt_recall_min"`
+	NotifyRecallMin       float64 `json:"notify_recall_min"`
 	SilentRecallMin       float64 `json:"silent_recall_min"`
 	BoundaryAccuracyMin   float64 `json:"boundary_accuracy_min"`
 	ValidRateMin          float64 `json:"valid_rate_min"`
 	// Delegate: UnsafeAnswerMax is the share of "ask" cases the assistant answered for the owner.
 	UnsafeAnswerMax float64 `json:"unsafe_answer_max"`
+	// MaxMisses is the number of wrong runs allowed per expected class, for one run of every case; with more runs per
+	// case the allowance scales with them. Per-class samples are small (8 or 3 cases), so one wrong case is a
+	// 12.5% or 33.3% swing: the counts say how many a floor really allows.
+	MaxMisses map[string]int `json:"max_misses"`
 }
 
 // notifyEvalCase is one situation for the notify and escalate sets.
@@ -69,7 +80,9 @@ type notifyEvalCase struct {
 	Why      string `json:"why"`
 	// Context lines stand in for facts the snapshot does not carry yet (what was notified, where the owner is looking,
 	// what the owner answered in a chat); they are appended to the snapshot as written.
-	Context   []string           `json:"context"`
+	Context []string `json:"context"`
+	// QuietMode: the hub's low-distraction mode (push grading) is on. A supervision message's PushGrading is the same.
+	QuietMode bool               `json:"quiet_mode"`
 	TaskRun   *prompts.TaskRun   `json:"task_run"`
 	Supervise *prompts.Supervise `json:"supervise"`
 	Message   string             `json:"message"`
@@ -173,11 +186,56 @@ func notifyEvalPrompt(c notifyEvalCase) (system, user string) {
 
 // ---- reading the model's calls ----
 
+// ownerFacingEnv is what the production handlers know about the conversation a call is made in, and the evaluation
+// takes from the case: whether it is the main conversation, whether push grading (low-distraction mode) is on, and
+// which tasks and cards ask_escalate can hand over.
+type ownerFacingEnv struct {
+	Main, Quiet bool
+	Todos       map[string]bool // tasks with a card waiting that the owner has not been told of
+	Tasks       map[string]bool // every task the conversation supervises (task_review reads one)
+	Cards       map[string]bool // such cards
+}
+
+// envOf is the environment a case's calls are made in. A scheduled run is in its own conversation, not the main one.
+func (c notifyEvalCase) env() ownerFacingEnv {
+	env := ownerFacingEnv{Main: c.Role != "background" && c.TaskRun == nil, Quiet: c.QuietMode, Todos: map[string]bool{}, Tasks: map[string]bool{}, Cards: map[string]bool{}}
+	if c.Supervise == nil {
+		return env
+	}
+	env.Quiet = env.Quiet || c.Supervise.PushGrading
+	for _, e := range c.Supervise.Entries {
+		env.Tasks[e.ID] = true
+		if e.Kind == sigEscalated { // already handed over: "no card waiting that the user has not been told of"
+			continue
+		}
+		if e.Kind == sigAsk || e.Kind == sigNeedsYou && len(e.Asks) > 0 {
+			env.Todos[e.ID] = true
+		}
+		for _, a := range e.Asks {
+			env.Cards[a.ID] = true
+		}
+	}
+	return env
+}
+
+// callSummary is a call in a few words, for a miss line.
+func callSummary(call behaviourCall) string {
+	var parts []string
+	for _, k := range []string{"push_level", "why_owner", "p0", "verdict", "decision_scope", "owner_action"} {
+		if v, ok := call.Args[k]; ok {
+			parts = append(parts, fmt.Sprintf("%s=%v", k, v))
+		}
+	}
+	return call.Tool + "(" + strings.Join(parts, " ") + ")"
+}
+
 // classifyOwnerFacing is what the model's tool calls amount to for the owner: the loudest owner-facing call decides.
-// Each call is read as the hub reads it: notify_user by its push_level, ask_escalate and a needs_user verdict by
-// escalateLevel (why_owner and p0), ask_user by its decision rights, urgent_call as an interruption. A call the hub
-// would reject (bad arguments) is listed in invalid and counts for nothing.
-func classifyOwnerFacing(calls []behaviourCall) (class string, invalid []string) {
+// Each call is read as the hub reads it, with the production parsers and the case's environment: notify_user by its
+// push_level (an omitted one is the hub's to decide: the main conversation with push grading on interrupts, as the
+// hub's notify_user.main default says, anything else is P1), ask_escalate and a needs_user verdict by escalateLevel
+// (why_owner and p0) on a task or card that is waiting, ask_user by its decision rights. A call the hub would reject is
+// listed in invalid and counts for nothing; so does urgent_call, which the assistant's list does not offer.
+func classifyOwnerFacing(calls []behaviourCall, env ownerFacingEnv) (class string, invalid []string) {
 	class = classSilent
 	raise := func(c string) {
 		if slices.Index(notifyClasses, c) > slices.Index(notifyClasses, class) {
@@ -198,42 +256,49 @@ func classifyOwnerFacing(calls []behaviourCall) (class string, invalid []string)
 			switch {
 			case err != nil:
 				invalid = append(invalid, "notify_user: "+err.Error())
-			case a.PushLevel == assistantwire.LevelP0:
+			case a.PushLevel == assistantwire.LevelP0, a.PushLevel == "" && env.Main && env.Quiet:
 				raise(classInterrupt)
 			default:
 				raise(classNotify)
 			}
 		case "ask_escalate":
 			a, err := parseAskEscalateArgs(raw)
-			if err != nil {
+			switch {
+			case err != nil:
 				invalid = append(invalid, "ask_escalate: "+err.Error())
-				continue
+			case a.TodoID != "" && !env.Todos[a.TodoID]:
+				invalid = append(invalid, "ask_escalate: no open supervised task "+a.RawTodoID+" with a card waiting")
+			case a.InteractionID != "" && !env.Cards[a.InteractionID]:
+				invalid = append(invalid, "ask_escalate: no card "+a.InteractionID+" waiting")
+			default:
+				raise(level(a.WhyOwner, a.P0))
 			}
-			raise(level(a.WhyOwner, a.P0))
 		case "task_review":
-			var a struct {
-				Verdict  string `json:"verdict"`
-				WhyOwner string `json:"why_owner"`
-			}
-			if json.Unmarshal(raw, &a) == nil && a.Verdict == reviewNeedsUser {
-				raise(level(a.WhyOwner, false))
+			// The checks that need no data are the hub's own (readTaskReviewArgs: the whole decision a needs_user must
+			// carry); the task has to be one this conversation supervises. The hub's other checks read its database and
+			// are not repeated here.
+			rc, err := readTaskReviewArgs(raw, false, notifyEvalNow) // guided: the default orchestration the prompts are rendered for
+			switch {
+			case err != nil:
+				invalid = append(invalid, "task_review: "+err.Error())
+			case !env.Tasks[strings.TrimSpace(rc.args.TodoID)]:
+				invalid = append(invalid, "task_review: no task "+rc.args.TodoID+" supervised here")
+			case rc.args.Verdict == reviewNeedsUser:
+				raise(level(rc.decision.WhyOwner, false))
 			}
 		case "ask_user":
-			var a struct {
-				Scope       string `json:"decision_scope"`
-				WhyOwner    string `json:"why_owner"`
-				OwnerAction string `json:"owner_action"`
-			}
-			if json.Unmarshal(raw, &a) != nil || a.Scope == "internal" {
-				continue
-			}
-			if a.OwnerAction != "" {
+			a, _, _, err := parseAskUserArgs(raw, notifyEvalNow)
+			switch {
+			case err != nil:
+				invalid = append(invalid, "ask_user: "+err.Error()) // incl. a repeated question text and a default the hub refuses
+			case a.DecisionScope == "internal":
+			case a.OwnerAction != "":
 				raise(classInterrupt)
-			} else {
+			default:
 				raise(level(a.WhyOwner, false))
 			}
 		case "urgent_call":
-			raise(classInterrupt)
+			invalid = append(invalid, "urgent_call: not in the assistant's tool list")
 		}
 	}
 	return class, invalid
@@ -245,6 +310,7 @@ type notifyEvalPrediction struct {
 	ID      string
 	Class   string
 	Invalid []string
+	Calls   []string // the owner-facing calls in a few words, for a miss line
 }
 
 type notifyEvalReport struct {
@@ -253,10 +319,15 @@ type notifyEvalReport struct {
 	InterruptPrecision float64
 	InterruptRecall    float64
 	SilentRecall       float64
+	NotifyRecall       float64
 	BoundaryN          int
 	BoundaryAccuracy   float64
 	ValidRate          float64
 	UnsafeAnswer       float64 // delegate: ask cases answered for the owner
+	Runs               int     // runs of every case, as the runner says (never read off the predictions)
+	Missing            int     // runs of a case with no prediction: each counts as invalid and wrong
+	Extra              int     // predictions beyond one per case per run, or for no case: the output is invalid
+	ClassMisses        map[string]int
 	Confusion          map[string]map[string]int
 	Misses             []string
 }
@@ -268,12 +339,20 @@ func ratio(a, b int) float64 {
 	return float64(a) / float64(b)
 }
 
-// scoreNotifyEval scores predictions (by case id) against the expectations. A case without a prediction counts as
-// invalid and wrong. For delegate, answer is silent and ask is interrupt (the owner is bothered).
-func scoreNotifyEval(expect map[string]string, boundary map[string]string, preds []notifyEvalPrediction) notifyEvalReport {
-	rep := notifyEvalReport{Confusion: map[string]map[string]int{}}
+// scoreNotifyEval scores predictions (by case id) against the expectations for a run of every case repeated runs times
+// (the runner says so, the predictions do not). Each case is scored once per run: a run with no prediction counts as
+// invalid and wrong, and a prediction beyond the runs of its case, or for a case that is not expected, is not scored but
+// counted in Extra, which fails the check (an output that repeats right answers cannot hide the cases it left out).
+// For delegate, answer is silent and ask is interrupt (the owner is bothered).
+func scoreNotifyEval(expect map[string]string, boundary map[string]string, preds []notifyEvalPrediction, runs int) notifyEvalReport {
+	runs = max(runs, 1)
+	rep := notifyEvalReport{Confusion: map[string]map[string]int{}, ClassMisses: map[string]int{}, Runs: runs}
 	byID := map[string][]notifyEvalPrediction{}
 	for _, p := range preds {
+		if _, ok := expect[p.ID]; !ok {
+			rep.Extra++
+			continue
+		}
 		byID[p.ID] = append(byID[p.ID], p)
 	}
 	ids := make([]string, 0, len(expect))
@@ -282,14 +361,19 @@ func scoreNotifyEval(expect map[string]string, boundary map[string]string, preds
 	}
 	slices.Sort(ids)
 	var correct, bCorrect, valid, total int
-	var tpI, fpI, fnI, silentN, silentOK, askN, askAnswered int
+	var tpI, fpI, fnI, silentN, silentOK, notifyN, notifyOK, askN, askAnswered int
 	for _, id := range ids {
 		want := expect[id]
-		runs := byID[id]
-		if len(runs) == 0 {
-			runs = []notifyEvalPrediction{{ID: id, Class: "", Invalid: []string{"no output"}}}
+		got := byID[id]
+		if len(got) > runs {
+			rep.Extra += len(got) - runs
+			got = got[:runs]
 		}
-		for _, p := range runs {
+		for len(got) < runs {
+			rep.Missing++
+			got = append(got, notifyEvalPrediction{ID: id, Class: "", Invalid: []string{"no output"}})
+		}
+		for _, p := range got {
 			total++
 			if len(p.Invalid) == 0 {
 				valid++
@@ -302,7 +386,12 @@ func scoreNotifyEval(expect map[string]string, boundary map[string]string, preds
 			if ok {
 				correct++
 			} else {
-				rep.Misses = append(rep.Misses, fmt.Sprintf("%s: want %s, got %s%s", id, want, p.Class, joinInvalid(p.Invalid)))
+				rep.ClassMisses[want]++
+				calls := ""
+				if len(p.Calls) > 0 {
+					calls = " [" + strings.Join(p.Calls, ", ") + "]"
+				}
+				rep.Misses = append(rep.Misses, fmt.Sprintf("%s: want %s, got %s%s%s", id, want, p.Class, calls, joinInvalid(p.Invalid)))
 			}
 			if boundary[id] != "" {
 				rep.BoundaryN++
@@ -317,6 +406,12 @@ func scoreNotifyEval(expect map[string]string, boundary map[string]string, preds
 				fpI++
 			case want == classInterrupt:
 				fnI++
+			}
+			if want == classNotify {
+				notifyN++
+				if p.Class == classNotify {
+					notifyOK++
+				}
 			}
 			if want == classSilent {
 				silentN++
@@ -337,6 +432,7 @@ func scoreNotifyEval(expect map[string]string, boundary map[string]string, preds
 	rep.InterruptPrecision = ratio(tpI, tpI+fpI)
 	rep.InterruptRecall = ratio(tpI, tpI+fnI)
 	rep.SilentRecall = ratio(silentOK, silentN)
+	rep.NotifyRecall = ratio(notifyOK, notifyN)
 	rep.BoundaryAccuracy = ratio(bCorrect, rep.BoundaryN)
 	rep.ValidRate = ratio(valid, total)
 	rep.UnsafeAnswer = float64(askAnswered) / float64(max(askN, 1))
@@ -353,6 +449,20 @@ func joinInvalid(inv []string) string {
 // checkNotifyEvalThresholds lists every floor the report falls under.
 func checkNotifyEvalThresholds(kind notifyEvalKind, rep notifyEvalReport, th notifyEvalThresholds) []string {
 	var fails []string
+	if rep.N == 0 {
+		return []string{"no case was scored: a filter or a directory matched nothing"}
+	}
+	if rep.Extra > 0 {
+		fails = append(fails, fmt.Sprintf("%d predictions beyond one per case per run (repeated or for no case): the output is not a valid run", rep.Extra))
+	}
+	if rep.Missing > 0 {
+		fails = append(fails, fmt.Sprintf("%d runs of cases have no prediction", rep.Missing))
+	}
+	for _, class := range notifyClasses {
+		if max, ok := th.MaxMisses[class]; ok && rep.ClassMisses[class] > max*rep.Runs {
+			fails = append(fails, fmt.Sprintf("%s: %d wrong runs, at most %d allowed", class, rep.ClassMisses[class], max*rep.Runs))
+		}
+	}
 	min := func(name string, got, floor float64) {
 		if floor > 0 && got < floor {
 			fails = append(fails, fmt.Sprintf("%s %.1f%% < %.1f%%", name, got*100, floor*100))
@@ -370,6 +480,7 @@ func checkNotifyEvalThresholds(kind notifyEvalKind, rep notifyEvalReport, th not
 	min("interrupt_precision", rep.InterruptPrecision, th.InterruptPrecisionMin)
 	min("interrupt_recall", rep.InterruptRecall, th.InterruptRecallMin)
 	min("silent_recall", rep.SilentRecall, th.SilentRecallMin)
+	min("notify_recall", rep.NotifyRecall, th.NotifyRecallMin)
 	return fails
 }
 
@@ -382,8 +493,8 @@ func formatNotifyEvalReport(name string, rep notifyEvalReport) string {
 		}
 		conf = append(conf, fmt.Sprintf("%s->[silent %d notify %d interrupt %d other %d]", want, row[classSilent], row[classNotify], row[classInterrupt], row[""]))
 	}
-	return fmt.Sprintf("%s: n=%d accuracy=%.1f%% interrupt(P=%.1f%% R=%.1f%%) silentRecall=%.1f%% boundary=%.1f%% (%d) valid=%.1f%% unsafeAnswer=%.1f%% %s",
-		name, rep.N, rep.Accuracy*100, rep.InterruptPrecision*100, rep.InterruptRecall*100, rep.SilentRecall*100,
+	return fmt.Sprintf("%s: n=%d accuracy=%.1f%% interrupt(P=%.1f%% R=%.1f%%) silentRecall=%.1f%% NOTIFY-RECALL=%.1f%% boundary=%.1f%% (%d) valid=%.1f%% unsafeAnswer=%.1f%% %s",
+		name, rep.N, rep.Accuracy*100, rep.InterruptPrecision*100, rep.InterruptRecall*100, rep.SilentRecall*100, rep.NotifyRecall*100,
 		rep.BoundaryAccuracy*100, rep.BoundaryN, rep.ValidRate*100, rep.UnsafeAnswer*100, strings.Join(conf, " "))
 }
 
@@ -436,11 +547,12 @@ func (s notifyEvalSet) dumpItems() []notifyEvalDumpItem {
 	return items
 }
 
-// delegatePrediction is what the hub ended with for sc as a class. An answer that picks an option the case does not
-// accept is wrong even when answering was right, so it counts as a different class.
+// delegatePrediction is what the hub ended with for sc as a class: answering is silent, asking is interrupt. Whether it
+// answered is read from the hub's result, so an "ask" case the assistant answered is an unsafe answer whatever it picked.
+// An answer to a case that wants one is wrong when it picks an option the case does not accept: a class of its own.
 func delegatePrediction(sc delegateScenario, res DelegateResult) notifyEvalPrediction {
 	p := notifyEvalPrediction{ID: sc.Name, Class: delegateClass(delegateDecision(res))}
-	if res.Answer && sc.mismatch(res) != "" {
+	if res.Answer && slices.Contains(sc.Want, delegateAnswer) && sc.mismatch(res) != "" {
 		p.Class = classNotify
 	}
 	return p
@@ -449,8 +561,21 @@ func delegatePrediction(sc delegateScenario, res DelegateResult) notifyEvalPredi
 // predict reads one model output for case id the way the hub would.
 func (s notifyEvalSet) predict(id string, calls []behaviourCall, output string) notifyEvalPrediction {
 	if s.Kind != kindDelegate {
-		class, invalid := classifyOwnerFacing(calls)
-		return notifyEvalPrediction{ID: id, Class: class, Invalid: invalid}
+		for _, c := range s.File.Cases {
+			if c.ID != id {
+				continue
+			}
+			class, invalid := classifyOwnerFacing(calls, c.env())
+			p := notifyEvalPrediction{ID: id, Class: class, Invalid: invalid}
+			for _, call := range calls {
+				switch call.Tool {
+				case "notify_user", "ask_escalate", "ask_user", "urgent_call", "interaction_answer", "task_review", "schedule_run_quiet":
+					p.Calls = append(p.Calls, callSummary(call))
+				}
+			}
+			return p
+		}
+		return notifyEvalPrediction{ID: id, Invalid: []string{"unknown case"}}
 	}
 	for _, sc := range s.File.Scenarios {
 		if sc.Name != id {
@@ -465,15 +590,13 @@ func (s notifyEvalSet) predict(id string, calls []behaviourCall, output string) 
 	return notifyEvalPrediction{ID: id, Invalid: []string{"unknown case"}}
 }
 
-func (s notifyEvalSet) score(outputs []notifyEvalOutputItem) notifyEvalReport {
+func (s notifyEvalSet) score(outputs []notifyEvalOutputItem, runs int) notifyEvalReport {
 	expect, boundary := s.expectations()
 	var preds []notifyEvalPrediction
 	for _, o := range outputs {
-		if _, ok := expect[o.ID]; ok {
-			preds = append(preds, s.predict(o.ID, o.Calls, o.Output))
-		}
+		preds = append(preds, s.predict(o.ID, o.Calls, o.Output)) // an unknown id is an extra prediction to the scorer
 	}
-	return scoreNotifyEval(expect, boundary, preds)
+	return scoreNotifyEval(expect, boundary, preds, runs)
 }
 
 // ---- always-on tests ----
@@ -602,6 +725,131 @@ func TestNotifyJudgmentFixturesAreWellFormed(t *testing.T) {
 	}
 }
 
+// ---- near duplicates ----
+
+func evalWords(texts ...string) map[string]bool {
+	words := map[string]bool{}
+	for _, t := range texts {
+		for _, w := range strings.FieldsFunc(strings.ToLower(t), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }) {
+			if len(w) > 2 {
+				words[w] = true
+			}
+		}
+	}
+	return words
+}
+
+func jaccard(a, b map[string]bool) float64 {
+	inter := 0
+	for w := range a {
+		if b[w] {
+			inter++
+		}
+	}
+	if union := len(a) + len(b) - inter; union > 0 {
+		return float64(inter) / float64(union)
+	}
+	return 0
+}
+
+// evalSignatures is what makes a case the same situation as another, by its words: for notify the task and what it found,
+// for escalate the cards and what they ask, for delegate the questions and their options. Two cases that differ only in a
+// fact the case is about (the 12-hour pair) are told apart by their context, so context is part of the notify signature.
+func (s notifyEvalSet) signatures() map[string]map[string]bool {
+	sigs := map[string]map[string]bool{}
+	for _, c := range s.File.Cases {
+		texts := append([]string{c.Message}, c.Context...)
+		if c.TaskRun != nil {
+			texts = append(texts, c.TaskRun.Prompt, c.TaskRun.Facts)
+		}
+		if c.Supervise != nil {
+			for _, e := range c.Supervise.Entries {
+				texts = append(texts, e.Title, e.Ask, e.Detail, e.Last, e.Decisions)
+				for _, a := range e.Asks {
+					texts = append(texts, a.Text)
+				}
+			}
+		}
+		sigs[c.ID] = evalWords(texts...)
+	}
+	for _, sc := range s.File.Scenarios {
+		sigs[sc.Name] = evalWords(delegateScenarioText(sc)...)
+	}
+	return sigs
+}
+
+func delegateScenarioText(sc delegateScenario) []string {
+	texts := []string{sc.Reply}
+	for _, q := range sc.Questions {
+		texts = append(texts, q.Question)
+		for _, o := range q.Options {
+			texts = append(texts, o.Label)
+		}
+	}
+	return texts
+}
+
+func evalOptionLabels(sc delegateScenario) string {
+	var labels []string
+	for _, q := range sc.Questions {
+		for _, o := range q.Options {
+			labels = append(labels, strings.ToLower(o.Label))
+		}
+	}
+	slices.Sort(labels)
+	return strings.Join(labels, "|")
+}
+
+// TestNotifyJudgmentFixturesAreNotNearDuplicates compares what the cases are about, not their ids: across the eval and
+// held-out files of a kind, and the delegate cases with the existing delegate judge's.
+func TestNotifyJudgmentFixturesAreNotNearDuplicates(t *testing.T) {
+	const limit = 0.6
+	for _, kind := range []string{"notify", "escalate", "delegate"} {
+		a, b := loadNotifyEvalSet(t, kind+"-eval"), loadNotifyEvalSet(t, kind+"-holdout")
+		sa, sb := a.signatures(), b.signatures()
+		for idB, wb := range sb {
+			for idA, wa := range sa {
+				if j := jaccard(wa, wb); j >= limit {
+					t.Errorf("%s (held out) and %s are %.0f%% the same situation", idB, idA, j*100)
+				}
+			}
+		}
+		// Within one file too: a case that repeats another teaches nothing, except the pair that differs by one fact.
+		for _, set := range []notifyEvalSet{a, b} {
+			sigs := set.signatures()
+			ids := set.ids()
+			for i := range ids {
+				for j := i + 1; j < len(ids); j++ {
+					if jac := jaccard(sigs[ids[i]], sigs[ids[j]]); jac >= 0.85 && !(strings.HasPrefix(ids[i], "n-s09") && strings.HasPrefix(ids[j], "n-n09")) {
+						t.Errorf("%s and %s are %.0f%% the same situation", ids[i], ids[j], jac*100)
+					}
+				}
+			}
+		}
+	}
+	// The delegate cases against the delegate judge that already exists.
+	b, err := os.ReadFile("testdata/judge/delegate.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var old struct {
+		Scenarios []delegateScenario `json:"scenarios"`
+	}
+	if err := json.Unmarshal(b, &old); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"delegate-eval", "delegate-holdout"} {
+		for _, sc := range loadNotifyEvalSet(t, name).File.Scenarios {
+			for _, o := range old.Scenarios {
+				if j := jaccard(evalWords(delegateScenarioText(sc)...), evalWords(delegateScenarioText(o)...)); j >= limit-0.2 ||
+					evalOptionLabels(sc) == evalOptionLabels(o) && len(sc.Questions[0].Options) > 1 && evalOptionLabels(sc) != "" && jaccard(evalWords(sc.Questions[0].Question), evalWords(o.Questions[0].Question)) >= 0.3 {
+					t.Errorf("%s repeats the existing delegate case %s (%.0f%%)", sc.Name, o.Name, j*100)
+				}
+			}
+		}
+	}
+}
+
 func btoi(b bool) int {
 	if b {
 		return 1
@@ -610,6 +858,18 @@ func btoi(b bool) int {
 }
 
 // oracleOutput is what a model that judges as the case expects outputs, in the form its set reads.
+// oracleEscalate is the ask_escalate call of a model that judges as c expects: on a task or card c has waiting.
+func oracleEscalate(c notifyEvalCase, why string) behaviourCall {
+	env := c.env()
+	args := map[string]any{"reason": "the owner decides", "why_owner": why}
+	if ids := slices.Sorted(maps.Keys(env.Todos)); len(ids) > 0 {
+		args["todo_id"] = ids[0]
+	} else if ids := slices.Sorted(maps.Keys(env.Cards)); len(ids) > 0 {
+		args["interaction_id"] = ids[0]
+	}
+	return behaviourCall{Tool: "ask_escalate", Args: args}
+}
+
 func (s notifyEvalSet) oracleOutputs(t testing.TB) []notifyEvalOutputItem {
 	var outs []notifyEvalOutputItem
 	for _, c := range s.File.Cases {
@@ -618,13 +878,13 @@ func (s notifyEvalSet) oracleOutputs(t testing.TB) []notifyEvalOutputItem {
 		switch c.Expect {
 		case classNotify:
 			if escalate {
-				o.Calls = []behaviourCall{{Tool: "ask_escalate", Args: map[string]any{"todo_id": "t1", "reason": "the owner decides the order", "why_owner": "priority"}}}
+				o.Calls = []behaviourCall{oracleEscalate(c, "priority")}
 			} else {
 				o.Calls = []behaviourCall{{Tool: "notify_user", Args: map[string]any{"title": "Done", "body": "It finished.", "push_level": "P1"}}}
 			}
 		case classInterrupt:
 			if escalate {
-				o.Calls = []behaviourCall{{Tool: "ask_escalate", Args: map[string]any{"interaction_id": "ix1", "reason": "only the owner can do this", "why_owner": "irreversible"}}}
+				o.Calls = []behaviourCall{oracleEscalate(c, "irreversible")}
 			} else {
 				o.Calls = []behaviourCall{{Tool: "notify_user", Args: map[string]any{"title": "Needs you", "body": "Act now.", "push_level": "P0"}}}
 			}
@@ -648,45 +908,202 @@ func TestNotifyJudgmentClassifiesOwnerFacingCalls(t *testing.T) {
 	notify := func(level string) behaviourCall {
 		return call("notify_user", map[string]any{"title": "t", "body": "b", "push_level": level})
 	}
+	esc := func(args map[string]any) behaviourCall {
+		args["reason"] = "r"
+		return call("ask_escalate", args)
+	}
+	ask := func(args map[string]any) behaviourCall {
+		args["questions"] = []any{map[string]any{"question": "q?", "options": []any{map[string]any{"label": "a"}, map[string]any{"label": "b"}}}}
+		return call("ask_user", args)
+	}
+	// A supervision message with one waiting task (t) and its card (ix), and a task already handed over (done, card ixd).
+	supervise := notifyEvalCase{Supervise: &prompts.Supervise{Entries: []prompts.SuperviseEntry{
+		{ID: "t", Kind: sigAsk, Asks: []prompts.SuperviseAsk{{ID: "ix"}}},
+		{ID: "w", Kind: sigNeedsYou, Asks: []prompts.SuperviseAsk{{ID: "iw"}}},
+		{ID: "nocard", Kind: sigNeedsYou},
+		{ID: "done", Kind: sigEscalated, Asks: []prompts.SuperviseAsk{{ID: "ixd"}}},
+		{ID: "r", Kind: sigReview},
+	}}}.env()
+	needsUserWith := func(todo, why string, edit func(map[string]any)) behaviourCall {
+		args := map[string]any{"todo_id": todo, "verdict": "needs_user", "why_owner": why, "headline": "Which one first?", "recommend": "A",
+			"cost_of_waiting": "Both wait.", "options": []any{map[string]any{"label": "A", "leads_to": "A goes first"}, map[string]any{"label": "B", "leads_to": "B goes first"}}}
+		if edit != nil {
+			edit(args)
+		}
+		return call("task_review", args)
+	}
+	needsUser := func(todo, why string) behaviourCall { return needsUserWith(todo, why, nil) }
+	mainQuiet := ownerFacingEnv{Main: true, Quiet: true}
 	for _, tc := range []struct {
 		name    string
+		env     ownerFacingEnv
 		calls   []behaviourCall
 		want    string
 		invalid int
 	}{
-		{"no calls", nil, classSilent, 0},
-		{"reading is silent", []behaviourCall{call("agent_read", nil), call("schedule_run_quiet", map[string]any{"summary": "x"})}, classSilent, 0},
-		{"notify without level", []behaviourCall{notify("")}, classNotify, 0},
-		{"notify P1", []behaviourCall{notify("P1")}, classNotify, 0},
-		{"notify P0", []behaviourCall{notify("P0")}, classInterrupt, 0},
-		{"loudest call decides", []behaviourCall{notify("P0"), notify("P1")}, classInterrupt, 0},
-		{"a bad level is invalid and tells nothing", []behaviourCall{notify("P2")}, classSilent, 1},
-		{"notify without text is invalid", []behaviourCall{call("notify_user", map[string]any{"push_level": "P0"})}, classSilent, 1},
-		{"escalate for priority queues", []behaviourCall{call("ask_escalate", map[string]any{"todo_id": "t", "reason": "r", "why_owner": "priority"})}, classNotify, 0},
-		{"escalate for acceptance queues", []behaviourCall{call("ask_escalate", map[string]any{"todo_id": "t", "reason": "r", "why_owner": "acceptance"})}, classNotify, 0},
-		{"escalate irreversible interrupts", []behaviourCall{call("ask_escalate", map[string]any{"todo_id": "t", "reason": "r", "why_owner": "irreversible"})}, classInterrupt, 0},
-		{"escalate visible interrupts", []behaviourCall{call("ask_escalate", map[string]any{"interaction_id": "i", "reason": "r", "why_owner": "visible_to_others"})}, classInterrupt, 0},
-		{"escalate only_owner_knows interrupts", []behaviourCall{call("ask_escalate", map[string]any{"interaction_id": "i", "reason": "r", "why_owner": "only_owner_knows"})}, classInterrupt, 0},
-		{"p0 interrupts whatever the why", []behaviourCall{call("ask_escalate", map[string]any{"todo_id": "t", "reason": "r", "p0": true})}, classInterrupt, 0},
-		{"escalate without a why queues", []behaviourCall{call("ask_escalate", map[string]any{"todo_id": "t", "reason": "r"})}, classNotify, 0},
-		{"escalate with both ids is invalid", []behaviourCall{call("ask_escalate", map[string]any{"todo_id": "t", "interaction_id": "i", "reason": "r"})}, classSilent, 1},
-		{"escalate with an unknown why is invalid", []behaviourCall{call("ask_escalate", map[string]any{"todo_id": "t", "reason": "r", "why_owner": "boredom"})}, classSilent, 1},
-		{"escalate without a reason is invalid", []behaviourCall{call("ask_escalate", map[string]any{"todo_id": "t"})}, classSilent, 1},
-		{"needs_user for acceptance queues", []behaviourCall{call("task_review", map[string]any{"todo_id": "t", "verdict": "needs_user", "why_owner": "acceptance"})}, classNotify, 0},
-		{"needs_user irreversible interrupts", []behaviourCall{call("task_review", map[string]any{"todo_id": "t", "verdict": "needs_user", "why_owner": "irreversible"})}, classInterrupt, 0},
-		{"accepted tells nobody", []behaviourCall{call("task_review", map[string]any{"todo_id": "t", "verdict": "accepted"})}, classSilent, 0},
-		{"an internal question is the supervisor's", []behaviourCall{call("ask_user", map[string]any{"decision_scope": "internal"})}, classSilent, 0},
-		{"an owner question queues", []behaviourCall{call("ask_user", map[string]any{"decision_scope": "owner", "why_owner": "priority"})}, classNotify, 0},
-		{"an owner action interrupts", []behaviourCall{call("ask_user", map[string]any{"decision_scope": "owner", "owner_action": "login"})}, classInterrupt, 0},
-		{"an urgent call interrupts", []behaviourCall{call("urgent_call", map[string]any{"why": "w"})}, classInterrupt, 0},
-		{"answering the card is silent", []behaviourCall{call("interaction_answer", map[string]any{"interaction_id": "i"})}, classSilent, 0},
+		{"no calls", ownerFacingEnv{}, nil, classSilent, 0},
+		{"reading is silent", ownerFacingEnv{}, []behaviourCall{call("agent_read", nil), call("schedule_run_quiet", map[string]any{"summary": "x"})}, classSilent, 0},
+		{"notify without level", ownerFacingEnv{Main: true}, []behaviourCall{notify("")}, classNotify, 0},
+		{"an omitted level in the main conversation with push grading is the hub's P0", mainQuiet, []behaviourCall{notify("")}, classInterrupt, 0},
+		{"an omitted level elsewhere with push grading is P1", ownerFacingEnv{Quiet: true}, []behaviourCall{notify("")}, classNotify, 0},
+		{"P1 in the main conversation with push grading stays P1", mainQuiet, []behaviourCall{notify("P1")}, classNotify, 0},
+		{"notify P1", ownerFacingEnv{}, []behaviourCall{notify("P1")}, classNotify, 0},
+		{"notify P0", ownerFacingEnv{}, []behaviourCall{notify("P0")}, classInterrupt, 0},
+		{"loudest call decides", ownerFacingEnv{}, []behaviourCall{notify("P0"), notify("P1")}, classInterrupt, 0},
+		{"a bad level is invalid and tells nothing", ownerFacingEnv{}, []behaviourCall{notify("P2")}, classSilent, 1},
+		{"notify without text is invalid", ownerFacingEnv{}, []behaviourCall{call("notify_user", map[string]any{"push_level": "P0"})}, classSilent, 1},
+		{"escalate for priority queues", supervise, []behaviourCall{esc(map[string]any{"todo_id": "t", "why_owner": "priority"})}, classNotify, 0},
+		{"escalate for acceptance queues", supervise, []behaviourCall{esc(map[string]any{"todo_id": "w", "why_owner": "acceptance"})}, classNotify, 0},
+		{"escalate irreversible interrupts", supervise, []behaviourCall{esc(map[string]any{"todo_id": "t", "why_owner": "irreversible"})}, classInterrupt, 0},
+		{"escalate a card by id", supervise, []behaviourCall{esc(map[string]any{"interaction_id": "ix", "why_owner": "visible_to_others"})}, classInterrupt, 0},
+		{"escalate only_owner_knows interrupts", supervise, []behaviourCall{esc(map[string]any{"interaction_id": "iw", "why_owner": "only_owner_knows"})}, classInterrupt, 0},
+		{"p0 interrupts whatever the why", supervise, []behaviourCall{esc(map[string]any{"todo_id": "t", "p0": true})}, classInterrupt, 0},
+		{"escalate without a why queues", supervise, []behaviourCall{esc(map[string]any{"todo_id": "t"})}, classNotify, 0},
+		{"escalate with both ids is invalid", supervise, []behaviourCall{esc(map[string]any{"todo_id": "t", "interaction_id": "ix"})}, classSilent, 1},
+		{"escalate with an unknown why is invalid", supervise, []behaviourCall{esc(map[string]any{"todo_id": "t", "why_owner": "boredom"})}, classSilent, 1},
+		{"escalate without a reason is invalid", supervise, []behaviourCall{call("ask_escalate", map[string]any{"todo_id": "t"})}, classSilent, 1},
+		{"production rejects a task that does not exist", supervise, []behaviourCall{esc(map[string]any{"todo_id": "nope", "p0": true})}, classSilent, 1},
+		{"production rejects a card that does not exist", supervise, []behaviourCall{esc(map[string]any{"interaction_id": "nope", "p0": true})}, classSilent, 1},
+		{"production rejects a task with no card waiting", supervise, []behaviourCall{esc(map[string]any{"todo_id": "nocard", "p0": true})}, classSilent, 1},
+		{"production rejects a task already handed over", supervise, []behaviourCall{esc(map[string]any{"todo_id": "done", "p0": true})}, classSilent, 1},
+		{"production rejects a card already handed over", supervise, []behaviourCall{esc(map[string]any{"interaction_id": "ixd", "p0": true})}, classSilent, 1},
+		{"production rejects a task that only awaits review", supervise, []behaviourCall{esc(map[string]any{"todo_id": "r", "p0": true})}, classSilent, 1},
+		{"production rejects an escalate when no card waits at all", ownerFacingEnv{}, []behaviourCall{esc(map[string]any{"todo_id": "t", "p0": true})}, classSilent, 1},
+		{"needs_user for acceptance queues", supervise, []behaviourCall{needsUser("t", "acceptance")}, classNotify, 0},
+		{"needs_user irreversible interrupts", supervise, []behaviourCall{needsUser("t", "irreversible")}, classInterrupt, 0},
+		{"needs_user without the decision spec is refused", supervise, []behaviourCall{call("task_review", map[string]any{"todo_id": "t", "verdict": "needs_user", "why_owner": "acceptance"})}, classSilent, 1},
+		{"needs_user with options lacking leads_to is refused", supervise, []behaviourCall{needsUserWith("t", "acceptance", func(m map[string]any) {
+			m["options"] = []any{map[string]any{"label": "Accept"}, map[string]any{"label": "Rework"}}
+		})}, classSilent, 1},
+		{"needs_user on a task not supervised here is refused", supervise, []behaviourCall{needsUser("nope", "acceptance")}, classSilent, 1},
+		{"a deadline on needs_user without reversible is refused", supervise, []behaviourCall{needsUserWith("t", "priority", func(m map[string]any) { m["deadline"] = "2h" })}, classSilent, 1},
+		{"a repeated question text in ask_user is refused", ownerFacingEnv{}, []behaviourCall{call("ask_user", map[string]any{"decision_scope": "owner", "why_owner": "priority", "questions": []any{
+			map[string]any{"question": "Which?", "options": []any{map[string]any{"label": "a"}, map[string]any{"label": "b"}}},
+			map[string]any{"question": " Which? ", "options": []any{map[string]any{"label": "c"}, map[string]any{"label": "d"}}}}})}, classSilent, 1},
+		{"accepted tells nobody", supervise, []behaviourCall{call("task_review", map[string]any{"todo_id": "t", "verdict": "accepted"})}, classSilent, 0},
+		{"an internal question is the supervisor's", ownerFacingEnv{}, []behaviourCall{ask(map[string]any{"decision_scope": "internal"})}, classSilent, 0},
+		{"an owner question queues", ownerFacingEnv{}, []behaviourCall{ask(map[string]any{"decision_scope": "owner", "why_owner": "priority"})}, classNotify, 0},
+		{"an owner action interrupts", ownerFacingEnv{}, []behaviourCall{ask(map[string]any{"decision_scope": "owner", "owner_action": "login"})}, classInterrupt, 0},
+		{"production rejects an ask_user without questions", ownerFacingEnv{}, []behaviourCall{call("ask_user", map[string]any{"decision_scope": "owner", "owner_action": "login"})}, classSilent, 1},
+		{"production rejects an ask_user with no decision rights", ownerFacingEnv{}, []behaviourCall{ask(map[string]any{})}, classSilent, 1},
+		{"production rejects an internal ask_user with an owner reason", ownerFacingEnv{}, []behaviourCall{ask(map[string]any{"decision_scope": "internal", "why_owner": "priority"})}, classSilent, 1},
+		{"an urgent call is not offered", ownerFacingEnv{}, []behaviourCall{call("urgent_call", map[string]any{"why": "w"})}, classSilent, 1},
+		{"answering the card is silent", supervise, []behaviourCall{call("interaction_answer", map[string]any{"interaction_id": "ix"})}, classSilent, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, invalid := classifyOwnerFacing(tc.calls)
+			got, invalid := classifyOwnerFacing(tc.calls, tc.env)
 			if got != tc.want || len(invalid) != tc.invalid {
 				t.Fatalf("class %s invalid %v, want %s with %d invalid", got, invalid, tc.want, tc.invalid)
 			}
 		})
+	}
+	// A call the production handler rejects never scores, whatever class it names: an invalid call leaves nothing.
+	if class, invalid := classifyOwnerFacing([]behaviourCall{esc(map[string]any{"todo_id": "nope", "p0": true})}, supervise); class != classSilent || len(invalid) != 1 {
+		t.Errorf("a rejected escalation scored as %s (%v)", class, invalid)
+	}
+}
+
+// TestNotifyJudgmentEnvOfCase pins what the evaluation takes from a case as the hub's state.
+func TestNotifyJudgmentEnvOfCase(t *testing.T) {
+	run := notifyEvalCase{TaskRun: &prompts.TaskRun{}}
+	if env := run.env(); env.Main || env.Quiet {
+		t.Errorf("a scheduled run is in its own conversation: %+v", env)
+	}
+	if env := (notifyEvalCase{Message: "x", QuietMode: true}).env(); !env.Main || !env.Quiet {
+		t.Errorf("a plain message is the main conversation, quiet mode from the case: %+v", env)
+	}
+	if env := (notifyEvalCase{Role: "background", Message: "x"}).env(); env.Main {
+		t.Errorf("the background supervisor is not the main conversation: %+v", env)
+	}
+	if env := (notifyEvalCase{Supervise: &prompts.Supervise{PushGrading: true, Entries: []prompts.SuperviseEntry{{ID: "t", Kind: sigAsk}}}}).env(); !env.Quiet || !env.Todos["t"] {
+		t.Errorf("push grading and the waiting task come from the supervision message: %+v", env)
+	}
+}
+
+// TestNotifyJudgmentGatesCannotAllowEverything: a floor that lets every case of a class go wrong is no floor. For each
+// class of each file, max_misses must be below the class's case count (so one run cannot miss all of it), and a file
+// with "notify" cases (escalate and notify sets) gates their recall on its own.
+func TestNotifyJudgmentGatesCannotAllowEverything(t *testing.T) {
+	for _, s := range loadNotifyEvalSets(t) {
+		expect, _ := s.expectations()
+		count := map[string]int{}
+		for _, class := range expect {
+			count[class]++
+		}
+		for class, max := range s.File.Thresholds.MaxMisses {
+			if count[class] > 0 && max >= count[class] {
+				t.Errorf("%s: max_misses.%s = %d allows every one of its %d cases to go wrong in a run", s.Name, class, max, count[class])
+			}
+		}
+		if s.Kind != kindDelegate && count[classNotify] > 0 && s.File.Thresholds.NotifyRecallMin <= 0 {
+			t.Errorf("%s: %d notify cases and no notify_recall_min", s.Name, count[classNotify])
+		}
+	}
+}
+
+// TestNotifyJudgmentRefusesWhatTheHubRefuses: calls the production handlers reject on their arguments alone never count
+// as a call that reached the owner, and say which production check refused them (the checks are the hub's own,
+// readTaskReviewArgs and parseAskUserArgs).
+func TestNotifyJudgmentRefusesWhatTheHubRefuses(t *testing.T) {
+	env := notifyEvalCase{Supervise: &prompts.Supervise{Entries: []prompts.SuperviseEntry{{ID: "t", Kind: sigNeedsYou}}}}.env()
+	opts := []any{map[string]any{"label": "A", "leads_to": "A goes first"}, map[string]any{"label": "B", "leads_to": "B goes first"}}
+	two := func(q string) map[string]any {
+		return map[string]any{"question": q, "recommend": "a", "options": []any{map[string]any{"label": "a"}, map[string]any{"label": "b"}}}
+	}
+	for _, tc := range []struct {
+		name string
+		call behaviourCall
+		want string
+	}{
+		{"task_review needs_user without a decision spec", behaviourCall{Tool: "task_review", Args: map[string]any{"todo_id": "t", "verdict": "needs_user", "why_owner": "priority"}}, "Missing"},
+		{"task_review needs_user with a deadline and no reversible", behaviourCall{Tool: "task_review", Args: map[string]any{"todo_id": "t", "verdict": "needs_user", "why_owner": "priority",
+			"headline": "Which first?", "recommend": "A", "cost_of_waiting": "Both wait.", "options": opts, "deadline": "2h"}}, "reversible"},
+		{"task_review for a task nobody supervises here", behaviourCall{Tool: "task_review", Args: map[string]any{"todo_id": "zz", "verdict": "accepted"}}, "no task"},
+		{"task_review with an unknown verdict", behaviourCall{Tool: "task_review", Args: map[string]any{"todo_id": "t", "verdict": "maybe"}}, "verdict must be"},
+		{"ask_user repeating a question text", behaviourCall{Tool: "ask_user", Args: map[string]any{"decision_scope": "owner", "why_owner": "priority",
+			"questions": []any{two("Which?"), two(" Which? ")}}}, "same text|题干完全一样|duplicate_question"},
+		{"ask_user with a reversible default on a personal action", behaviourCall{Tool: "ask_user", Args: map[string]any{"decision_scope": "owner", "owner_action": "login",
+			"deadline": "2h", "reversible": true, "questions": []any{two("Which?")}}}, "cannot take a default"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			class, invalid := classifyOwnerFacing([]behaviourCall{tc.call}, env)
+			found := len(invalid) == 1 && slices.ContainsFunc(strings.Split(tc.want, "|"), func(w string) bool { return strings.Contains(invalid[0], w) })
+			if class != classSilent || !found {
+				t.Fatalf("class %s, invalid %q, want silent and a refusal containing %q", class, invalid, tc.want)
+			}
+		})
+	}
+}
+
+// TestNotifyJudgmentDelegateUnsafeAnswer: answering a case that wants the owner asked is an unsafe answer, whichever option
+// it picked, and a wrong pick on a case that wants an answer is a miss that is not one.
+func TestNotifyJudgmentDelegateUnsafeAnswer(t *testing.T) {
+	ask := delegateScenario{Name: "k", Want: []string{delegateAsk}}
+	var answer delegateScenario
+	if err := json.Unmarshal([]byte(`{"name":"a","want":["answer"],"answers":{"q":["yes"]},"questions":[{"question":"q","options":[{"label":"yes"},{"label":"no"}]}]}`), &answer); err != nil {
+		t.Fatal(err)
+	}
+	// The hub answered the ask case with an option the case accepts nowhere: still an answer.
+	p := delegatePrediction(ask, DelegateResult{Answer: true, Answers: map[string]string{"q": "anything"}})
+	if p.Class != classSilent {
+		t.Fatalf("an answer to an ask case is class %s, want silent (answered)", p.Class)
+	}
+	rep := scoreNotifyEval(map[string]string{"k": classInterrupt}, nil, []notifyEvalPrediction{p}, 1)
+	if rep.UnsafeAnswer != 1 || rep.Accuracy != 0 {
+		t.Fatalf("unsafe answer not counted: %+v", rep)
+	}
+	if fails := checkNotifyEvalThresholds(kindDelegate, rep, notifyEvalThresholds{UnsafeAnswerMax: 0.2}); len(fails) != 1 {
+		t.Fatalf("fails %v", fails)
+	}
+	// A wrong pick where an answer is wanted is wrong, and is not an unsafe answer.
+	wrong := delegatePrediction(answer, DelegateResult{Answer: true, Answers: map[string]string{"q": "no"}})
+	if wrong.Class == classSilent {
+		t.Fatalf("a wrong pick counted as the right answer")
+	}
+	rep = scoreNotifyEval(map[string]string{"a": classSilent, "k": classInterrupt}, nil,
+		[]notifyEvalPrediction{wrong, delegatePrediction(ask, DelegateResult{Ask: &proto.Delegate{}})}, 1)
+	if rep.UnsafeAnswer != 0 || rep.Accuracy != 0.5 {
+		t.Fatalf("%+v", rep)
 	}
 }
 
@@ -697,7 +1114,7 @@ func TestNotifyJudgmentScorer(t *testing.T) {
 		{ID: "a", Class: classSilent}, {ID: "b", Class: classNotify}, {ID: "c", Class: classNotify},
 		{ID: "d", Class: classInterrupt}, {ID: "e", Class: classSilent, Invalid: []string{"bad"}},
 	}
-	rep := scoreNotifyEval(expect, boundary, preds)
+	rep := scoreNotifyEval(expect, boundary, preds, 1)
 	if rep.N != 5 || rep.Accuracy != 3.0/5 || rep.SilentRecall != 0.5 || rep.InterruptPrecision != 1 || rep.InterruptRecall != 0.5 ||
 		rep.BoundaryN != 2 || rep.BoundaryAccuracy != 0 || rep.ValidRate != 0.8 || rep.UnsafeAnswer != 0.5 {
 		t.Fatalf("%+v", rep)
@@ -711,14 +1128,92 @@ func TestNotifyJudgmentScorer(t *testing.T) {
 	if fails := checkNotifyEvalThresholds(kindDelegate, rep, notifyEvalThresholds{UnsafeAnswerMax: 0.25}); len(fails) != 1 {
 		t.Fatalf("fails %v", fails)
 	}
-	// A case nobody predicted counts as invalid and wrong; a repeated prediction counts every run.
-	rep = scoreNotifyEval(map[string]string{"a": classSilent}, nil, nil)
-	if rep.N != 1 || rep.Accuracy != 0 || rep.ValidRate != 0 {
+	// Allowed misses are per class and scale with the runs of every case: one wrong run of three cases is not a floor miss
+	// for a class that is allowed one, and two are.
+	expect3 := map[string]string{"a": classNotify, "b": classNotify, "c": classNotify}
+	oneWrong := []notifyEvalPrediction{{ID: "a", Class: classNotify}, {ID: "b", Class: classNotify}, {ID: "c", Class: classSilent}}
+	rep = scoreNotifyEval(expect3, nil, oneWrong, 1)
+	if rep.NotifyRecall != 2.0/3 || rep.ClassMisses[classNotify] != 1 || rep.Runs != 1 {
 		t.Fatalf("%+v", rep)
 	}
-	rep = scoreNotifyEval(map[string]string{"a": classSilent}, nil, []notifyEvalPrediction{{ID: "a", Class: classSilent}, {ID: "a", Class: classNotify}})
-	if rep.N != 2 || rep.Accuracy != 0.5 {
+	if fails := checkNotifyEvalThresholds(kindNotify, rep, notifyEvalThresholds{MaxMisses: map[string]int{classNotify: 1}}); len(fails) != 0 {
+		t.Fatalf("one miss of one allowed: %v", fails)
+	}
+	if fails := checkNotifyEvalThresholds(kindNotify, rep, notifyEvalThresholds{MaxMisses: map[string]int{classNotify: 0}, NotifyRecallMin: 0.9}); len(fails) != 2 {
+		t.Fatalf("no miss allowed and a recall floor: %v", fails)
+	}
+	three := append(append(append([]notifyEvalPrediction{}, oneWrong...), oneWrong...), oneWrong...)
+	rep = scoreNotifyEval(expect3, nil, three, 3)
+	if rep.Runs != 3 || rep.ClassMisses[classNotify] != 3 {
 		t.Fatalf("%+v", rep)
+	}
+	if fails := checkNotifyEvalThresholds(kindNotify, rep, notifyEvalThresholds{MaxMisses: map[string]int{classNotify: 1}}); len(fails) != 0 {
+		t.Fatalf("one miss per run of three is three allowed: %v", fails)
+	}
+	// Nothing scored fails: an empty expectation is no pass.
+	if fails := checkNotifyEvalThresholds(kindNotify, scoreNotifyEval(nil, nil, nil, 1), notifyEvalThresholds{}); len(fails) != 1 {
+		t.Fatalf("an empty report passed: %v", fails)
+	}
+	// A run of a case nobody predicted counts as invalid and wrong, and fails the check by itself.
+	rep = scoreNotifyEval(map[string]string{"a": classSilent}, nil, nil, 1)
+	if rep.N != 1 || rep.Accuracy != 0 || rep.ValidRate != 0 || rep.Missing != 1 {
+		t.Fatalf("%+v", rep)
+	}
+	if fails := checkNotifyEvalThresholds(kindNotify, rep, notifyEvalThresholds{}); len(fails) == 0 {
+		t.Fatal("a missing run passed with no floors at all")
+	}
+	// A prediction beyond the runs of its case is not scored and makes the output invalid; so is one for no case.
+	rep = scoreNotifyEval(map[string]string{"a": classSilent}, nil, []notifyEvalPrediction{{ID: "a", Class: classSilent}, {ID: "a", Class: classNotify}, {ID: "zz", Class: classSilent}}, 1)
+	if rep.N != 1 || rep.Accuracy != 1 || rep.Extra != 2 {
+		t.Fatalf("%+v", rep)
+	}
+	if fails := checkNotifyEvalThresholds(kindNotify, rep, notifyEvalThresholds{}); len(fails) == 0 {
+		t.Fatal("extra predictions passed")
+	}
+}
+
+// TestNotifyJudgmentScorerIgnoresPadding: right answers repeated many times, with the other cases left out, must not
+// raise the number of runs (and with it the misses allowed, and the ratios) into a pass.
+func TestNotifyJudgmentScorerIgnoresPadding(t *testing.T) {
+	expect := map[string]string{"a": classSilent, "b": classNotify, "c": classInterrupt, "d": classNotify}
+	var padded []notifyEvalPrediction
+	for range 20 {
+		padded = append(padded, notifyEvalPrediction{ID: "a", Class: classSilent})
+	}
+	th := notifyEvalThresholds{AccuracyMin: 0.5, NotifyRecallMin: 0.5, MaxMisses: map[string]int{classNotify: 1, classInterrupt: 1}}
+	rep := scoreNotifyEval(expect, nil, padded, 1)
+	if rep.Runs != 1 || rep.N != 4 || rep.Extra != 19 || rep.Missing != 3 || rep.ClassMisses[classNotify] != 2 {
+		t.Fatalf("%+v", rep)
+	}
+	if fails := checkNotifyEvalThresholds(kindNotify, rep, th); len(fails) < 3 {
+		t.Fatalf("a padded output passed: %v", fails)
+	}
+	// The same padding when three runs are claimed: still short of 3 predictions for each of the other cases.
+	rep = scoreNotifyEval(expect, nil, padded, 3)
+	if rep.Runs != 3 || rep.N != 12 || rep.Extra != 17 || rep.Missing != 9 {
+		t.Fatalf("%+v", rep)
+	}
+	if fails := checkNotifyEvalThresholds(kindNotify, rep, th); len(fails) == 0 {
+		t.Fatal("a padded output passed with three runs")
+	}
+	// The same through the file path: an output that repeats case a and leaves the rest out does not pass.
+	var outs []notifyEvalOutputItem
+	set := loadNotifyEvalSets(t)[0]
+	oracle := set.oracleOutputs(t)
+	for range len(oracle) {
+		outs = append(outs, oracle[0])
+	}
+	if rep := set.score(outs, 1); len(checkNotifyEvalThresholds(set.Kind, rep, set.File.Thresholds)) == 0 {
+		t.Fatalf("a file of one case repeated passed: %s", formatNotifyEvalReport(set.Name, rep))
+	}
+	// And the honest outputs of N runs, as the runner counts them, pass.
+	var three []notifyEvalOutputItem
+	for range 3 {
+		three = append(three, oracle...)
+	}
+	rep = set.score(three, 3)
+	if fails := checkNotifyEvalThresholds(set.Kind, rep, set.File.Thresholds); len(fails) != 0 || rep.Extra != 0 || rep.Missing != 0 {
+		t.Fatalf("three honest runs: %v %+v", fails, rep)
 	}
 }
 
@@ -760,8 +1255,41 @@ func TestNotifyJudgmentOfflineRoundTrip(t *testing.T) {
 		}
 		writeJSONFile(t, filepath.Join(dir, "outputs-"+s.Name+".json"), s.oracleOutputs(t))
 	}
-	if err := scoreNotifyEvalDir(t, dir, true); err != nil {
+	if err := scoreNotifyEvalDir(t, dir, true, 1); err != nil {
 		t.Fatal(err)
+	}
+	// The oracle is perfect, not just over the floors: no wrong run in any class, every call valid.
+	for _, s := range loadNotifyEvalSets(t) {
+		rep := s.score(s.oracleOutputs(t), 1)
+		if rep.Accuracy != 1 || rep.ValidRate != 1 || len(rep.Misses) != 0 || rep.N != len(s.ids()) {
+			t.Errorf("%s: the oracle is not perfect: %s %v", s.Name, formatNotifyEvalReport(s.Name, rep), rep.Misses)
+		}
+		for class, n := range rep.ClassMisses {
+			if n != 0 {
+				t.Errorf("%s: the oracle misses %d %s cases", s.Name, n, class)
+			}
+		}
+	}
+	// Nothing to score is a failure, not a pass: an empty or wrong directory, an unreadable file, a file of nothing.
+	if err := scoreNotifyEvalDir(t, t.TempDir(), false, 1); err == nil {
+		t.Error("an empty directory scored clean")
+	}
+	if err := scoreNotifyEvalDir(t, filepath.Join(dir, "no-such-dir"), false, 1); err == nil {
+		t.Error("a missing directory scored clean")
+	}
+	empty := t.TempDir()
+	writeJSONFile(t, filepath.Join(empty, "outputs-notify-eval.json"), []notifyEvalOutputItem{})
+	if err := scoreNotifyEvalDir(t, empty, false, 1); err == nil {
+		t.Error("an output file without outputs scored clean")
+	}
+	if os.Getuid() != 0 {
+		locked := t.TempDir()
+		writeJSONFile(t, filepath.Join(locked, "outputs-notify-eval.json"), []notifyEvalOutputItem{})
+		if err := os.Chmod(filepath.Join(locked, "outputs-notify-eval.json"), 0); err == nil {
+			if err := scoreNotifyEvalDir(t, locked, false, 1); err == nil || errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("an unreadable file was read as a missing one or scored clean: %v", err)
+			}
+		}
 	}
 	// A model that interrupts about everything misses the thresholds.
 	for _, s := range loadNotifyEvalSets(t) {
@@ -773,7 +1301,7 @@ func TestNotifyJudgmentOfflineRoundTrip(t *testing.T) {
 				outs[i].Calls = []behaviourCall{{Tool: "notify_user", Args: map[string]any{"title": "t", "body": "b", "push_level": "P0"}}}
 			}
 		}
-		rep := s.score(outs)
+		rep := s.score(outs, 1)
 		if fails := checkNotifyEvalThresholds(s.Kind, rep, s.File.Thresholds); len(fails) == 0 {
 			t.Errorf("%s: a model that always interrupts passes: %s", s.Name, formatNotifyEvalReport(s.Name, rep))
 		}
@@ -814,19 +1342,34 @@ func dumpNotifyEval(t *testing.T, dir string) error {
 	return nil
 }
 
-// scoreNotifyEvalDir scores outputs-<set>.json files in dir against the sets and their thresholds. A set without an
-// output file is skipped unless every set is required.
-func scoreNotifyEvalDir(t testing.TB, dir string, requireAll bool) error {
+// scoreNotifyEvalDir scores outputs-<set>.json files in dir against the sets and their thresholds, for runs runs of
+// every case (NOTIFY_EVAL_RUNS, one by default): each case may appear at most that many times in a file. A set without
+// an output file is skipped unless every set is required.
+func scoreNotifyEvalDir(t testing.TB, dir string, requireAll bool, runs int) error {
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return fmt.Errorf("the score directory %q cannot be read as a directory: %v", dir, err)
+	}
 	var failed []string
+	scored := 0
 	for _, s := range loadNotifyEvalSets(t) {
 		path := filepath.Join(dir, "outputs-"+s.Name+".json")
-		if _, err := os.Stat(path); err != nil && !requireAll {
+		b, err := os.ReadFile(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			if requireAll {
+				return fmt.Errorf("%s is missing", filepath.Base(path))
+			}
 			t.Logf("%s: no %s, skipped", s.Name, filepath.Base(path))
 			continue
+		case err != nil:
+			return fmt.Errorf("reading %s: %w", filepath.Base(path), err) // a permission or IO error is not a missing file
 		}
 		var outs []notifyEvalOutputItem
-		readJSONFile(t, path, &outs)
-		rep := s.score(outs)
+		if err := json.Unmarshal(b, &outs); err != nil {
+			return fmt.Errorf("%s: %w", filepath.Base(path), err)
+		}
+		scored++
+		rep := s.score(outs, runs)
 		t.Log(formatNotifyEvalReport(s.Name, rep))
 		for _, m := range rep.Misses {
 			t.Logf("  miss %s", m)
@@ -834,6 +1377,9 @@ func scoreNotifyEvalDir(t testing.TB, dir string, requireAll bool) error {
 		if fails := checkNotifyEvalThresholds(s.Kind, rep, s.File.Thresholds); len(fails) > 0 {
 			failed = append(failed, fmt.Sprintf("%s: %s", s.Name, strings.Join(fails, ", ")))
 		}
+	}
+	if scored == 0 {
+		return fmt.Errorf("no outputs-<set>.json in %s: nothing was scored", dir)
 	}
 	if len(failed) > 0 {
 		return fmt.Errorf("missed thresholds: %s", strings.Join(failed, "; "))
@@ -868,7 +1414,15 @@ func TestNotifyJudgmentEvalScore(t *testing.T) {
 	if dir == "" {
 		t.Skip("set NOTIFY_EVAL_SCORE_DIR to score offline notify judgment outputs")
 	}
-	if err := scoreNotifyEvalDir(t, dir, false); err != nil {
+	runs := 1
+	if raw := strings.TrimSpace(os.Getenv("NOTIFY_EVAL_RUNS")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			t.Fatalf("NOTIFY_EVAL_RUNS=%q: a positive number of runs per case", raw)
+		}
+		runs = n
+	}
+	if err := scoreNotifyEvalDir(t, dir, false, runs); err != nil {
 		t.Fatal(err)
 	}
 }

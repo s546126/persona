@@ -57,5 +57,7 @@
   "tone_adapt_invalid_request": "Invalid tone adaptation request.",
   "tone_adapt_same_identity": "Source and target sender identities must differ.",
   "tone_adapt_unavailable": "Tone adaptation is temporarily unavailable. Check your model configuration or try again.",
-  "tone_adapt_invariant_failed": "Could not safely adjust the tone without altering links, mentions, code, or numbers. Your original text was kept."
+  "tone_adapt_invariant_failed": "Could not safely adjust the tone without altering links, mentions, code, or numbers. Your original text was kept.",
+  "drafted_hours_ago_one": "Drafted {count} hour ago.",
+  "drafted_hours_ago_other": "Drafted {count} hours ago."
 }

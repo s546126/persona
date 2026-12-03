@@ -393,9 +393,19 @@ func TestAutomaticReviewUnsentReworkIdleIgnoresFutureWake(t *testing.T) {
 	f.mu.Unlock()
 	n.answer(f, a.SessionID, "1. P0 login/view.swift:11 fix the blocking regression\n<review-findings count=\"1\" blocking=\"1\"/>")
 	s.autoReviewTurnEnded(context.Background(), "box", a.SessionID)
-	waitFor(t, "the unsent automatic-review rework to reach its supervisor despite the future wakeup", func() bool {
-		return len(idleDigestSends(f, "conv1")) == 1
+	// A worker with a pending wakeup is an active loop: since #21624 its blocking findings are not sent back as
+	// automatic rework but go to the supervisor with the reason, and the future wakeup does not hold them back.
+	waitFor(t, "the blocking findings to reach the supervisor despite the future wakeup", func() bool {
+		for _, send := range assistantSendsTo(f, "conv1") {
+			if text, _ := send["text"].(string); strings.Contains(text, "signal="+sigReview) && strings.Contains(text, "login/view.swift:11") {
+				return true
+			}
+		}
+		return false
 	})
+	if got := idleWakeSends(f, "box", sid, "login/view.swift:11"); len(got) != 0 {
+		t.Fatalf("automatic rework went to a worker with an active loop: %q", got)
+	}
 }
 
 func TestFutureNativeWakeFailOpenBoundaries(t *testing.T) {

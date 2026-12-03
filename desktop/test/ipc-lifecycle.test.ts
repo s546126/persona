@@ -138,12 +138,17 @@ async function loadIPCWithStubs(t: test.TestContext) {
   const electronUrl = `virtual:electron-ipc-lifecycle?case=${caseId}`;
   const dictationProxyUrl = `virtual:dictation-ipc-lifecycle?case=${caseId}`;
   const realDictationUrl = new URL("../src/dictation.js", import.meta.url).href;
+  const meetingProxyUrl = `virtual:meeting-ipc-lifecycle?case=${caseId}`;
+  const realMeetingUrl = new URL("../src/meeting-transcription.js", import.meta.url).href;
 
   const hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
       if (specifier === "electron") return { url: electronUrl, shortCircuit: true };
       if (specifier === "./dictation.js" && context.parentURL?.includes("/src/ipc.js")) {
         return { url: dictationProxyUrl, shortCircuit: true };
+      }
+      if (specifier === "./meeting-transcription.js" && context.parentURL?.includes("/src/ipc.js")) {
+        return { url: meetingProxyUrl, shortCircuit: true };
       }
       return nextResolve(specifier, context);
     },
@@ -167,6 +172,20 @@ export const nativeImage = { createFromDataURL: () => ({}) };`,
 const s = globalThis[${JSON.stringify(STUB_KEY)}];
 export { dictationHelperPath };
 export class DesktopDictation extends RealDesktopDictation {
+  constructor(send, helper) {
+    super(send, helper, s.launch, () => true);
+  }
+}`,
+        };
+      }
+      if (url === meetingProxyUrl) {
+        return {
+          format: "module",
+          shortCircuit: true,
+          source: `import { DesktopMeetingTranscription as RealMeetingTranscription, meetingTranscriptionHelperPath } from ${JSON.stringify(realMeetingUrl)};
+const s = globalThis[${JSON.stringify(STUB_KEY)}];
+export { meetingTranscriptionHelperPath };
+export class DesktopMeetingTranscription extends RealMeetingTranscription {
   constructor(send, helper) {
     super(send, helper, s.launch, () => true);
   }
@@ -331,4 +350,37 @@ test("a ringing call reaches the shell and stops as the page says, and a documen
   win.webContents.emit("did-start-navigation", {}, hubUrl, false, true);
   assert.deepEqual(rings.at(-1), "stop all");
   cleanup();
+});
+
+test("meeting transcription IPC forwards events to renderer and cancels helper on navigation, crash and cleanup", async (t) => {
+  const { state, installDesktopIPC, DesktopNotifications } = await loadIPCWithStubs(t);
+  const hubUrl = "https://hub.example/";
+  const win = createFakeWindow(hubUrl);
+  const cleanup = installDesktopIPC(win as unknown as BrowserWindow, makeDeps(hubUrl, new DesktopNotifications(() => {})));
+
+  assert.equal(sendSync(state, win, "desktop:meeting-transcribe-supported"), true);
+  assert.deepEqual(await invoke(state, win, "desktop:meeting-transcribe-start", { lang: "zh-CN" }), { ok: true });
+  assert.equal(state.children.length, 1);
+  const child1 = state.children[0]!;
+  child1.stdout.write(JSON.stringify({ type: "ready" }) + "\n");
+  child1.stdout.write(JSON.stringify({ type: "line", start: 0.5, end: 2.1, text: "会议测试。" }) + "\n");
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(win.webContents.sent, [
+    { channel: "desktop:meeting-transcribe-event", payload: { type: "ready" } },
+    { channel: "desktop:meeting-transcribe-event", payload: { type: "line", start: 0.5, end: 2.1, text: "会议测试。" } },
+  ]);
+
+  // Renderer crash cancels active meeting transcription helper and allows restart.
+  win.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
+  assert.equal(child1.killed, true);
+  assert.equal(child1.killedSignal, "SIGKILL");
+
+  assert.deepEqual(await invoke(state, win, "desktop:meeting-transcribe-start", { lang: "zh-CN" }), { ok: true });
+  const child2 = state.children[1]!;
+  win.webContents.emit("did-start-navigation", {}, hubUrl, false, true);
+  assert.equal(child2.killed, true);
+
+  cleanup();
+  assert.equal(state.ipcMain.listeners.has("desktop:meeting-transcribe-supported"), false);
+  assert.equal(state.ipcMain.handlers.has("desktop:meeting-transcribe-start"), false);
 });

@@ -305,7 +305,8 @@ export function isTerminalTaskPhase(phase: string): boolean {
 }
 
 export function isNeedsYouTaskPhase(phase: string): boolean {
-  return parseCoreTaskPhase(phase) === "needs_you";
+  const parsed = parseCoreTaskPhase(phase);
+  return parsed === "needs_you" || parsed === "pending_review";
 }
 
 /** Filters flat Core task summaries by filter bucket and search text. */
@@ -362,10 +363,8 @@ export function taskWaitKey(wait: CoreTaskWait | undefined): string | null {
  *   `tasks` is empty and `nextCursor` is present), `mixedResponse` is false and `nextCursor` is authoritative.
  * - On older servers that ignore `?filter=` and return mixed-phase pages:
  *   - `active` stops once `counts.open` open tasks have been collected.
- *   - `needs_you` NEVER stops early based on `counts.needs_you` (older servers exclude deferred items
- *     such as `can_wait` from `counts.needs_you`); because every `needs_you` task is open and
- *     `counts.open` is consistent across server versions, it stops only once all `counts.open` open
- *     tasks have been scanned.
+ *   - `needs_you` stops once all `counts.open` open tasks have been scanned. Older counts can omit
+ *     deferred decisions and owner reviews, and both matching phases are open.
  *   - `done` stops once `counts.closed` terminal tasks have been collected.
  */
 export function shouldContinueTaskPaging({

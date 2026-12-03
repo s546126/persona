@@ -136,6 +136,12 @@ func TestCoreTaskWritesRouteByManager(t *testing.T) {
 	taskHTTP(t, mux, http.MethodPatch, path+"?manager="+personal, extensionToken, "", "", `{"title":"Wrong Manager"}`, http.StatusForbidden)
 	taskHTTP(t, mux, http.MethodPut, path+"/agents/box/session", extensionToken, "", "", "", http.StatusForbidden)
 	taskHTTP(t, mux, http.MethodPost, path+"/handoffs", extensionToken, "", "", "{}", http.StatusForbidden)
+	linkEdit := `{"id":"repo_link:pull_request:4:repo_example","label":"Release review"}`
+	got = taskHTTP(t, mux, http.MethodPatch, path+"/links", h.cfg.Token, team, "", linkEdit, http.StatusOK)
+	if !strings.Contains(got, `"manager":"`+team+`"`) || !strings.Contains(got, `"method":"PATCH"`) {
+		t.Fatalf("link edit did not reach the selected Manager: %s", got)
+	}
+	taskHTTP(t, mux, http.MethodPatch, path+"/links", extensionToken, team, "", linkEdit, http.StatusForbidden)
 	if out := taskHTTP(t, mux, http.MethodPatch, path, extensionToken, "", "", `{"title":"Bad control \u001b"}`, http.StatusForbidden); !strings.Contains(out, codeTerminalControls) {
 		t.Fatalf("stored text bypassed extension input validation: %s", out)
 	}

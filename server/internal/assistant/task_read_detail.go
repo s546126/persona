@@ -72,7 +72,7 @@ func (s *Service) extensionTaskAllowed(w http.ResponseWriter, r *http.Request, t
 func (s *Service) readTaskDetail(w http.ResponseWriter, r *http.Request) {
 	ctx, id := r.Context(), r.PathValue("id")
 	ext := r.Header.Get(RoleHeader) == roleExtension
-	t, sessions, found, err := s.viewedTodoRuns(ctx, id, ext)
+	t, sessions, found, err := s.viewedTodoRuns(ctx, id, ext, false)
 	if err != nil {
 		apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
 		return
@@ -96,7 +96,7 @@ func (s *Service) readTaskDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result := taskDetails{
-		Task: s.taskDetailRow(t, ext), Rounds: nonNilSlice(history.Rounds), Results: history.Results, Recap: history.Recap,
+		Task: taskDetailOf(t, ext), Rounds: nonNilSlice(history.Rounds), Results: history.Results, Recap: history.Recap,
 		Decisions: nonNilSlice(decisions), Criteria: taskCriteria(t.Todo),
 	}
 	if fullRole(r) {
@@ -124,9 +124,9 @@ func taskCriteria(t Todo) []BriefCriterion {
 	}
 }
 
-func (s *Service) taskDetailRow(t listedTodo, ext bool) taskDetailRow {
+func taskDetailOf(t listedTodo, ext bool) taskDetailRow {
 	row := taskDetailRow{
-		TaskSummary: s.taskSummary(t), Notes: t.Notes, CreatedAt: t.CreatedAt, Origin: t.Origin, PlanID: t.PlanID, DoneAt: t.DoneAt,
+		TaskSummary: *t.taskSummary, Notes: t.Notes, CreatedAt: t.CreatedAt, Origin: t.Origin, PlanID: t.PlanID, DoneAt: t.DoneAt,
 		DoneBy: t.DoneBy, DoneReason: t.DoneReason, CancelledAt: t.CancelledAt, CancelledReason: t.CancelledReason,
 		ReopenedAt: t.ReopenedAt, SeenAt: t.SeenAt, StartError: t.StartError, Quiet: t.Quiet,
 		Agents: nonNilSlice(t.Agents), Brief: t.Brief, Supervision: t.Supervision, RuntimePhase: t.Phase, WaitState: t.WaitState,
@@ -143,13 +143,11 @@ func (s *Service) taskDetailRow(t listedTodo, ext bool) taskDetailRow {
 }
 
 func (s *Service) readTaskRecords(ctx context.Context, id string, out *taskDetails) error {
-	if st, ok := s.taskLinkStore(); ok {
-		links, err := listTaskLinkRecords(ctx, st, id)
-		if err != nil {
-			return err
-		}
-		out.Links = links
+	links, err := s.listTaskLinks(ctx, id)
+	if err != nil {
+		return err
 	}
+	out.Links = links
 	gates, err := s.readTaskGates(ctx, id)
 	if err != nil {
 		return err

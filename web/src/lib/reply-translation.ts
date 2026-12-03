@@ -34,6 +34,13 @@ export interface ReplyTranslationSource {
 
 const quiet = () => () => {};
 
+/** Whether a reply gets the Translate button: unless the hub said it is already in the interface language
+ *  (Item.text_lang, #21695; spec/fixtures/reply-language). An older hub, or a reply it could not tell, keeps it. */
+export function offersTranslation(textLang: string | undefined, target: string = currentLanguage()): boolean {
+  const family = (code: string) => code.split("-")[0].toLowerCase();
+  return !textLang || family(textLang) !== family(target);
+}
+
 export function useReplyTranslation(text: string, source?: ReplyTranslationSource): ReplyTranslation {
   const manager = useLinkManager() ?? shownManager();
   const target = currentLanguage();

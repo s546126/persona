@@ -19,12 +19,13 @@ import (
 // second definition: it reads the to-dos and sessions as the apps get them (GET /api/v1/todos, the decorated session
 // lists) and passes the clients' shared cases (spec/fixtures/triage, todo_triage_test.go).
 
-// The SOP's sections, in the page's order: what the owner has to act on, the unfinished work, what just finished, then
-// the folded ones, Done last (#5707).
+// The SOP's sections, in the page's order: what the owner has to act on, the unfinished work, what just finished, what
+// finished and was seen but nobody closed (Check and close, #19378), then the folded ones, Done last (#5707).
 const (
 	triageWaiting   = "waiting"
 	triageWorking   = "working"
 	triageJustDone  = "just_done"
+	triageCheck     = "check"
 	triagePR        = "pr"
 	triageOther     = "other"
 	triageShelved   = "shelved"
@@ -32,7 +33,7 @@ const (
 	triageCancelled = "cancelled"
 )
 
-var triageSections = []string{triageWaiting, triageWorking, triagePR, triageOther, triageJustDone, triageShelved, triageDone, triageCancelled}
+var triageSections = []string{triageWaiting, triageWorking, triagePR, triageOther, triageJustDone, triageCheck, triageShelved, triageDone, triageCancelled}
 
 // The SOP's rules, by name.
 const (
@@ -437,7 +438,8 @@ func triageShelvable(t Todo, now time.Time, loc *time.Location) bool {
 }
 
 // triageTodo places one to-do by the SOP's decision table, first match wins (docs/assistant/todo-status-sop.md). Seen
-// can file an unsupervised finished turn (#5707); a supervised or unaccepted delivery stays awaiting review (#5732).
+// can file an unsupervised finished turn (#5707), in Check and close and still open, never in Done (#19378); a supervised
+// or unaccepted delivery stays awaiting review (#5732).
 // restoredAt is a restore from Shelved (zero on the hub: restores are kept on each device); loc is the user's zone, for
 // a due day; superseded: a failed start whose row's work really finished (triageSupersededFailedStarts, #3713).
 func triageExecuting(t Todo, look triageLookup) bool {
@@ -518,10 +520,13 @@ func triageTodo(t listedTodo, look triageLookup, now, restoredAt time.Time, loc 
 		return at(triageJustDone, ruleFinishedUnseen)
 	case finished && (!seen(last) || acceptanceRequired):
 		return at(triageJustDone, ruleFinishedUnseen)
-	case finished && !concern: // seen since it last moved, and no PR waits on the owner (a concern is never Done open)
-		return at(triageDone, ruleSeen)
 	case triageShelvable(t.Todo, now, loc) && now.Sub(last) >= triageShelveAfter:
+		// rule 10 before 9a: a seen finished turn nobody closed shelves after 48 h without a move, as any task does
 		return at(triageShelved, ruleStale)
+	case finished && !concern:
+		// rule 9a: seen since it last moved, no PR waits on the owner, and nobody closed it, so it stays open for the
+		// owner to check and tick (#19378); an open concern waits for its report in Other open instead
+		return at(triageCheck, ruleSeen)
 	}
 	return at(triageOther, ruleRest)
 }

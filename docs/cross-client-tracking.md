@@ -1,0 +1,365 @@
+<!-- GENERATED FILE — DO NOT EDIT BY HAND.
+     Source: spec/cross-client-tracking.yaml
+     Regenerate: python3 scripts/ci/cross_client_tracking.py --write
+     Verify:     python3 scripts/ci/cross_client_tracking.py --check -->
+
+# Cross-client tracking matrix
+
+> Generated from `spec/cross-client-tracking.yaml`. Edit the YAML source and run `python3 scripts/ci/cross_client_tracking.py --write` to update this file; verify with `python3 scripts/ci/cross_client_tracking.py --check`.
+
+## Scope and status legend
+
+- **Scope**: Active cross-client features, API migrations, sync fixes, and architecture migrations that require multi-client alignment. One verifiable goal per row. Single-client experiments do not need to be registered here (see [Labs](web/web.md#labs) and [PRINCIPLES.md](design/PRINCIPLES.md#reversible-rollout-for-existing-ui-interaction-changes)).
+- **Baseline**: Web defines the normal-use functional baseline, Server contracts govern read/write, permission, and compatibility semantics, and Desktop inherits Web unless an item includes an explicit Desktop note for Electron shell differences.
+- **Statuses**: `shipped` (default available, including default-on with opt-out) · `experiment` (available when an opt-in flag is explicitly enabled) · `gap` (missing, partial, or wire-only) · `n/a` (not applicable, with a required reason in the profile below).
+- **Kinds**: `feature` · `api-migration` · `sync-fix` · `arch-migration`.
+- **Priorities**: `P0` (evidenced severe service degradation or hard legacy-retirement blocker; empty unless proven) · `P1` (active high-priority alignment gap or migration) · `P2` (secondary alignment or convergence).
+
+## Matrix
+
+| Item | Priority | Kind | Server | Web | iOS | Android | Harmony |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [tasks-kernel](#tasks-kernel) | `P1` | `api-migration` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
+| [todos-v2](#todos-v2) | `P1` | `api-migration` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
+| [integrations-v2](#integrations-v2) | `P1` | `api-migration` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
+| [counts-view](#counts-view) | `P1` | `api-migration` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
+| [question-reads-sync](#question-reads-sync) | `P1` | `sync-fix` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
+| [archived-agent-deeplink-search](#archived-agent-deeplink-search) | `P1` | `sync-fix` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
+| [remote-file-conflict-edit-zip](#remote-file-conflict-edit-zip) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `gap` |
+| [agent-engine-switch](#agent-engine-switch) | `P1` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
+| [scheduled-cron-editor](#scheduled-cron-editor) | `P1` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
+| [sidebar-navigation-sync](#sidebar-navigation-sync) | `P1` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
+| [inbox-folders](#inbox-folders) | `P1` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
+| [rust-core-continuity](#rust-core-continuity) | `P2` | `arch-migration` | `n/a` | `n/a` | `gap` | `gap` | `gap` |
+| [extension-compose-handoff](#extension-compose-handoff) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
+| [new-agent-pin-default-model](#new-agent-pin-default-model) | `P2` | `sync-fix` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
+| [reply-language-translate-button](#reply-language-translate-button) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `gap` |
+| [main-accept-all-verifications](#main-accept-all-verifications) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
+
+## Item profiles
+
+### tasks-kernel
+
+**Title:** Core Tasks, personal to-dos, and task workspace split · **Priority:** `P1` · **Kind:** `api-migration`
+
+1. **Client changes** (`api-migration`):
+   - Gate Core Tasks (`/tasks`) and Personal To-dos (`/todos`) capability discovery on manager roster flags (`tasks_contracts_v1`, `tasks_write_routes_v1`) and the assistant-scoped `tasks_kernel` flag.
+   - Render separate Core Tasks list/detail and Personal To-dos views when `tasks_kernel` is enabled while preserving legacy `/todos` workflows when disabled.
+   - Support modular task workspace configuration and read/write contracts without coupling to legacy single-bucket to-do assumptions.
+2. **Impact**: Without cross-client adoption, users enabling the Task Kernel experiment on Web cannot inspect or act on Core Tasks and split Personal To-dos consistently from mobile clients, stalling migration off the monolithic to-dos surface.
+3. **Rollout**: Assistant-scoped Labs switch `tasks_kernel` (default off) with optimistic locking; older hubs omitting `tasks_kernel` remain on the standard `/todos` flow with lossless rollback.
+4. **Client status**:
+   - **Server** (`experiment`): Core Tasks contracts, Personal To-dos, and modular task workspace routes are gated behind assistant-scoped `tasks_kernel` (default off) and roster capability flags. Task Workspace returns Core summaries for immediate relatives and offers an opt-in board read for the direction tree.
+   - **Web** (`experiment`): Labs toggle `tasks_kernel` (default off) activates `/tasks` (`TasksBasicPage`) and split Personal To-dos views via `tasks_contracts_v1` capability discovery.
+   - **iOS** (`gap`): No Core Tasks `/tasks` view or `tasks_kernel` Labs capability handling; remains on the existing To-dos surface.
+   - **Android** (`gap`): No Core Tasks `/tasks` view or `tasks_kernel` capability routing; remains on the existing To-dos surface.
+   - **Harmony** (`gap`): No Core Tasks `/tasks` split or `tasks_kernel` capability handling; remains on the existing To-dos workspace.
+5. **Exit bar**: All mobile clients support `tasks_kernel` capability discovery and Core Tasks vs Personal To-dos routes matching Server contracts, enabling Stage 2 graduation evaluation.
+6. **Evidence**:
+   - Issues: [#19908](https://github.com/nwverse/persona/issues/19908)
+   - Paths: `server/internal/assistant/profile.go`, `server/internal/assistant/modules_task_workspace.go`, `server/internal/hub/task_contracts.go`, `server/internal/hub/task_reads.go`, `web/src/lib/labs-tasks-kernel.ts`, `web/src/features/tasks/api.ts`, `web/src/views/tasks/TasksBasicPage.tsx`, `docs/assistant/todos.md`
+
+### todos-v2
+
+**Title:** Unified To-dos list projection (`todo_view` / `todos_v2`) · **Priority:** `P1` · **Kind:** `api-migration`
+
+1. **Client changes** (`api-migration`):
+   - Consume authoritative server `todo_view` projections on `GET /api/v1/todos` when the hub advertises `todo_view`, falling back to legacy client triage only for older hubs or missing view payloads.
+   - Respect assistant-scoped `todos_v2` with `expected_todos_v2` optimistic locking so opt-out remains consistent across devices.
+   - Enable release-mode consumption on iOS (`TodosV1.released`) and complete authoritative projection rendering on Harmony.
+2. **Impact**: Clients computing local to-do buckets and ranks independently show mismatched open counts, triage order, and section grouping compared with Web and Server, blocking retirement of legacy client triage logic.
+3. **Rollout**: Server and Web ship `todos_v2` default-on with lossless Labs opt-out (`expected_todos_v2`); older hubs without `todo_view` fall back cleanly to legacy triage.
+4. **Client status**:
+   - **Server** (`shipped`): Computes authoritative `todo_view` projections and persists assistant-scoped `todos_v2` (default on) with optimistic locking.
+   - **Web** (`shipped`): Consumes server `todo_view` by default under the Stage 2 `todos_v2` Labs switch with lossless opt-out.
+   - **iOS** (`gap`): Wire types and feature plumbing exist, but `TodosV1.released` remains `false`, keeping Release builds off the unified projection.
+   - **Android** (`shipped`): Consumes server-authoritative `todo_view` via `TodoViewProjection` when advertised, with legacy fallback for older hubs.
+   - **Harmony** (`gap`): Wire helpers (`TodoViewWire`) exist, but full unified `todo_view` and `todos_v2` list projection parity is incomplete.
+5. **Exit bar**: iOS ships `todo_view` in Release builds (`TodosV1.released = true`) and Harmony consumes authoritative `todo_view` projections matching shared `spec/fixtures/todo-view/` fixtures.
+6. **Evidence**:
+   - Issues: [#14538](https://github.com/nwverse/persona/issues/14538), [#18023](https://github.com/nwverse/persona/issues/18023)
+   - Paths: `server/internal/assistant/todos.go`, `server/internal/assistant/todo_view_routes.go`, `web/src/lib/labs-todos-v2.ts`, `web/src/lib/todo-view-wire.ts`, `apple/Persona/Features/Todos/Data/TodoFeatures.swift`, `android/core/domain/src/main/kotlin/persona/core/domain/tasks/TodoViewProjection.kt`, `harmony/entry/src/main/ets/models/TodoViewWire.ets`, `harmony/entry/src/main/ets/components/TodoWorkspacePage.ets`
+
+### integrations-v2
+
+**Title:** Per-assistant isolated integration config and revision-checked writes · **Priority:** `P1` · **Kind:** `api-migration`
+
+1. **Client changes** (`api-migration`):
+   - Scope integration reads and writes to the named assistant/manager rather than assuming the default hub assistant, consuming `integrations_projection_v1` where advertised.
+   - Send `expected_revision` optimistic-locking tokens on channel and extension configuration writes and preserve drafts on `settings_moved` conflicts.
+   - Unify Channels, Connectors, Inbox Sources, and Extensions navigation under the `integrations_v2` model while honoring explicit opt-out.
+2. **Impact**: Mobile clients editing integrations without per-assistant targeting or `expected_revision` checks can overwrite concurrent Web edits or target the wrong manager in multi-assistant setups, blocking legacy 4-tab retirement.
+3. **Rollout**: Server and Web ship `integrations_v2` default-on with Labs opt-out (`expected_integrations_v2`); hubs without `integrations_projection_v1` fall back to legacy catalog endpoints.
+4. **Client status**:
+   - **Server** (`shipped`): Exposes per-assistant `integrations_projection_v1` reads, `integrations_v2` preference storage, and `expected_revision` optimistic locking on config writes.
+   - **Web** (`shipped`): Ships unified Integrations & Extensions default-on with per-assistant isolation, `integrations_projection_v1` consumption, and `expected_revision` writes.
+   - **iOS** (`gap`): Retains separate legacy Channels, Connectors, and Extensions settings pages without unified `integrations_projection_v1` or full `expected_revision` conflict handling.
+   - **Android** (`gap`): Implements unified list scaffolding and `integrations_v2` toggle state, but extension/channel config writes lack full `expected_revision` optimistic locking and projection parity.
+   - **Harmony** (`gap`): Lacks per-assistant isolated unified Integrations projection and `expected_revision`-checked configuration writes.
+5. **Exit bar**: iOS, Android, and Harmony perform assistant-scoped integration reads/writes with `expected_revision` conflict preservation and parity with Server's `integrations_projection_v1` contract.
+6. **Evidence**:
+   - Issues: [#14802](https://github.com/nwverse/persona/issues/14802), [#18024](https://github.com/nwverse/persona/issues/18024)
+   - Paths: `server/internal/extmgr/extension_routes.go`, `server/internal/assistant/channels_revision_test.go`, `web/src/lib/labs-integrations-v2.ts`, `web/src/lib/integrations-projection.ts`, `web/src/lib/extensions.ts`, `web/src/lib/channels.ts`, `apple/Persona/Views/Settings/ChannelsModel.swift`, `android/feature/settings/src/main/kotlin/persona/feature/settings/IntegrationsState.kt`, `harmony/entry/src/main/ets/components/SettingsPage.ets`
+
+### counts-view
+
+**Title:** Authoritative server `counts_view` consumption across primary navigation · **Priority:** `P1` · **Kind:** `api-migration`
+
+1. **Client changes** (`api-migration`):
+   - Advertise `counts_view` in client capabilities and consume relayed per-manager `counts` WebSocket snapshots across primary tabs, sidebar badges, and summary counters.
+   - Retain local count fallbacks only for older hubs or managers that omit `counts_view`, keeping one count definition per `docs/protocol/counts.md`.
+   - Wire decoded `CountsWire` values into iOS primary navigation surfaces and add full `counts_view` ingestion on Harmony.
+2. **Impact**: Clients computing badges locally disagree with Web and Android on Needs you, Inbox, and To-dos counts and block retiring legacy client-side count derivation code.
+3. **Rollout**: Additive capability `counts_view` advertised by hub and managers; clients without `counts_view` support continue falling back to legacy local derivation without wire breakage.
+4. **Client status**:
+   - **Server** (`shipped`): Managers publish authoritative `counts_view` snapshots and the hub relays per-manager `counts` frames ahead of list payloads.
+   - **Web** (`shipped`): Advertises `counts_view` in `CLIENT_FEATURES` and drives sidebar and tab counts from server `counts_view` snapshots.
+   - **iOS** (`gap`): `PersonaWire` defines `CountsWire` decoders and tests, but app navigation surfaces do not yet consume `counts_view` snapshots in production.
+   - **Android** (`shipped`): `CountsViewRepository` and `ShellCounts` consume server `counts_view` snapshots across primary navigation surfaces with old-hub fallback.
+   - **Harmony** (`gap`): Does not ingest or render server `counts_view` snapshots; relies on local client-side count derivation.
+5. **Exit bar**: iOS and Harmony consume authoritative `counts_view` snapshots for every surface listed in `docs/protocol/counts.md`, verified against shared count fixtures with fallback limited to old hubs.
+6. **Evidence**:
+   - Issues: [#15397](https://github.com/nwverse/persona/issues/15397), [#18022](https://github.com/nwverse/persona/issues/18022)
+   - Paths: `server/internal/hub/counts_view.go`, `web/src/lib/counts-view.ts`, `apple/Packages/PersonaWire/Sources/PersonaWire/CountsWire.swift`, `android/core/data/src/main/kotlin/persona/core/data/CountsViewRepository.kt`, `android/app/src/main/java/persona/android/ui/ShellCounts.kt`, `docs/protocol/counts.md`
+
+### question-reads-sync
+
+**Title:** Per-question read sync between mobile clients and Web · **Priority:** `P1` · **Kind:** `sync-fix`
+
+1. **Client changes** (`sync-fix`):
+   - Read and advance per-question read receipts through the server `question-reads` API alongside existing session `/seen` updates.
+   - Reconcile live `question_reads` updates so viewing a question on mobile clears unread question markers on Web and vice versa.
+2. **Impact**: Opening a conversation on iOS, Android, or Harmony posts session `/seen` without advancing per-question read state, leaving stale unread question badges on Web and other devices.
+3. **Rollout**: Additive manager `question-reads` endpoints and persistence; older hubs omitting the route degrade safely to session-level `/seen`.
+4. **Client status**:
+   - **Server** (`shipped`): Persists per-question read state and exposes manager `question-reads` HTTP/wire routes.
+   - **Web** (`shipped`): Tracks and syncs per-question read receipts via `web/src/lib/question-reads.ts` and `useQuestionMarks`.
+   - **iOS** (`gap`): Posts session `/seen` on view but does not read or update the `question-reads` API.
+   - **Android** (`gap`): Posts session and to-do `/seen` endpoints but does not integrate per-question `question-reads` sync.
+   - **Harmony** (`gap`): Lacks `question-reads` API reads and writes; unread question state does not sync with Web.
+5. **Exit bar**: Viewing a question on iOS, Android, or Harmony updates `question-reads` on the hub and clears the matching unread marker on Web (and the reverse) across reconnects.
+6. **Evidence**:
+   - Issues: [#18592](https://github.com/nwverse/persona/issues/18592)
+   - Paths: `server/internal/assistant/question_reads.go`, `server/internal/assistantwire/question_reads.go`, `web/src/lib/question-reads.ts`, `web/src/views/chat/useQuestionMarks.ts`, `apple/Persona/App/AppModel.swift`, `android/core/contracts/src/main/kotlin/persona/core/contracts/api/TasksApi.kt`
+
+### archived-agent-deeplink-search
+
+**Title:** Cold-start deep links, archive origin metadata, and `include_archived=1` search · **Priority:** `P1` · **Kind:** `sync-fix`
+
+1. **Client changes** (`sync-fix`):
+   - Query exact archived sessions with `include_archived=1` on cold-start deep links (falling back to `/info` on older hubs) instead of failing when the session is absent from the active list.
+   - Surface archive origin metadata on archived Agent rows and details.
+   - Pass `include_archived=1` in unified Agent search so archived sessions are discoverable alongside active ones.
+2. **Impact**: Opening a link to an archived Agent from a cold start fails or lands on a missing-session state on mobile clients, and users cannot find archived Agents through unified search.
+3. **Rollout**: Gated by hub capability `agent_session_archives` with additive `include_archived=1` query parameter; older hubs ignore or omit archive lookup and fall back cleanly.
+4. **Client status**:
+   - **Server** (`shipped`): Supports `agent_session_archives`, archive origin metadata, and `include_archived=1` on exact session lookup and ranked search.
+   - **Web** (`shipped`): Resolves cold-start archived deep links via `include_archived=1` (`runtime-session.ts`), renders archive views (`AgentArchives.tsx`), and includes archived rows in unified search (`runtime-search.ts`).
+   - **iOS** (`gap`): Renders `ArchivedAgentsView` for archive browsing, but lacks cold-start `include_archived=1` deep-link resolution and unified archived search parity.
+   - **Android** (`gap`): Provides `AgentArchivesScreen` browsing, but lacks `include_archived=1` cold-start deep-link resolution and unified archived search parity.
+   - **Harmony** (`gap`): Checks `agent_session_archives` in `AgentWorkspace`, but lacks `include_archived=1` deep-link lookup, origin metadata display, and unified archived search.
+5. **Exit bar**: Cold-start deep links to archived Agents open directly with origin metadata, and unified search returns archived matches via `include_archived=1` on iOS, Android, and Harmony.
+6. **Evidence**:
+   - Issues: [#19902](https://github.com/nwverse/persona/issues/19902)
+   - Paths: `server/internal/hub/sessions_archived.go`, `server/internal/sessionlist/index.go`, `server/internal/sessionlist/params.go`, `web/src/lib/runtime-session.ts`, `web/src/lib/runtime-search.ts`, `web/src/views/agents/AgentArchives.tsx`, `apple/Persona/Views/Chats/ArchivedAgentsView.swift`, `android/feature/agents/src/main/kotlin/persona/feature/agents/AgentArchivesScreen.kt`, `harmony/entry/src/main/ets/models/AgentWorkspace.ets`
+
+### remote-file-conflict-edit-zip
+
+**Title:** Conflict-safe remote text editing and multi-item/directory ZIP download · **Priority:** `P1` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Require `expected_mtime` and `expected_sha256` optimistic-lock tokens when saving remote text edits via `/files/write`, surfacing conflict diff/reload recovery on 409 responses.
+   - Call `POST /api/v1/machines/{mid}/files/zip` for multi-item and directory archive downloads with operation cancellation support.
+2. **Impact**: Android and Harmony users cannot safely edit remote text files without risking silent overwrites and cannot download directories or multi-file selections as ZIP archives.
+3. **Rollout**: Additive machine file endpoints (`/files/write` with required `expected_mtime` + `expected_sha256`, and `/files/zip`); no feature switch required.
+4. **Client status**:
+   - **Server** (`shipped`): Enforces `expected_mtime` and `expected_sha256` on `/files/write` and serves cancellable multi-item/directory `/files/zip` archives.
+   - **Web** (`shipped`): `FileBrowserPanel` and `file-ops.ts` support CAS-checked remote text edits (with conflict handling) and multi-item/directory ZIP downloads.
+   - **iOS** (`shipped`): `DevModels.swift`, `FolderEdits.swift`, and `FolderTransfers.swift` implement `/files/write` conflict-safe editing and `/files/zip` downloads.
+   - **Android** (`gap`): Supports single-file preview, compare, and download (`FileDownload.kt`, `FileEdits.kt`), but lacks CAS-checked remote text save (`expected_sha256`) and `/files/zip` multi-item/directory download.
+   - **Harmony** (`gap`): Lacks version-checked remote text editing (`/files/write`) and multi-item/directory `/files/zip` archive download.
+5. **Exit bar**: Android and Harmony support `expected_mtime`/`expected_sha256`-verified remote text editing with conflict recovery and `/files/zip` directory/multi-item downloads.
+6. **Evidence**:
+   - Issues: [#5947](https://github.com/nwverse/persona/issues/5947)
+   - Paths: `server/internal/hub/machine_files.go`, `server/internal/devices/fileoperation.go`, `web/src/lib/file-ops.ts`, `web/src/views/machines/FileBrowserPanel.tsx`, `apple/Shared/DevModels.swift`, `apple/Persona/Views/Session/FolderEdits.swift`, `apple/Persona/Views/Session/FolderTransfers.swift`, `android/feature/files/src/main/kotlin/persona/feature/files/FileDownload.kt`, `android/feature/files/src/main/kotlin/persona/feature/files/FileEdits.kt`
+
+### agent-engine-switch
+
+**Title:** Running terminal Agent switch between Claude Code and Codex · **Priority:** `P1` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Expose engine-switch controls on eligible terminal Agents and send `apply_switch: true` on the handoff message while a switch is pending.
+   - Stitch and lazy-load prior session legs from `Session.engine_history` with unavailable/retry states, and resolve deep links pointing at earlier leg IDs to the active session.
+2. **Impact**: iOS and Harmony users cannot switch a running terminal Agent between Claude Code and Codex or read earlier transcript legs after a switch started on Web or Android.
+3. **Rollout**: Additive session fields (`engine_history`) and `session.send` `apply_switch` parameter; older clients ignore `engine_history` and see only the latest leg.
+4. **Client status**:
+   - **Server** (`shipped`): `agent_switch.go` orchestrates Claude Code ↔ Codex transitions via `apply_switch` and emits `Session.engine_history` metadata.
+   - **Web** (`shipped`): Supports pending switch handoff (`apply_switch`), `engine_history` transcript stitching, and earlier-leg route redirection (`engine-switch.ts`).
+   - **iOS** (`gap`): Lacks `apply_switch` send plumbing and `engine_history` earlier-leg transcript stitching.
+   - **Android** (`shipped`): Persists `apply_switch` in the outbox (`HttpMessageTransport.kt`) and stitches prior legs in `EarlierEngineHistory.kt`.
+   - **Harmony** (`gap`): Lacks engine-switch controls, `apply_switch` handoff, and `engine_history` transcript stitching.
+5. **Exit bar**: iOS and Harmony can trigger Claude Code ↔ Codex switches with `apply_switch` and render/redirect `Session.engine_history` legs matching Web and Android.
+6. **Evidence**:
+   - Issues: [#5302](https://github.com/nwverse/persona/issues/5302)
+   - Paths: `server/internal/assistant/agent_switch.go`, `web/src/lib/engine-switch.ts`, `android/core/hub/src/main/kotlin/persona/core/hub/HttpMessageTransport.kt`, `android/feature/chat/src/main/kotlin/persona/feature/chat/EarlierEngineHistory.kt`, `docs/integrations/claude-integration.md`
+
+### scheduled-cron-editor
+
+**Title:** Visual and custom Cron schedule editing preserving complex expressions · **Priority:** `P1` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Add visual preset and custom 5-field Cron expression editing with validation and plain-language schedule preview.
+   - Preserve existing complex Cron expressions round-trip when editing non-schedule fields instead of truncating them to `once`/`daily`/`interval`.
+2. **Impact**: iOS users cannot edit Cron schedules at all, and Harmony's `once`/`daily`/`interval` model cannot author or safely edit complex Cron routines created on Web or Android.
+3. **Rollout**: Server already accepts and validates standard Cron expressions on scheduled task routes; client changes are additive and backward-compatible.
+4. **Client status**:
+   - **Server** (`shipped`): `schedule_cron.go` parses, validates, and executes full Cron expressions alongside interval and one-off schedules.
+   - **Web** (`shipped`): `cron-schedule.ts` and `CronScheduleFields.tsx` provide visual presets, custom Cron editing, validation, and lossless preservation.
+   - **iOS** (`gap`): `AssistantRoutinesModel.swift` and `AssistantProactiveViews.swift` display schedules read-only for Cron expressions without a visual or custom Cron editor.
+   - **Android** (`shipped`): `CronSchedule.kt` and `CronScheduleSection.kt` ship visual and custom Cron editing with validation and complex-expression preservation.
+   - **Harmony** (`gap`): `ScheduleTemplates.ts` and routine editors are limited to `once`/`daily`/`interval` presets and lack custom Cron editing.
+5. **Exit bar**: iOS and Harmony provide visual and custom Cron editors with client-side validation and lossless round-trip preservation of arbitrary server-valid Cron expressions.
+6. **Evidence**:
+   - Issues: [#18026](https://github.com/nwverse/persona/issues/18026)
+   - Paths: `server/internal/assistant/schedule_cron.go`, `web/src/views/assistant/cron-schedule.ts`, `web/src/views/assistant/CronScheduleFields.tsx`, `apple/Persona/Views/Settings/AssistantRoutinesModel.swift`, `apple/Persona/Views/Settings/AssistantProactiveViews.swift`, `android/feature/assistant/src/main/kotlin/persona/feature/assistant/proactive/CronSchedule.kt`, `android/feature/assistant/src/main/kotlin/persona/feature/assistant/proactive/CronScheduleSection.kt`, `harmony/entry/src/main/ets/core/ScheduleTemplates.ts`
+
+### sidebar-navigation-sync
+
+**Title:** Cross-device bidirectional `/api/v1/navigation` sidebar arrangement sync · **Priority:** `P1` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Read full sidebar page order, visibility, and placement from `GET /api/v1/navigation` and subscribe to live `navigation` WebSocket updates.
+   - Persist user arrangement edits via `PUT /api/v1/navigation` while keeping Settings as the fixed recovery entry and preserving unknown fields (`start`, `overview`).
+2. **Impact**: Sidebar customizations made on Web or Android do not sync bidirectionally with iOS or Harmony, and iOS only honors three hidden page flags instead of the full arrangement.
+3. **Rollout**: Additive `/api/v1/navigation` endpoint and `navigation` WebSocket broadcast; older hubs returning 404/405 fall back cleanly to local defaults.
+4. **Client status**:
+   - **Server** (`shipped`): `navigation.go` validates, stores, and broadcasts cross-device `/api/v1/navigation` sidebar preferences.
+   - **Web** (`shipped`): `sidebar-api.ts` reads, edits, and live-syncs full sidebar page order and visibility through `/api/v1/navigation`.
+   - **iOS** (`gap`): `HubPageVisibility.swift` reads only hidden flags for `inbox`, `todos`, and `routines` without full ordering or bidirectional `PUT /api/v1/navigation` writes.
+   - **Android** (`shipped`): `SidebarNavigationRepository.kt` and `SidebarPagesSettingsPage.kt` implement bidirectional `/api/v1/navigation` sync and live updates.
+   - **Harmony** (`gap`): `ClientModel.ets` reads `/api/v1/navigation` read-only without sidebar arrangement editing or `PUT` persistence.
+5. **Exit bar**: iOS and Harmony support full bidirectional `GET`/`PUT /api/v1/navigation` sync with live WebSocket updates, matching Web and Android canonical page keys.
+6. **Evidence**:
+   - Issues: [#18026](https://github.com/nwverse/persona/issues/18026)
+   - Paths: `server/internal/assistant/navigation.go`, `web/src/lib/sidebar-api.ts`, `apple/Persona/App/HubPageVisibility.swift`, `android/core/data/src/main/kotlin/persona/core/data/SidebarNavigationRepository.kt`, `android/feature/settings/src/main/kotlin/persona/feature/settings/SidebarPagesSettingsPage.kt`, `harmony/entry/src/main/ets/models/ClientModel.ets`
+
+### inbox-folders
+
+**Title:** Inbox folder browsing, filtering, moving, and manual-classification precedence · **Priority:** `P1` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Fetch and display server-defined Inbox folders with folder filter controls and item-to-folder move actions.
+   - Honor manual-classification precedence when items are moved across folders so subsequent triage rounds do not revert user placement.
+2. **Impact**: Mobile users see a flat Inbox without folder organization or move controls, losing folder curation performed on Web.
+3. **Rollout**: Additive Inbox folder endpoints and folder fields on Inbox items; clients unaware of folders continue showing the flat feed without breaking triage.
+4. **Client status**:
+   - **Server** (`shipped`): `inbox_folders.go` implements folder definitions, item folder assignment, filtering, and manual-classification precedence.
+   - **Web** (`shipped`): `inbox-folders.ts` and `inbox-folder-filter.ts` provide folder browsing, filtering, move actions, and folder settings management.
+   - **iOS** (`gap`): `InboxView.swift` lacks folder browsing, folder filter controls, and move-to-folder actions.
+   - **Android** (`gap`): `InboxEntries.kt` lacks Inbox folder browsing, filtering, and move-to-folder controls.
+   - **Harmony** (`gap`): `InboxWorkspacePage.ets` lacks Inbox folder browsing, filtering, and move-to-folder support.
+5. **Exit bar**: iOS, Android, and Harmony support listing Inbox folders, filtering by folder, moving items between folders, and reflecting manual-classification precedence.
+6. **Evidence**:
+   - Issues: [#18027](https://github.com/nwverse/persona/issues/18027)
+   - Paths: `server/internal/assistant/inbox_folders.go`, `web/src/lib/inbox-folders.ts`, `web/src/lib/inbox-folder-filter.ts`, `apple/Persona/Views/Inbox/InboxView.swift`, `android/feature/inbox/src/main/kotlin/persona/feature/inbox/InboxEntries.kt`, `harmony/entry/src/main/ets/components/InboxWorkspacePage.ets`, `docs/assistant/inbox.md`
+
+### rust-core-continuity
+
+**Title:** Production continuity and session recovery driven by `native/app-core` Rust Core · **Priority:** `P2` · **Kind:** `arch-migration`
+
+1. **Client changes** (`arch-migration`):
+   - Promote `native/app-core` Rust continuity and session-recovery adapters from DEBUG shadow/opt-in paths to production Release builds on iOS, Android, and Harmony.
+   - Keep shared `spec/fixtures/continuity/` parity passing before switching each platform's Release adapter default and retiring duplicated native continuity state machines.
+2. **Impact**: Continuity bugs and recovery edge cases must be fixed separately across Swift, Kotlin, and ArkTS until Release builds share one Rust Core implementation.
+3. **Rollout**: Staged platform cutover gated by shadow-comparison telemetry and shared continuity fixtures; each platform switches independently with zero wire format changes.
+4. **Client status**:
+   - **Server** (`n/a`): Server owns HTTP/WebSocket event streams and replay contracts; `native/app-core` is a shared client-side Rust core library for mobile platforms.
+   - **Web** (`n/a`): Web runs TypeScript in the browser/Electron renderer and does not embed the native mobile `native/app-core` FFI library.
+   - **iOS** (`gap`): `ProductionContinuityShadow.swift` links `PersonaCore` in `#if DEBUG && os(iOS)` shadow mode only; Release builds remain on Swift continuity code.
+   - **Android** (`gap`): `RustContinuityAdapter.kt` exists and runs in DEBUG/tests, but Release `ContinuityAdapters.kt` hardcodes `KotlinContinuityAdapter`.
+   - **Harmony** (`gap`): `PersonaCore.ts` bridges the ArkTS codec and host tests, but production session continuity still runs on native ArkTS state management.
+5. **Exit bar**: iOS, Android, and Harmony Release builds drive production chat continuity and recovery through `native/app-core` with zero shadow parity regressions.
+6. **Evidence**:
+   - Issues: [#6793](https://github.com/nwverse/persona/issues/6793)
+   - Paths: `native/app-core/Cargo.toml`, `apple/Persona/App/ProductionContinuityShadow.swift`, `apple/Packages/PersonaCore/Sources/PersonaCore/CoreContinuityShadow.swift`, `android/core/data/src/release/kotlin/persona/core/data/ContinuityAdapters.kt`, `android/core/data/src/main/kotlin/persona/core/data/RustContinuityAdapter.kt`, `harmony/entry/src/main/ets/core/PersonaCore.ts`, `docs/plans/plan-rust-core.md`
+
+### extension-compose-handoff
+
+**Title:** `persona://compose` extension action handoff into scoped editable drafts · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Parse `persona://compose?prompt=<id>&text=<encoded>` results from extension actions with strict query validation and length bounds.
+   - Route the handoff into the owning assistant's composer as an editable draft (creating no conversation and never auto-sending).
+2. **Impact**: Extension quick-prompt actions returning `persona://compose` links fail or drop drafts on iOS and Harmony instead of prefilling the assistant composer as on Web and Android.
+3. **Rollout**: Additive declarative extension `open_url` action target validated by Server (`compose_link.go`); unsupported clients ignore unknown URLs without side effects.
+4. **Client status**:
+   - **Server** (`shipped`): `compose_link.go` validates `persona://compose?prompt=<id>&text=<text>` links emitted by extension actions.
+   - **Web** (`shipped`): `extension-ui-app-stream.ts` and `extension-prompts.ts` prefill the scoped assistant composer draft without auto-sending.
+   - **iOS** (`gap`): Does not handle `persona://compose` extension action URLs into scoped editable composer drafts.
+   - **Android** (`shipped`): `ExtensionCompose.kt` routes `persona://compose` links into the owning assistant's composer draft without auto-sending.
+   - **Harmony** (`gap`): Does not parse or route `persona://compose` extension action URLs into editable composer drafts.
+5. **Exit bar**: iOS and Harmony validate `persona://compose` action URLs, populate the owning assistant's editable composer draft, and prove zero automatic send in unit tests.
+6. **Evidence**:
+   - Issues: [#16714](https://github.com/nwverse/persona/issues/16714)
+   - Paths: `server/internal/extmgr/compose_link.go`, `web/src/lib/extension-ui-app-stream.ts`, `web/src/lib/extension-prompts.ts`, `android/app/src/main/java/persona/android/ui/ExtensionCompose.kt`, `docs/extensions/extensions.md`
+
+### new-agent-pin-default-model
+
+**Title:** Explicitly pinning the current default model on New Agent creation · **Priority:** `P2` · **Kind:** `sync-fix`
+
+1. **Client changes** (`sync-fix`):
+   - Keep the current default model selectable as a concrete model ID in New Agent model pickers rather than filtering it out or clearing it back to empty/follow-default.
+   - Preserve an explicit concrete `model` value in the `session.start` payload when the user pins the current default so later default-model changes do not drift the selection.
+2. **Impact**: Mobile users cannot explicitly pin the model that happens to be the current default when starting a New Agent or saving a setup, causing starts to drift silently when defaults change.
+3. **Rollout**: Client-side picker and start-payload fix using existing `AgentModel.default` / `model` fields; Server already accepts explicit model IDs matching the current default.
+4. **Client status**:
+   - **Server** (`shipped`): `session.start` honors any explicit `model` ID unchanged even when it matches the launcher's current default model.
+   - **Web** (`shipped`): `launcher-models.ts` and `NewAgent.tsx` keep the current default's concrete ID selectable alongside follow-default so pinned starts do not drift.
+   - **iOS** (`gap`): `LauncherModelPicker.swift` filters out `isDefault` entries from `choices` and clears selected default IDs back to `nil`.
+   - **Android** (`gap`): `NewAgentViewModel.kt` strips `entry.isDefault` selections back to empty string instead of pinning the concrete model ID.
+   - **Harmony** (`gap`): `AgentLaunchChoices.ets` filters out `default`/`is_default` rows and returns `""` when the default model ID is selected.
+5. **Exit bar**: iOS, Android, and Harmony distinguish follow-default from explicitly pinning the current default model ID and send the concrete `model` ID on `session.start`.
+6. **Evidence**:
+   - Issues: [#18912](https://github.com/nwverse/persona/issues/18912)
+   - Paths: `web/src/lib/launcher-models.ts`, `web/src/views/NewAgent.tsx`, `apple/Persona/Views/NewChat/LauncherModelPicker.swift`, `android/feature/agents/src/main/kotlin/persona/feature/agents/NewAgentViewModel.kt`, `harmony/entry/src/main/ets/models/AgentLaunchChoices.ets`
+
+### reply-language-translate-button
+
+**Title:** No Translate button under a reply already in the interface language · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Read the optional `text_lang` on assistant text items ("zh", "ja" or "en"; set by the node, forwarded by the hub; absent when it cannot tell and from older nodes).
+   - Hide the reply's Translate button when `text_lang` is in the interface language's family (zh-Hans and zh-Hant are both zh); offer Translate in the reply's long-press / overflow menu instead, and bring the button back while a translation runs or shows.
+   - Replay `spec/fixtures/reply-language/cases.json` for the button decision in every interface language.
+2. **Impact**: Without it, a client keeps a Translate button under replies already in the reader's language, which only answers "already in your language".
+3. **Rollout**: Additive optional item field; an older hub or a client that ignores it keeps today's button under every finished reply.
+4. **Client status**:
+   - **Server** (`shipped`): `server/internal/textlang` reads a reply's language off its words; the node sets `text_lang` on assistant text items on every path to the hub, which forwards it (`node/text_lang.go`).
+   - **Web** (`shipped`): `offersTranslation` in `lib/reply-translation.ts`; Translate moves into the reply's ⋯ / context menu (`views/chat/MessageActions.tsx`).
+   - **iOS** (`shipped`): `ReplyLanguage.offersTranslation` and `ReplyTranslations.menuAction` in `Views/Chat/ReplyUsage.swift`; Translate in the long-press bar.
+   - **Android** (`gap`): Shows Translate under every finished reply; follow-up #21713.
+   - **Harmony** (`gap`): Does not read `text_lang`.
+5. **Exit bar**: Android and Harmony hide the button for a reply in the interface language, keep Translate in the reply's menu, and pass the shared fixture.
+6. **Evidence**:
+   - Issues: [#21695](https://github.com/nwverse/persona/issues/21695), [#21713](https://github.com/nwverse/persona/issues/21713)
+   - Paths: `server/internal/textlang/textlang.go`, `server/internal/node/text_lang.go`, `web/src/lib/reply-translation.ts`, `apple/Persona/Views/Chat/ReplyUsage.swift`, `spec/fixtures/reply-language/cases.json`
+
+### main-accept-all-verifications
+
+**Title:** Accept all for verification-only tasks in the main conversation · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Show "Accept all N" beside All in the main conversation's verification tray when two or more tasks wait only on the owner's optional check (`user_check`).
+   - Confirm once with the count, then call `POST /api/v1/todos/accept-verifications` with the rounds the tray showed and report accepted and left-over items.
+2. **Impact**: Owners with many finished tasks to verify must press Accept on each one; clients without the button keep that one-by-one flow.
+3. **Rollout**: No setting. The hub refuses other conversations and re-checks every item, so a client only offers the button; older hubs without the route answer 404 and the single Accept still works.
+4. **Client status**:
+   - **Server** (`shipped`): `POST /api/v1/todos/accept-verifications` accepts only plain verification rounds in the main conversation and reports each item.
+   - **Web** (`shipped`): Accept all button in the main conversation's To verify tray.
+   - **iOS** (`gap`): Implementation drafted for the Needs You tray in a separate PR; it still needs an Xcode build and simulator screenshots.
+   - **Android** (`gap`): Tray has no Accept all; owners verify one by one.
+   - **Harmony** (`gap`): Tray has no Accept all; owners verify one by one.
+5. **Exit bar**: iOS, Android and HarmonyOS offer Accept all in the main conversation's verification tray against the same hub route.
+6. **Evidence**:
+   - Issues: [#21863](https://github.com/nwverse/persona/issues/21863)
+   - Paths: `server/internal/assistant/todo_accept_verifications.go`, `web/src/lib/accept-verifications.ts`, `web/src/views/assistant/AssistantTrayContents.tsx`, `docs/assistant/todos.md`

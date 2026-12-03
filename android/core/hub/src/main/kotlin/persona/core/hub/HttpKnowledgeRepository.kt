@@ -12,6 +12,7 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -152,5 +153,28 @@ class HttpKnowledgeRepository(
         if (query.isBlank()) return emptyList()
         return get<KnowledgeSearch>(url("kb-search").newBuilder()
             .addQueryParameter("q", query.trim()).build()).hits
+    }
+
+    override suspend fun topicsCurationEnabled(): Boolean {
+        val response = get<JsonObject>(url("assistant"))
+        return response["kb_topics"]?.let { (it as? JsonPrimitive)?.booleanOrNull } ?: true
+    }
+
+    override suspend fun setTopicsCurationEnabled(enabled: Boolean): Boolean {
+        checkScope()
+        val body = buildJsonObject { put("kb_topics", JsonPrimitive(enabled)) }
+        val request = Request.Builder().url(url("assistant").withRequestManager()).header("Authorization", "Bearer $token")
+            .put(body.toString().toRequestBody("application/json".toMediaType())).build()
+        val answer = http.newCall(request).awaitResponse().use { response ->
+            checkScope()
+            if (!response.isSuccessful) throw HubFailure.from(response)
+            response.body?.string() ?: throw HubFailure(HubError.Protocol)
+        }
+        val decoded = withContext(dispatcher) {
+            try { JsonCodec.decodeFromString<JsonObject>(answer) }
+            catch (error: SerializationException) { throw HubFailure(HubError.Protocol, cause = error) }
+        }
+        checkScope()
+        return decoded["kb_topics"]?.let { (it as? JsonPrimitive)?.booleanOrNull } ?: enabled
     }
 }

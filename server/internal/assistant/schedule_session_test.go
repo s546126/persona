@@ -156,7 +156,13 @@ func TestFreshEachRunOnRescheduleUsesFinalRepeat(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.toolScheduleFollowup(t.Context(), "server", origin, args); err != nil {
+			if tc.want != repeatOnce {
+				if _, err := withConsentApproved(t, s, func() (string, error) {
+					return s.toolScheduleFollowup(t.Context(), "server", origin, args)
+				}); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := s.toolScheduleFollowup(t.Context(), "server", origin, args); err != nil {
 				t.Fatal(err)
 			}
 			task, _ := taskByID(s, "followup")

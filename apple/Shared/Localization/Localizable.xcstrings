@@ -1,6 +1,54 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%@ fills these into the app “%@”:": {
+      "comment": "An app fill card's lead: the computer, then the app's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ fills these into the app “%2$@”:"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ がこれらをアプリ「%2$@」に入力します："
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 要把这些填进 App「%2$@」："
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Fill Passwords Into an App?": {
+      "comment": "The hand-off card's title when computer_run fills a sign-in into an app on a Mac (#20352).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fill Passwords Into an App?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パスワードをアプリに入力しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把密码填进 App？"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Start Fresh (/clear)": {
       "extractionState": "manual",
       "localizations": {
@@ -1246,6 +1294,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ 上的浏览器要把这些填进 %2$@："
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "These go into the app “%@”:": {
+      "comment": "An app fill card's lead without a computer name: the app's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These go into the app “%@”:"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これらをアプリ「%@」に入力します："
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些要填进 App「%@」："
           }
         }
       },
@@ -53213,6 +53285,29 @@
       },
       "extractionState": "manual"
     },
+    "Codex did not confirm the answer. Check the conversation or terminal before trying again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex did not confirm the answer. Check the conversation or terminal before trying again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex が回答の受信を確認できませんでした。会話またはターミナルを確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex 未确认收到回答。请先检查会话或终端。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Codex history": {
       "localizations": {
         "en": {
@@ -63562,25 +63657,25 @@
       },
       "extractionState": "manual"
     },
-    "Couldn't move it to Done: %@": {
+    "Couldn't move it to Check and Close: %@": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn't move it to Done: %@"
+            "value": "Couldn't move it to Check and close: %@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「完了」に移動できませんでした：%@"
+            "value": "「完了の確認待ち」に移動できませんでした：%@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "没能移到「已完成」：%@"
+            "value": "没能移到「待你确认完成」：%@"
           }
         }
       }
@@ -75775,6 +75870,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "完了"
+          }
+        }
+      }
+    },
+    "Check and Close [To-do Sections]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check and close"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完了の確認待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待你确认完成"
           }
         }
       }
@@ -90437,25 +90555,25 @@
         }
       }
     },
-    "Got It: move %@ to Done": {
+    "Got It: move %@ to Check and Close": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Got It: move %@ to Done"
+            "value": "Got It: move %@ to Check and close"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "了解：「%@」を完了に移動"
+            "value": "了解：「%@」を完了の確認待ちに移動"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "知道了：把「%@」移到已完成"
+            "value": "知道了：把「%@」移到待你确认完成"
           }
         }
       }
@@ -117592,6 +117710,29 @@
         }
       }
     },
+    "Moved to Check and Close": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moved to Check and close"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「完了の確認待ち」に移動しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已移到「待你确认完成」"
+          }
+        }
+      }
+    },
     "Moved to Other open": {
       "extractionState": "manual",
       "localizations": {
@@ -132236,6 +132377,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "备注：%1$@"
+          }
+        }
+      }
+    },
+    "Nothing Collapsed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing Collapsed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "折りたたまれたものはありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有已折叠的"
           }
         }
       }
@@ -177854,6 +178018,30 @@
       },
       "extractionState": "manual"
     },
+    "Show Day [To-dos Calendar]": {
+      "comment": "A phone's day card on the to-dos calendar (#21698): the bar button that opens that day's time axis.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Day"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この日を表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看当天"
+          }
+        }
+      }
+    },
     "Show Details on Lock Screen": {
       "localizations": {
         "en": {
@@ -195643,6 +195831,52 @@
         }
       }
     },
+    "The answer could not be delivered because the Agent ended or the question is no longer open.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The answer could not be delivered because the Agent ended or the question is no longer open."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エージェントが終了したか質問が閉じられたため、回答を届けられませんでした。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 已结束或问题已关闭，回答未能送达。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "The answer is queued. It will be delivered when the Agent is idle.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The answer is queued. It will be delivered when the Agent is idle."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回答を待機列に追加しました。エージェントが空き次第、送信します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回答已排队，待 Agent 空闲时送达。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "The app asks every address at once and uses the first in this order that answers; a later one only when the earlier ones don't. The paired address always comes first.": {
       "extractionState": "manual",
       "localizations": {
@@ -204380,6 +204614,29 @@
         }
       }
     },
+    "The terminal has a draft. Send or clear it there, then submit your answer again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The terminal has a draft. Send or clear it there, then submit your answer again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルに下書きがあります。送信または消去してから、再度回答してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端里有草稿。请在终端发送或清空草稿，再提交回答。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "The terminal is asking you": {
       "localizations": {
         "en": {
@@ -204421,6 +204678,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "终端已回到电脑上的尺寸"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "The terminal is waiting for a choice. Resolve it there, then submit your answer again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The terminal is waiting for a choice. Resolve it there, then submit your answer again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルで選択を待っています。ターミナルで操作してから、再度回答してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端正在等待选择。请在终端处理后，再提交回答。"
           }
         }
       },
@@ -257073,6 +257353,961 @@
           "stringUnit": {
             "state": "translated",
             "value": "桌面"
+          }
+        }
+      }
+    },
+    "The glasses are too hot. Let them cool down, then try again": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The glasses are too hot. Let them cool down, then try again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メガネが熱くなりすぎています。冷めてからもう一度お試しください"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "眼镜太热了，请等它凉下来再试"
+          }
+        }
+      }
+    },
+    "The glasses' battery is too low for the camera. Charge them, then try again": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The glasses' battery is too low for the camera. Charge them, then try again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メガネのバッテリーが少なく、カメラを使えません。充電してからもう一度お試しください"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "眼镜电量太低，无法使用相机，请充电后再试"
+          }
+        }
+      }
+    },
+    "The glasses are folded. Unfold them, then try again": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The glasses are folded. Unfold them, then try again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メガネが折りたたまれています。開いてからもう一度お試しください"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "眼镜是折叠的，请展开后再试"
+          }
+        }
+      }
+    },
+    "The glasses are paused. Put them on and unfold them, then try again": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The glasses are paused. Put them on and unfold them, then try again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メガネが一時停止しています。メガネを開いて装着してから、もう一度お試しください"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "眼镜已暂停，请戴上并展开眼镜后再试"
+          }
+        }
+      }
+    },
+    "Paused. Put the glasses on and unfold them to continue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused. Put the glasses on and unfold them to continue"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一時停止中です。メガネを開いて装着すると再開します"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已暂停。戴上并展开眼镜即可继续"
+          }
+        }
+      }
+    },
+    "The glasses are getting warm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The glasses are getting warm"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メガネが熱くなってきました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "眼镜有点热了"
+          }
+        }
+      }
+    },
+    "The glasses' battery is low": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The glasses' battery is low"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メガネのバッテリー残量が少なくなっています"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "眼镜电量低"
+          }
+        }
+      }
+    },
+    "No action needed from you, so it didn't ring [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No action needed from you, so it didn't ring"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "対応が不要なため鳴動しませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不需要你处理，所以没响铃"
+          }
+        }
+      },
+      "comment": "Plain-language reason a held notification stayed silent when no owner action is required."
+    },
+    "Couldn't verify your one-time reminder request, so it didn't ring [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't verify your one-time reminder request, so it didn't ring"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一度きりのリマインド依頼を確認できなかったため鳴動しませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没核实到你之前要这次提醒，所以没响铃"
+          }
+        }
+      },
+      "comment": "Plain-language reason a held notification stayed silent when a one-time reminder quote was not verified."
+    },
+    "Your one-time reminder was already used, so it didn't ring [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your one-time reminder was already used, so it didn't ring"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一度きりのリマインドは使用済みのため鳴動しませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你之前要的一次性提醒已用过，所以没响铃"
+          }
+        }
+      },
+      "comment": "Plain-language reason a held notification stayed silent when a one-time reminder was already consumed."
+    },
+    "Held for your briefing, so it didn't ring [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Held for your briefing, so it didn't ring"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブリーフィングへ保留したため鳴動しませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已归入简报，没响铃"
+          }
+        }
+      },
+      "comment": "Plain-language reason a held notification stayed silent for the briefing."
+    },
+    "Kept silent [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kept silent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サイレント記録のため鳴動しませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "静默记录，没响铃"
+          }
+        }
+      },
+      "comment": "Plain-language reason a held notification was recorded silently."
+    },
+    "A similar alert already rang in the last 12 hours [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A similar alert already rang in the last 12 hours"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "過去12時間以内に似た通知が鳴動済みです"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "过去 12 小时内已提醒过类似内容"
+          }
+        }
+      },
+      "comment": "Plain-language reason a held notification stayed silent because a similar alert rang within 12 hours."
+    },
+    "Batched for later during short breaks [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Batched for later during short breaks"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すき間時間モードでまとめて保留中です"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "碎片时间模式下已合并暂存，没响铃"
+          }
+        }
+      },
+      "comment": "Plain-language reason a held notification was batched in fragmented-time attention mode."
+    },
+    "Held while you're focused on something else [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Held while you're focused on something else"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "集中モード中のため鳴動しませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "专注模式开启中，与当前事项无关，没响铃"
+          }
+        }
+      },
+      "comment": "Plain-language reason a held notification stayed silent during immersive focus mode."
+    },
+    "Held for later during quiet mode [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Held for later during quiet mode"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "おやすみモード中のため鳴動しませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安静模式下已暂存，没响铃"
+          }
+        }
+      },
+      "comment": "Plain-language reason a held notification stayed silent during quiet attention mode."
+    },
+    "Deferred until you have time to focus [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deferred until you have time to focus"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まとまった時間に見られるよう保留中です"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要专注查看，已延后提醒"
+          }
+        }
+      },
+      "comment": "Plain-language reason a held notification was deferred until focus time is available."
+    },
+    "Didn't ring [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Didn't ring"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "鳴動しませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没响铃"
+          }
+        }
+      },
+      "comment": "Generic plain-language fallback when a notification was held for an unknown reason."
+    },
+    "Unhandled [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unhandled"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未処理"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未处理"
+          }
+        }
+      }
+    },
+    "Handled [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handled"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "処理済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已处理"
+          }
+        }
+      }
+    },
+    "All [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべて"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部"
+          }
+        }
+      }
+    },
+    "Notifications Unavailable [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notifications Unavailable"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知一覧は利用できません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂不支持通知列表"
+          }
+        }
+      }
+    },
+    "Update the hub to view your in-app notifications list. [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update the hub to view your in-app notifications list."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ハブを更新すると、アプリ内で通知一覧を表示できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "升级中枢后即可在 App 内查看通知列表。"
+          }
+        }
+      }
+    },
+    "Couldn't Load Notifications [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't Load Notifications"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知を読み込めませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法加载通知"
+          }
+        }
+      }
+    },
+    "Check the connection and try again. [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the connection and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続を確認してもう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查连接后重试。"
+          }
+        }
+      }
+    },
+    "All Caught Up [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All Caught Up"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未処理の通知はありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部已处理"
+          }
+        }
+      }
+    },
+    "Silent and unhandled notifications will appear here. [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silent and unhandled notifications will appear here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "鳴動しなかった通知や未処理の通知がここに表示されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没响铃和未处理的通知会显示在这里。"
+          }
+        }
+      }
+    },
+    "No Handled Notifications [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Handled Notifications"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "処理済みの通知はありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无已处理通知"
+          }
+        }
+      }
+    },
+    "Notifications you mark as handled will appear here. [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notifications you mark as handled will appear here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "処理済みにした通知がここに表示されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你标记为已处理的通知会显示在这里。"
+          }
+        }
+      }
+    },
+    "No Notifications Yet [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Notifications Yet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知はまだありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无通知"
+          }
+        }
+      }
+    },
+    "Alerts and silent notifications from Persona will appear here. [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alerts and silent notifications from Persona will appear here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona からの通知や鳴動しなかった通知がここに表示されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona 发来的提醒和没响铃的通知会显示在这里。"
+          }
+        }
+      }
+    },
+    "Notification [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notification"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知"
+          }
+        }
+      }
+    },
+    "Open Chat [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Chat"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会話を開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开对话"
+          }
+        }
+      }
+    },
+    "Open To-do [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open To-do"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ToDoを開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开待办"
+          }
+        }
+      }
+    },
+    "Mark Handled [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark Handled"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "処理済みにする"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标为已处理"
+          }
+        }
+      }
+    },
+    "Reopen [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reopen"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未処理に戻す"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新打开"
+          }
+        }
+      }
+    },
+    "Couldn't update notification. [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't update notification."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知を更新できませんでした。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能更新通知。"
+          }
+        }
+      }
+    },
+    "Notifications, %lld unhandled [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notifications, %lld unhandled"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知、未処理 %lld 件"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知，%lld 条未处理"
+          }
+        }
+      },
+      "comment": "Accessibility label for the Notifications shortcut in the action bar."
+    },
+    "Open Link [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Link"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リンクを開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开链接"
+          }
+        }
+      }
+    },
+    "For all your devices. When on, questions, approvals, decisions only you can make, your reminders and the main conversation's notices still notify you; task results, “Please verify” requests and other conversations' notices wait for the briefing and Notifications, and finished agents stay silent in Notifications.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For all your devices. When on, questions, approvals, decisions only you can make, your reminders and the main conversation's notices still notify you; task results, “Please verify” requests and other conversations' notices wait for the briefing and Notifications, and finished agents stay silent in Notifications."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのデバイスに適用されます。オンにすると、質問、承認、あなたにしかできない判断、設定したリマインダー、メイン会話からのお知らせは通常どおり通知されます。タスクの結果、「確認してください」の依頼、ほかの会話のお知らせはブリーフィングと「通知」に回り、エージェントの完了は鳴動せず「通知」に残ります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对你所有的设备生效。开启后，要你回答、批准或拍板的事、你设的提醒和主对话的通知照常提醒；任务结论、「请验收」和其他对话的通知留给简报和「通知」，Agent 做完不再响铃，也会记在「通知」里。"
+          }
+        }
+      }
+    },
+    "Queued — will send when the current work finishes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Queued — will send when the current work finishes"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "順番待ち中 — 現在の作業が終わると自動で送信されます"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "排队中，等当前工作结束后自动发送"
           }
         }
       }

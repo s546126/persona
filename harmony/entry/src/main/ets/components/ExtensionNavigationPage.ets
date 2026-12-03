@@ -71,9 +71,11 @@ export struct ExtensionNavigationPage {
             }.width('100%').constraintSize({ minHeight: Tokens.touch }).padding(Tokens.page).alignItems(VerticalAlign.Center)
           }.enabled(this.directory.accepts(row.item)).onClick(() => { if (this.directory.accepts(row.item)) this.onOpen(row.item); })
             .accessibilityGroup(true).accessibilityText(row.item.title + (row.item.badge ? ', ' + row.item.badge : ''))
+            .id('applications.entry.' + row.item.extensionId + '.' + row.item.uiId)
         }).key((entry: ExtensionNavigationEntry): string => entry.key).virtualScroll({ totalCount: this.directory.entries.length })
       }.layoutWeight(1).width('100%').scrollBar(BarState.Auto)
     }.width('100%').height('100%').backgroundColor($r('app.color.persona_canvas'))
+      .id('applications.page')
       .onAreaChange((_old: Area, area: Area) => {
         const w = Number(area.width);
         if (Number.isFinite(w) && w > 0 && Math.abs(w - this.paneWidth) > 0.5) this.paneWidth = w;

@@ -269,3 +269,50 @@ func TestCollectItemsLegacyUpdateKeepsCanonical(t *testing.T) {
 		t.Fatalf("plain update: %+v", it)
 	}
 }
+
+func TestBodylessItemsAndExternalStubMerge(t *testing.T) {
+	e := testEngine(t, nil)
+	t1 := time.Date(2026, 2, 1, 10, 0, 0, 0, time.UTC)
+	t2 := t1.Add(time.Hour)
+	for _, it := range []*Item{
+		{Kind: KindDoc, ID: "wikExt1", Source: "extchat", URL: "https://tenant.feishu.cn/wiki/wikExt1", At: t2},
+		{Kind: KindMeeting, ID: "obcnExt1", Source: "extchat", Title: "Sync Call", URL: "https://tenant.feishu.cn/minutes/obcnExt1", At: t1},
+		{Kind: KindDoc, ID: "alreadyFilled", Source: "extchat", URL: "https://tenant.feishu.cn/docx/doxFilled", Content: "body", At: t2},
+		{Kind: KindDoc, ID: "ownStub", Source: larksyncwire.ConnectorID, URL: "https://tenant.feishu.cn/docx/doxOwn", At: t2},
+	} {
+		if err := e.Store.PutItem(it); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := e.BodylessItems([]string{KindDoc, KindMeeting}, larksyncwire.ConnectorID, 10)
+	if len(got) != 2 || got[0].ID != "wikExt1" || got[1].ID != "obcnExt1" {
+		t.Fatalf("BodylessItems = %+v, want [wikExt1 obcnExt1]", got)
+	}
+
+	// Canonical backfill from larksync merges into the existing external stubs by alias and ID.
+	collect(t, e, larksyncwire.ConnectorID,
+		kbwire.Item{
+			Kind: KindDoc, ID: "doxFromWiki", Title: "External Wiki", URL: "https://tenant.feishu.cn/wiki/wikExt1",
+			CanonicalKey: larksyncwire.KeyDoc + "doxFromWiki", Aliases: []string{"wikExt1"},
+			Revision: 4, Content: "wiki body", BodyHash: "hw",
+			Sources: []kbwire.SourceRef{syncRef("primary~a1", larksyncwire.EntryMessage)},
+		},
+		kbwire.Item{
+			Kind: KindMeeting, ID: "obcnExt1", Title: "External Minute", URL: "https://tenant.feishu.cn/minutes/obcnExt1",
+			CanonicalKey: larksyncwire.KeyMinute + "obcnExt1",
+			Revision:     100, Content: "minute transcript", BodyHash: "hm",
+			Sources: []kbwire.SourceRef{syncRef("primary~a1", larksyncwire.EntryMessage)},
+		},
+	)
+	if after := e.BodylessItems([]string{KindDoc, KindMeeting}, larksyncwire.ConnectorID, 10); len(after) != 0 {
+		t.Fatalf("BodylessItems after backfill = %+v, want empty", after)
+	}
+	w, ok := e.Store.Item(KindDoc, "wikExt1")
+	if !ok || w.Source != "extchat" || w.Content != "wiki body" || len(w.Sources) != 2 {
+		t.Fatalf("merged wiki stub = %+v (ok=%v)", w, ok)
+	}
+	m, ok := e.Store.Item(KindMeeting, "obcnExt1")
+	if !ok || m.Source != "extchat" || m.Content != "minute transcript" || len(m.Sources) != 2 {
+		t.Fatalf("merged minute stub = %+v (ok=%v)", m, ok)
+	}
+}

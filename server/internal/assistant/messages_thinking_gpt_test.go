@@ -83,29 +83,52 @@ func (m *memConversationTopicStore) MarkAssistantConversationTopicsStale(context
 }
 
 // TestGPTMessagesDisableThinkingSucceedsForAgentTitleAndConversationTopics verifies that when kb
-// uses a non-Claude model (gpt-6-astra) behind an Anthropic-compatible Messages gateway that rejects
-// thinking.disabled with HTTP 400, both agent.title and conversation topics succeed without sending
-// thinking.disabled.
+// uses a non-Claude model through an Anthropic-compatible Messages gateway:
+//   - with declared low..max catalog efforts, agent.title and conversation topics send output_config.effort=low
+//     and never send thinking.disabled;
+//   - without catalog efforts when the gateway rejects thinking.disabled with HTTP 400, agent.title strips thinking
+//     and retries once, caches the rejection for 1h, and conversation topics omits thinking with zero 400 round-trip;
+//   - without catalog efforts when the gateway accepts thinking.disabled, both calls send thinking.type=disabled.
 func TestGPTMessagesDisableThinkingSucceedsForAgentTitleAndConversationTopics(t *testing.T) {
 	const unsupportedNone = `{"type":"error","error":{"type":"invalid_request_error","message":"Unsupported value: 'none' is not supported with the 'gpt-6-astra' model. Supported values are: 'low', 'medium', 'high', 'xhigh', and 'max'."}}`
 
 	for _, tc := range []struct {
-		name           string
-		models         []proto.ProviderModel
-		wantEffortSent string // expected output_config.effort, or "" if omitted
+		name              string
+		model             string
+		models            []proto.ProviderModel
+		rejectThinking    bool
+		wantRequests      int
+		wantFirstThinking bool
+		wantLaterThinking bool
+		wantEffortSent    string // expected output_config.effort, or "" if omitted
 	}{
 		{
-			name: "with catalog efforts uses lowest supported effort",
+			name:  "with catalog efforts uses lowest supported effort",
+			model: "gpt-6-astra",
 			models: []proto.ProviderModel{{
 				ID:      "gpt-6-astra",
 				Efforts: []string{"low", "medium", "high", "xhigh", "max"},
 			}},
+			rejectThinking: true,
+			wantRequests:   2,
 			wantEffortSent: "low",
 		},
 		{
-			name:           "without catalog efforts omits thinking and output_config",
-			models:         nil,
-			wantEffortSent: "",
+			name:              "without catalog efforts retries rejected thinking.disabled and caches for 1h",
+			model:             "gpt-6-astra",
+			models:            nil,
+			rejectThinking:    true,
+			wantRequests:      3, // attempt 1 (thinking.disabled -> 400), retry (stripped -> 200), call 2 (cached -> 200)
+			wantFirstThinking: true,
+		},
+		{
+			name:              "without catalog efforts sends thinking.disabled when gateway accepts it",
+			model:             "custom/fast-model",
+			models:            nil,
+			rejectThinking:    false,
+			wantRequests:      2,
+			wantFirstThinking: true,
+			wantLaterThinking: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -123,7 +146,7 @@ func TestGPTMessagesDisableThinkingSucceedsForAgentTitleAndConversationTopics(t 
 				bodies = append(bodies, body)
 				text := replyText
 				mu.Unlock()
-				if body["thinking"] != nil {
+				if tc.rejectThinking && body["thinking"] != nil {
 					w.WriteHeader(http.StatusBadRequest)
 					_, _ = fmt.Fprint(w, unsupportedNone)
 					return
@@ -141,14 +164,14 @@ func TestGPTMessagesDisableThinkingSucceedsForAgentTitleAndConversationTopics(t 
 				"kind":     "api",
 				"api":      "messages",
 				"base_url": gateway.URL,
-				"model":    "gpt-6-astra",
+				"model":    tc.model,
 				"api_key":  fakeKey,
 				"models":   tc.models,
 			})
 			if code, raw := launcherCall(t, mux, http.MethodPost, "/api/v1/launchers", string(saved)); code != http.StatusOK {
 				t.Fatalf("create provider: %d %s", code, raw)
 			}
-			if r := modelRequest(s, http.MethodPatch, "kb", `{"revision":0,"provider":"launcher.compat-gw","model":"gpt-6-astra"}`); r.Code != http.StatusOK {
+			if r := modelRequest(s, http.MethodPatch, "kb", fmt.Sprintf(`{"revision":0,"provider":"launcher.compat-gw","model":%q}`, tc.model)); r.Code != http.StatusOK {
 				t.Fatalf("bind kb: %d %s", r.Code, r.Body.String())
 			}
 
@@ -192,12 +215,21 @@ func TestGPTMessagesDisableThinkingSucceedsForAgentTitleAndConversationTopics(t 
 
 			mu.Lock()
 			defer mu.Unlock()
-			if len(bodies) != 2 {
-				t.Fatalf("gateway requests = %d, want 2 (1 for agent.title + 1 for conversation topics): %v", len(bodies), bodies)
+			if len(bodies) != tc.wantRequests {
+				t.Fatalf("gateway requests = %d, want %d: %v", len(bodies), tc.wantRequests, bodies)
 			}
 			for i, b := range bodies {
-				if _, hasThinking := b["thinking"]; hasThinking {
-					t.Fatalf("request %d sent thinking to gpt-6-astra: %v", i+1, b)
+				wantThinking := tc.wantLaterThinking
+				if i == 0 {
+					wantThinking = tc.wantFirstThinking
+				}
+				if wantThinking {
+					th, _ := b["thinking"].(map[string]any)
+					if th == nil || th["type"] != "disabled" {
+						t.Fatalf("request %d thinking = %v, want type=disabled", i+1, b["thinking"])
+					}
+				} else if _, hasThinking := b["thinking"]; hasThinking {
+					t.Fatalf("request %d unexpectedly sent thinking: %v", i+1, b)
 				}
 				oc, _ := b["output_config"].(map[string]any)
 				if tc.wantEffortSent == "" {
@@ -296,6 +328,7 @@ func TestMessagesEffortUsesDeclaredModelCapabilities(t *testing.T) {
 			{ID: "gpt-6-astra", Efforts: []string{"low", "medium", "high", "xhigh", "max"}},
 			{ID: "gpt-no-effort", NoEffort: true},
 			{ID: "gpt-mid-only", Efforts: []string{"medium", "high"}},
+			{ID: "acme/chat-off", Efforts: []string{"low", "high"}, AllEfforts: []string{"none", "low", "high"}},
 			{ID: "claude-haiku-5-5", Efforts: []string{"low", "medium", "high", "xhigh", "max"}},
 		},
 	})
@@ -316,8 +349,9 @@ func TestMessagesEffortUsesDeclaredModelCapabilities(t *testing.T) {
 		{name: "gpt-mid-only excludes unsupported low", model: "gpt-mid-only", effort: "low", wantResolved: ""},
 		{name: "gpt-no-effort suppresses high", model: "gpt-no-effort", effort: "high", wantResolved: ""},
 		{name: "gpt-no-effort suppresses off", model: "gpt-no-effort", effort: "off", wantResolved: ""},
+		{name: "non-claude with declared none sends thinking.disabled", model: "acme/chat-off", effort: "off", wantResolved: "off", wantThinking: "disabled"},
 		{name: "claude-haiku-5-5 keeps off thinking.disabled", model: "claude-haiku-5-5", effort: "off", wantResolved: "off", wantThinking: "disabled"},
-		{name: "unlisted non-claude omits thinking on off", model: "gpt-unlisted", effort: "off", wantResolved: "off"},
+		{name: "unlisted non-claude sends thinking.disabled on off", model: "gpt-unlisted", effort: "off", wantResolved: "off", wantThinking: "disabled"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := s.apiConfig(context.Background(), ModelBinding{Provider: "launcher.msg-caps", Model: tc.model, Effort: tc.effort})
@@ -364,6 +398,7 @@ func TestModelProbeReportsRuntimeEffortEncodingWhileKeepingDiagnosticOff(t *test
 		"models": []proto.ProviderModel{
 			{ID: "gpt-6-astra", Efforts: []string{"low", "medium", "high", "xhigh", "max"}},
 			{ID: "gpt-no-effort", NoEffort: true},
+			{ID: "acme/chat-off", Efforts: []string{"low", "high"}, AllEfforts: []string{"none", "low", "high"}},
 		},
 	})
 	if code, raw := launcherCall(t, mux, http.MethodPost, "/api/v1/launchers", string(saved)); code != http.StatusOK {
@@ -376,7 +411,8 @@ func TestModelProbeReportsRuntimeEffortEncodingWhileKeepingDiagnosticOff(t *test
 	}{
 		{"gpt-6-astra", "output_config.effort=low"},
 		{"gpt-no-effort", "omitted"},
-		{"gpt-unlisted", "omitted"},
+		{"acme/chat-off", "thinking.type=disabled"},
+		{"gpt-unlisted", "thinking.type=disabled"},
 		{"claude-haiku-5-5", "thinking.type=disabled"},
 		{"claude-sonnet-5-5", "thinking.type=between_tools,output_config.effort=low"},
 		{"claude-opus-5-5", "output_config.effort=low"},
@@ -400,6 +436,54 @@ func TestModelProbeReportsRuntimeEffortEncodingWhileKeepingDiagnosticOff(t *test
 
 func TestMessagesProbeEffortRejectionRetryAndCache(t *testing.T) {
 	const unsupportedNone = `{"type":"error","error":{"type":"invalid_request_error","message":"Unsupported value: 'none' is not supported with the 'gpt-6-astra' model. Supported values are: 'low', 'medium', 'high', 'xhigh', and 'max'."}}`
+	for _, model := range []string{"claude-haiku-5-5", "acme/chat-v1"} {
+		t.Run(model, func(t *testing.T) {
+			var requests []map[string]any
+			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				requests = append(requests, body)
+				if body["thinking"] != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = fmt.Fprint(w, unsupportedNone)
+					return
+				}
+				_, _ = w.Write([]byte(`{"type":"message","content":[{"type":"text","text":"pong"}]}`))
+			}))
+			defer gateway.Close()
+
+			s, _ := launcherTestService(t)
+			for range 2 {
+				effort := "off"
+				out := s.providerTest(context.Background(), probeInput{BaseURL: gateway.URL, APIKey: fakeKey, Model: model, API: "messages", Effort: &effort})
+				if out["ok"] != true || out["effort"] != "" {
+					t.Fatalf("degraded messages probe = %v, want ok=true effort=\"\"", out)
+				}
+			}
+			effort := "high"
+			out := s.providerTest(context.Background(), probeInput{BaseURL: gateway.URL, APIKey: fakeKey, Model: model, API: "messages", Effort: &effort})
+			if out["ok"] != true || out["effort"] != "high" {
+				t.Fatalf("explicit high probe = %v, want ok=true effort=high", out)
+			}
+			if len(requests) != 4 || requests[0]["thinking"] == nil {
+				t.Fatalf("probe requests = %v, want 4 with thinking only on attempt 1", requests)
+			}
+			for _, i := range []int{1, 2} {
+				if _, ok := requests[i]["thinking"]; ok {
+					t.Fatalf("probe request %d unexpectedly sent thinking: %v", i+1, requests[i])
+				}
+			}
+			if oc, _ := requests[3]["output_config"].(map[string]any); oc["effort"] != "high" {
+				t.Fatalf("explicit high probe lost output_config: %v", requests[3])
+			}
+		})
+	}
+}
+
+func TestMessagesProbeAndRuntimeShareV1EffortCache(t *testing.T) {
+	const unsupportedDisabled = `{"type":"error","error":{"type":"invalid_request_error","message":"thinking is not supported with type='disabled'"}}`
 	var requests []map[string]any
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
@@ -409,35 +493,91 @@ func TestMessagesProbeEffortRejectionRetryAndCache(t *testing.T) {
 		requests = append(requests, body)
 		if body["thinking"] != nil {
 			w.WriteHeader(http.StatusBadRequest)
-			_, _ = fmt.Fprint(w, unsupportedNone)
+			_, _ = fmt.Fprint(w, unsupportedDisabled)
 			return
 		}
-		_, _ = w.Write([]byte(`{"type":"message","content":[{"type":"text","text":"pong"}]}`))
+		_, _ = w.Write([]byte(`{"type":"message","content":[{"type":"text","text":"pong"}],"stop_reason":"end_turn"}`))
 	}))
 	defer gateway.Close()
 
-	s, _ := launcherTestService(t)
-	for range 2 {
-		effort := "off"
-		out := s.providerTest(context.Background(), probeInput{BaseURL: gateway.URL, APIKey: fakeKey, Model: "claude-haiku-5-5", API: "messages", Effort: &effort})
-		if out["ok"] != true || out["effort"] != "" {
-			t.Fatalf("degraded messages probe = %v, want ok=true effort=\"\"", out)
-		}
+	s, mux := launcherTestService(t)
+	saved, _ := json.Marshal(map[string]any{
+		"name": "v1-gw", "kind": "api", "api": "messages",
+		"base_url": gateway.URL + "/v1", "model": "acme/chat-v1", "api_key": fakeKey,
+	})
+	if code, raw := launcherCall(t, mux, http.MethodPost, "/api/v1/launchers", string(saved)); code != http.StatusOK {
+		t.Fatalf("create provider: %d %s", code, raw)
 	}
-	effort := "high"
-	out := s.providerTest(context.Background(), probeInput{BaseURL: gateway.URL, APIKey: fakeKey, Model: "claude-haiku-5-5", API: "messages", Effort: &effort})
-	if out["ok"] != true || out["effort"] != "high" {
-		t.Fatalf("explicit high probe = %v, want ok=true effort=high", out)
+
+	// Probe sends BaseURL with /v1 -> attempt 1 gets 400, attempt 2 succeeds and populates 1h cache.
+	off := "off"
+	if out := s.providerTest(context.Background(), probeInput{Name: "v1-gw", Model: "acme/chat-v1", Effort: &off}); out["ok"] != true {
+		t.Fatalf("providerTest failed: %v", out)
 	}
-	if len(requests) != 4 || requests[0]["thinking"] == nil {
-		t.Fatalf("probe requests = %v, want 4 with thinking only on attempt 1", requests)
+
+	// Runtime apiConfig normalizes base URL (stripping /v1) and must hit the exact same 1h cache (0 wasted 400s).
+	cfg, err := s.apiConfig(context.Background(), ModelBinding{Provider: "launcher.v1-gw", Model: "acme/chat-v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := ai.New(cfg).Chat(context.Background(), ai.Request{
+		Messages:        []ai.Message{{Role: ai.RoleUser, Content: "ping"}},
+		MaxTokens:       32,
+		DisableThinking: true,
+	})
+	if err != nil || reply.Text != "pong" {
+		t.Fatalf("runtime Chat = %+v, err=%v", reply, err)
+	}
+
+	// Subsequent positive effort must NOT be poisoned by the off-only rejection.
+	cfg.ReasoningEffort = "high"
+	if reply, err := ai.New(cfg).Chat(context.Background(), ai.Request{
+		Messages:  []ai.Message{{Role: ai.RoleUser, Content: "ping"}},
+		MaxTokens: 32,
+	}); err != nil || reply.Text != "pong" {
+		t.Fatalf("runtime high Chat = %+v, err=%v", reply, err)
+	}
+
+	// Expected requests:
+	// 0: probe off attempt 1 (thinking.disabled -> 400)
+	// 1: probe off attempt 2 (stripped -> 200)
+	// 2: runtime DisableThinking (cache hit -> stripped -> 200, zero 400!)
+	// 3: runtime high (output_config.effort=high -> 200)
+	if len(requests) != 4 {
+		t.Fatalf("requests = %d, want 4: %v", len(requests), requests)
+	}
+	if th, _ := requests[0]["thinking"].(map[string]any); th["type"] != "disabled" {
+		t.Fatalf("request 0 thinking = %v, want disabled", requests[0]["thinking"])
 	}
 	for _, i := range []int{1, 2} {
-		if _, ok := requests[i]["thinking"]; ok {
-			t.Fatalf("probe request %d unexpectedly sent thinking: %v", i+1, requests[i])
+		if _, has := requests[i]["thinking"]; has {
+			t.Fatalf("request %d unexpectedly sent thinking: %v", i, requests[i])
 		}
 	}
 	if oc, _ := requests[3]["output_config"].(map[string]any); oc["effort"] != "high" {
-		t.Fatalf("explicit high probe lost output_config: %v", requests[3])
+		t.Fatalf("request 3 output_config = %v, want effort=high", requests[3]["output_config"])
+	}
+}
+
+func TestMessagesEffortForModelWhitespaceAndCase(t *testing.T) {
+	models := []proto.ProviderModel{
+		{ID: "acme/off-list", Efforts: []string{" Low ", " High "}, AllEfforts: []string{" Off ", " Low "}},
+		{ID: "acme/none-list", Efforts: []string{" High "}, AllEfforts: []string{" NONE ", " HIGH "}},
+		{ID: "acme/low-only", Efforts: []string{" Low ", " High "}},
+	}
+	for _, tc := range []struct {
+		name, model, effort, want string
+	}{
+		{"whitespace-only effort returns empty", "acme/off-list", "   ", ""},
+		{"mixed-case Off in AllEfforts preserves off", "acme/off-list", " Off ", "Off"},
+		{"mixed-case NONE in AllEfforts preserves off", "acme/none-list", " OFF ", "OFF"},
+		{"non-off catalog degrades whitespace off to low", "acme/low-only", " off ", "low"},
+		{"trimmed explicit high matches folded catalog", "acme/low-only", " HIGH ", "HIGH"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := messagesEffortForModel(models, tc.model, tc.effort); got != tc.want {
+				t.Fatalf("messagesEffortForModel(%q, %q) = %q, want %q", tc.model, tc.effort, got, tc.want)
+			}
+		})
 	}
 }

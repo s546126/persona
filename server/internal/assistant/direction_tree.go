@@ -408,6 +408,7 @@ func (s *Service) directionTreeAt(at time.Time) {
 // the tree's groups to current leaders.
 func (s *Service) directionTreeParts(ctx context.Context, now time.Time) (*treeBuild, Settings, map[string]string) {
 	cfg := s.settings(ctx)
+	cfg.Leaders = s.listedDirectionLeaders(ctx, cfg.Leaders)
 	leads, names := s.currentLeaders(ctx, cfg)
 	all := s.treeTodos()
 	if err := s.listDecisionReviews(ctx, all); err != nil {

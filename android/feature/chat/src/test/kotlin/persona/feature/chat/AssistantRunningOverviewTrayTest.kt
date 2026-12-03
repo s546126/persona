@@ -599,5 +599,66 @@ class AssistantRunningOverviewTrayTest {
         rule.waitForIdle()
         rule.onAllNodesWithTag("assistant-tray-background").assertCountEquals(0)
         rule.onNodeWithText("No tasks in progress", useUnmergedTree = true).assertIsDisplayed()
+
+        // Truly empty tray also shows No tasks in progress in Overview mode
+        rule.onNodeWithText("Overview", useUnmergedTree = true).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("No tasks in progress", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `running tray hides empty state when only not-started personal tasks exist in both details and overview modes`() {
+        val personalFirst = Todo(
+            id = "t-personal-only-1",
+            title = "Renew passport",
+            createdAt = nowIso,
+            updatedAt = nowIso,
+        )
+        val personalSecond = Todo(
+            id = "t-personal-only-2",
+            title = "Book dentist",
+            createdAt = nowIso,
+            updatedAt = nowIso,
+        )
+        val host = hostFor(
+            todos = listOf(personalFirst, personalSecond),
+            sessions = emptyList(),
+            onOpen = {},
+        )
+        val store = AppStyleStore(rule.activity)
+        val trayState = AssistantTrayState().apply { expanded = AssistantTray.Running }
+
+        rule.setContent {
+            CompositionLocalProvider(LocalAppStyleStore provides store) {
+                PersonaTheme(reduceMotion = true, style = AppStyle.Brief) {
+                    AssistantTrays(
+                        host, trayState, emptyList(), emptyList(), { 540.dp },
+                        busy = false, enabled = true, onApprove = {}, onReview = {}, onSend = {},
+                        backgroundRecords = false, onBackground = null,
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Drawer header excludes untouched personal tasks (runningCount == 0), yet renders Not started · 2 without empty copy
+        rule.onNodeWithText("0 items", useUnmergedTree = true).assertIsDisplayed()
+
+        // Details mode (default)
+        rule.onNodeWithTag("assistant-running-not-started-header").assertIsDisplayed()
+        rule.onNodeWithText("Not started \u00b7 2", useUnmergedTree = true).assertIsDisplayed()
+        rule.onAllNodesWithText("No tasks in progress", useUnmergedTree = true).assertCountEquals(0)
+        rule.onNodeWithTag("assistant-running-not-started-toggle").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("assistant-not-started-t-personal-only-1").assertIsDisplayed()
+        rule.onNodeWithTag("assistant-not-started-t-personal-only-2").assertIsDisplayed()
+        rule.onAllNodesWithText("No tasks in progress", useUnmergedTree = true).assertCountEquals(0)
+
+        // Overview mode
+        rule.onNodeWithText("Overview", useUnmergedTree = true).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("assistant-running-not-started-header").assertIsDisplayed()
+        rule.onNodeWithText("Not started \u00b7 2", useUnmergedTree = true).assertIsDisplayed()
+        rule.onAllNodesWithText("No tasks in progress", useUnmergedTree = true).assertCountEquals(0)
     }
 }

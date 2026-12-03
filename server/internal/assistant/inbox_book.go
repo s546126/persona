@@ -25,6 +25,7 @@ type inboxBook struct {
 	saving                sync.Mutex              // snapshots and writes in the same order
 	needsYouMu            sync.Mutex              // guards needsYou
 	needsYou              inboxTeller             // the "Needs you" count's teller (tellInboxNeedsYou)
+	scopes                inboxScopeCache         // the extensions' scopes and what each covers, as last read (inbox_scope.go)
 	mark                  map[string]uint64       // bumped on each user parent/done mutation of an id, under mu: a rollback's identity check
 	filing                map[string]*inboxFiling // pending filing ownership, independent of an unrelated parent change
 	epoch                 string                  // the hub's run and its last round applied (InboxRound.Epoch, Seq), under running
@@ -42,6 +43,7 @@ type inboxBook struct {
 	handingOff            sync.Map       // item id -> *sync.Mutex: hand-offs of one item, one at a time (inbox_handoff.go)
 	botHandoff            sync.Mutex     // one pass forwarding explicit owner bot mentions to the main conversation
 	telling               sync.Map       // item id -> *sync.Mutex: deliveries to one item's conversation, one at a time (deliverNotes)
+	watchWakes            sync.Map       // session id -> externalWatchWakeMark: active same-chat external watch wake (inbox_external_watch.go)
 	snapshots             inboxSnapshots // the lists answered with a cursor, for GET /api/v1/inbox?since (inbox_delta.go)
 	mutes                 []InboxMute
 	mutesMu               sync.Mutex // one read-change-save of the kept mutes at a time

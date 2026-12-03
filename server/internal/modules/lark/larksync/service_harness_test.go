@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 	"github.com/nwverse/persona/server/internal/secretkey"
 )
@@ -441,6 +442,7 @@ type fakeHost struct {
 	kicks        []string
 	pushes       []map[string]any
 	larkMessages []larksyncwire.Message
+	bodylessKB   []kbwire.Item
 }
 
 func (h *fakeHost) HasSettings() bool { return h.settings != nil }
@@ -514,6 +516,22 @@ func (h *fakeHost) PushLocalized(build func(i18n.Lang) map[string]any, collapseI
 }
 
 func (h *fakeHost) IsMember() bool { return h.member.Load() }
+
+func (h *fakeHost) BodylessKBItems(_ context.Context, excludeSource string, limit int) ([]kbwire.Item, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []kbwire.Item
+	for _, it := range h.bodylessKB {
+		if excludeSource != "" && it.Source == excludeSource {
+			continue
+		}
+		out = append(out, it)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
 
 // serviceWorld is a Service with fake Host, fakes for OAuth/registrar/readers, and an injectable clock.
 type serviceWorld struct {

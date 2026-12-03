@@ -125,7 +125,6 @@ const codexAppSchema = `CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path 
 // one) and runs sql against its state database in home.
 func writeCodexApp(t *testing.T, home, project, sql string) {
 	t.Helper()
-	sqlite := sqlite3WithJSON(t)
 	state := fmt.Sprintf(`{"projectless-thread-ids": [%q, %q, %q, "not-an-id"],
 		"thread-project-assignments": {%q: {"projectKind": "local", "projectId": "p1"}},
 		"local-projects": {"p1": {"name": "Alpha", "rootPaths": [%q]}}}`, appOld, appDeleted, appArchived, appChat, project)
@@ -135,9 +134,7 @@ func writeCodexApp(t *testing.T, home, project, sql string) {
 	if err := os.WriteFile(filepath.Join(home, ".codex-global-state.json"), []byte(state), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(sqlite, filepath.Join(home, "state_5.sqlite"), sql).CombinedOutput(); err != nil {
-		t.Fatalf("sqlite3: %v: %s", err, out)
-	}
+	sqliteWrite(t, filepath.Join(home, "state_5.sqlite"), sql)
 	codexAppDBs.Lock()
 	clear(codexAppDBs.byHome) // read the database again now, not after codexAppDBRefresh (under any spelling of home)
 	codexAppDBs.Unlock()

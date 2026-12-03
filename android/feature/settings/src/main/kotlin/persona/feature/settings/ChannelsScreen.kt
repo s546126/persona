@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation3.runtime.NavKey
+import persona.core.contracts.api.ExternalSourcesApi
 import persona.core.contracts.api.BindPrompt
 import persona.core.contracts.api.ChannelDetail
 import persona.core.contracts.api.ChannelManagement
@@ -119,7 +120,8 @@ private fun ChannelNote(text: String) = SettingsCaption(text, Modifier.padding(h
  */
 @Composable
 internal fun ChannelPage(channels: ChannelManagement?, channelId: String, onBack: () -> Unit, onOpen: ((NavKey) -> Unit)? = null,
-    larkBot: LarkBotEntry = LarkBotEntry.Offered) {
+    larkBot: LarkBotEntry = LarkBotEntry.Offered, externalSources: ExternalSourcesApi? = null,
+    onOpenTodo: ((String) -> Unit)? = null) {
     // The Lark bot's channel on a hub whose Lark module is off (#15995): its switch, linking and test cannot work.
     if (larkBot.hides(channelId)) {
         LarkBotOffPage(stringResource(R.string.settings_feishu_bot_title), onBack)
@@ -156,6 +158,10 @@ internal fun ChannelPage(channels: ChannelManagement?, channelId: String, onBack
     }
     val detail = state.detail
     val channel = detail?.channel
+    val externalHost = rememberEmbeddedExternalSourcesHost(
+        api = externalSources.takeIf { channel != null && channel.installed && channel.kind != "app" },
+        connectorId = channelId,
+    )
     JListPage(title = channel?.label ?: stringResource(R.string.settings_src_channels_title), onBack = onBack, largeTitle = false,
         refreshing = state.loading && detail != null, onRefresh = { scope.launch { model.load() } }) {
         header(res, channelId, state, onRetry = { scope.launch { model.load() } })
@@ -191,8 +197,10 @@ internal fun ChannelPage(channels: ChannelManagement?, channelId: String, onBack
                     if (!editable) ChannelNote(stringResource(R.string.settings_src_channel_settings_elsewhere))
                 }
             }
+            embeddedExternalSourcesItems(externalHost, scope, onOpenTodo = onOpenTodo)
         }
     }
+    EmbeddedExternalSourcesOverlays(externalHost, onOpenTodo = onOpenTodo)
     if (picking && detail != null) {
         val options = remember(detail, assistant) { targetOptions(detail, assistant) }
         JActionSheet(options.map { option ->

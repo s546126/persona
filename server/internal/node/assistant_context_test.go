@@ -238,3 +238,35 @@ func TestAssistantContextSendsCwd(t *testing.T) {
 		t.Fatalf("assistantSend assistant.context cwd = %q, want %q (params=%v)", got, spaceDir, calls[2])
 	}
 }
+
+// The recently notified line is sent whole when it changes, not again while it stays, and reported gone when the last
+// notification ages out of its window (#20904).
+func TestContextDeltaRecentlyNotified(t *testing.T) {
+	with := func(line string) string {
+		if line == "" {
+			return snapA
+		}
+		return snapA + "\n" + line
+	}
+	one := "- 最近通知过用户的（最近 12 小时，只有标题；同一件事别换个说法再通知，有新进展、或者升级到打断才再发）：11-01 14:00 P1「构建完成了」"
+	two := one + "；11-01 15:10 P0「发布卡住了」"
+	_, seen := contextDelta(nil, with(one))
+	if k := sectionKey(one); k != "- 最近通知过用户的" {
+		t.Fatalf("section key = %q", k)
+	}
+	block, seen := contextDelta(seen, strings.Replace(with(one), "15:04", "15:05", 1))
+	if strings.Contains(block, "构建完成了") || strings.Contains(block, "最近通知过用户的") {
+		t.Errorf("an unchanged line was sent again:\n%s", block)
+	}
+	block, seen = contextDelta(seen, strings.Replace(with(two), "15:04", "15:11", 1))
+	if !strings.Contains(block, "发布卡住了") || !strings.Contains(block, "构建完成了") {
+		t.Errorf("a changed line is sent whole:\n%s", block)
+	}
+	if strings.Contains(block, "在线的电脑") {
+		t.Errorf("an unchanged section came with it:\n%s", block)
+	}
+	block, _ = contextDelta(seen, strings.Replace(with(""), "15:04", "15:12", 1))
+	if !strings.Contains(block, "最近通知过用户的") || strings.Contains(block, "发布卡住了") {
+		t.Errorf("the line that went away is reported gone, not repeated:\n%s", block)
+	}
+}

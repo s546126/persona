@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -749,5 +750,22 @@ func TestInboxAgentAgyPermissionModeGuard(t *testing.T) {
 	f.mu.Unlock()
 	if params["launcher"] != "agy" || params["inbox_permission_mode"] != proto.ModeDefault || params["permission_mode"] != proto.ModeDefault {
 		t.Fatalf("startInboxAgent sent unexpected params: %+v", params)
+	}
+}
+
+func TestWorkSendWaitAllowsAgyColdStartWindow(t *testing.T) {
+	s, f, _ := modelService(t)
+	f.sessions["server"] = []proto.Session{
+		{SessionID: "agy-11111111-2222-3333-4444-555555555555", Agent: "agy", Status: proto.StatusIdle},
+		{SessionID: "claude-1111", Agent: "claude", Status: proto.StatusIdle},
+	}
+	if got := s.workSendWait("server", "agy-11111111-2222-3333-4444-555555555555"); got != 2*time.Minute {
+		t.Fatalf("workSendWait(listed agy) = %s, want 2m", got)
+	}
+	if got := s.workSendWait("server", "agy-unlisted-session"); got != 2*time.Minute {
+		t.Fatalf("workSendWait(unlisted agy prefix) = %s, want 2m", got)
+	}
+	if got := s.workSendWait("server", "claude-1111"); got != 30*time.Second {
+		t.Fatalf("workSendWait(claude) = %s, want 30s", got)
 	}
 }

@@ -16,6 +16,9 @@ import (
 
 type externalInboxStore interface {
 	ConfiguredExternalRefs(context.Context, []assistantwire.ExternalRef) ([]assistantwire.ExternalRef, error)
+	ExternalInboxCaptureRefs(context.Context, []assistantwire.ExternalRef) (scoped, watched []assistantwire.ExternalRef, err error)
+	ClaimExternalWatchHit(context.Context, assistantwire.ExternalWatchID, string, time.Time) (assistantwire.ExternalWatch, bool, error)
+	ReleaseExternalWatchHit(context.Context, assistantwire.ExternalWatchID, string, time.Time) error
 	SaveExternalInboxItems(context.Context, []db.InboxRow, []assistantwire.ExternalInboxEvent, time.Time) error
 	ClaimLegacyExternalInbox(context.Context, []assistantwire.ExternalInboxEvent, string, time.Time) (bool, error)
 	ExternalRoutingConfiguration(context.Context, []assistantwire.ExternalRef) (assistantwire.ExternalRoutingConfiguration, error)
@@ -157,17 +160,22 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 	if len(refs) == 0 {
 		return
 	}
-	found, err := store.ConfiguredExternalRefs(ctx, slices.Collect(maps.Keys(refs)))
+	scopedRefs := map[assistantwire.ExternalRef]bool{}
+	watchedRefs := map[assistantwire.ExternalRef]bool{}
+	scopedFound, watchedFound, err := store.ExternalInboxCaptureRefs(ctx, slices.Collect(maps.Keys(refs)))
 	if err != nil {
 		// Journal the events for revalidation when the store recovers.
 		s.logf("inbox: checking external source configuration: %v", err)
+		scopedRefs = refs
 	} else {
-		clear(refs)
-		for _, ref := range found {
-			refs[ref] = true
+		for _, ref := range scopedFound {
+			scopedRefs[ref] = true
+		}
+		for _, ref := range watchedFound {
+			watchedRefs[ref] = true
 		}
 	}
-	if len(refs) == 0 {
+	if len(scopedRefs) == 0 && len(watchedRefs) == 0 {
 		b.mu.Lock()
 		for _, it := range changed {
 			it.externalMoves, it.externalChecking = nil, false
@@ -183,14 +191,22 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 		if !it.externalChecking {
 			continue
 		}
-		it.externalMoves = slices.DeleteFunc(it.externalMoves, func(event assistantwire.ExternalInboxEvent) bool {
-			return !slices.ContainsFunc(event.Path, func(ref assistantwire.ExternalRef) bool { return refs[ref] })
-		})
+		kept := it.externalMoves[:0]
+		for _, event := range it.externalMoves {
+			inScoped := slices.ContainsFunc(event.Path, func(ref assistantwire.ExternalRef) bool { return scopedRefs[ref] })
+			inWatched := slices.ContainsFunc(event.Path, func(ref assistantwire.ExternalRef) bool { return watchedRefs[ref] })
+			if !inScoped && !inWatched {
+				continue
+			}
+			event.WatchOnly = !inScoped
+			kept = append(kept, event)
+		}
+		it.externalMoves = kept
 		it.externalChecking = false
 		if len(it.externalMoves) == 0 {
 			continue
 		}
-		if slices.ContainsFunc(it.ExternalPath, func(ref assistantwire.ExternalRef) bool { return refs[ref] }) {
+		if slices.ContainsFunc(it.ExternalPath, func(ref assistantwire.ExternalRef) bool { return scopedRefs[ref] }) {
 			it.ExternalRouteOf, it.TriagedAt = it.Last, it.Last
 			if it.Tier == "" {
 				it.Tier = TierFYI

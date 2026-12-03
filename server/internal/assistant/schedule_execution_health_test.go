@@ -131,9 +131,10 @@ func TestTaskExecutionHealthCanClearDirectoryAndKeepExecutionChoices(t *testing.
 // choices already supported by those tools continue to work through the real task and start paths.
 func TestTaskExecutionHealthToolCreationKeepsSpaceDirectory(t *testing.T) {
 	s, f, prepared := healthExecutionService(t)
+	attestScheduleOwner(t, s, "server", "sleep-000-0000")
 	for _, tool := range []struct{ name, args string }{
 		{"schedule_followup", `{"at":"1h","prompt":"Check the summary","new_conversation":true,"launcher":"codex","model":"test-model","effort":"low","cwd":"/work/project"}`},
-		{"schedule_routine", `{"title":"Health check","prompt":"Check the summary","time":"09:00","launcher":"codex","model":"test-model","effort":"low","cwd":"/work/project"}`},
+		{"schedule_routine", `{"title":"Health check","prompt":"Check the summary","time":"09:00","launcher":"codex","model":"test-model","effort":"low","cwd":"/work/project","user_requested":true}`},
 	} {
 		if out, failed := spaceTool(t, s, "sleep-000-0000", tool.name, tool.args); failed {
 			t.Fatalf("%s: %s", tool.name, out)

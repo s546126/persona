@@ -307,6 +307,9 @@ so a day's number is the same sum as today's tokens on the Machines page.
 - **Hours** (`GET /api/v1/usage/hours?days=N`, 1 to 7, default 7): each hour on the clock from the first day's midnight to the hour under way, with its day and hour on the clock
   (a day the clocks change has 23 or 25; the hour that comes twice is there twice), each machine's share of them, largest first (a machine no longer here has no name), each agent's share
   (`agents`, #9984; `''` for the rows stored before agents were kept apart: they leave the week a week after the update, and a node's first whole window after it re-sends its last 26 hours by agent), and their total.
+- **Today's pace** (`pace` on the hours, #21788; the web's Resources page): today so far (`today`) against the 7 days before it in the user's zone: their average up to this time of day
+  (`usual_by_now`), whole (`usual_day`) and in each hour on the clock (`usual_hours`, 24; an hour a clock change repeats adds to its hour), and `projected`, today's plus their average after
+  this time of day. One sum splits each of the 7 days at today's time of day; a row counts on the side its start is on. No `pace` without Postgres or with nothing used in the 7 days.
 - **Sums** (`db.UsageSpans`): Go works out the day or hour starts in the zone and Postgres sums the rows into them (`width_bucket` over the starts), every machine's together or each machine's or agent's apart,
   through the `machine_usage_ts` index. A row counts in the span its start is in: the minute and 10-minute rows of the last week fall exactly, while the hour rows split a day at the hour
   in a zone whose clock is not a whole hour from UTC.

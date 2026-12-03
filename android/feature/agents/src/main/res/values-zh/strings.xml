@@ -598,6 +598,7 @@
     <string name="agents_todos_section_awaiting_review">已交付·待看</string>
     <string name="agents_todos_section_pr">PR 待合并</string>
     <string name="agents_todos_section_other">其他未完成</string>
+    <string name="agents_todos_section_check">待你确认完成</string>
     <string name="agents_todos_section_shelved">已搁置</string>
     <string name="agents_todos_filter_button">筛选和排序</string>
     <string name="agents_todos_filter_show">显示</string>
@@ -626,7 +627,8 @@
     </plurals>
     <string name="agents_todo_restore">恢复</string>
     <string name="agents_todo_seen">知道了</string>
-    <string name="agents_todo_seen_moved">已移到「已完成」</string>
+    <string name="agents_todo_seen_moved">已移至「待你确认完成」</string>
+    <string name="agents_todo_seen_acknowledged">已标记为已看</string>
     <string name="agents_todo_seen_moved_open">已移到「其他未完成」</string>
     <string name="agents_todo_seen_undo">撤销</string>
     <string name="agents_todo_seen_failed">操作失败：%1$s</string>

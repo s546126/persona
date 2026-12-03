@@ -41,6 +41,9 @@ type InboxConnector struct {
 	// Tags are what the thread is about (its repository, chat, sender…): what it can be muted by.
 	Tags         []connector.Tag             `json:"tags,omitempty"`
 	OwnerPromise *connectorwire.OwnerPromise `json:"owner_promise,omitempty"`
+	// Channel is the conversation of the connector the thread is in (InboxThing.Channel), listed for the apps'
+	// "By channel" groups and matched by an Inbox scope (inbox_scope.go). None unless the connector names one.
+	Channel *connectorwire.ThingChannel `json:"channel,omitempty"`
 }
 
 // settleConnector files the connector's open items its rules now leave out (made under older rules, a muted
@@ -182,6 +185,15 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 			open = recovered
 		}
 		if t.Done != "" {
+			if open != nil {
+				// The user's reply is evidence for the settle pass, not a filing (inbox_owner_response.go).
+				if deferred, moved := b.deferOwnerReply(open, t); deferred {
+					if moved && !containsItem(changed, open) {
+						changed = append(changed, open)
+					}
+					continue
+				}
+			}
 			if open != nil && b.settleThing(open, t, now) {
 				index.note(open)
 				if !containsItem(changed, open) {
@@ -234,6 +246,10 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 					changed = append(changed, open)
 				}
 			}
+			// The user's reaction (or its absence) is evidence about the item's newest move only.
+			if (t.At.IsZero() || !t.At.Before(open.UpdatedAt)) && b.takeOwnerResponse(open, t) && !containsItem(changed, open) {
+				changed = append(changed, open)
+			}
 			// Read elsewhere counts only for the item's newest move: an older thing read (a connector restarted after it
 			// moved the item to a later step it was not notified of) says nothing of whether that step was seen.
 			if t.Read && !open.Read && (t.At.IsZero() || !t.At.Before(open.UpdatedAt)) {
@@ -265,6 +281,10 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 			it.SuggestSeq = 1
 		}
 		b.setConnectorExternalPath(it, t)
+		if r := t.OwnerResponse; r != nil && r.Kind == connectorwire.OwnerResponseReaction && r.Position != "" {
+			keep := *r
+			it.OwnerResponse = &keep // judged once triage makes it Needs you
+		}
 		b.noteReceived(it, inboxSeen{}, nil)
 		if t.Tier != "" {
 			b.noteTriaged(it)
@@ -343,6 +363,9 @@ func fillConnectorItem(it *InboxItem, t connector.InboxThing) {
 	}
 	it.Connector = &InboxConnector{Thread: t.Thread, Label: t.Label, URL: t.URL, ThreadState: t.ThreadState, OpenURL: t.OpenURL, ReplyTo: t.ReplyTo, CanReply: t.CanReply,
 		PreviewMedia: t.PreviewMedia, Avatar: thingAvatar(t), RuleTier: string(rule), OwnerAssigned: t.OwnerAssigned, Tags: t.Tags, OwnerPromise: t.OwnerPromise}
+	if ch, ok := t.Channel.Usable(); ok {
+		it.Connector.Channel = &ch
+	}
 	if where := whereOf(t.Tags); where != "" {
 		it.Where = where
 	}

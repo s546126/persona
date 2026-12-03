@@ -10,6 +10,33 @@ nonisolated struct ResolveResult: Codable, Sendable {
     var resolution: Resolution?
 }
 
+// The hub still holds the card in these states (#18270). A terminal draft or dialog refused delivery before typing
+// anything, so the user can try again once it is cleared.
+nonisolated enum AnswerDelivery: String, Sendable {
+    case queued, unconfirmed
+    case inputDraft = "input_draft"
+    case dialogOpen = "dialog_open"
+
+    var blocksAnswer: Bool { self == .queued || self == .unconfirmed }
+}
+
+nonisolated extension Interaction {
+    var answerDeliveryState: AnswerDelivery? { answerDelivery.flatMap(AnswerDelivery.init(rawValue:)) }
+    var answerLocked: Bool { answerDeliveryState?.blocksAnswer == true }
+}
+
+// Like Web's markCardAnswerQueued, show the receipt on the current card as soon as the hub accepts it.
+nonisolated func markInteractionAnswerQueued(_ interactions: [Interaction], answered: Interaction) -> [Interaction] {
+    interactions.map { interaction in
+        guard interaction.answerDelivery == nil, interactionRemovalMatches(interaction, resolved: answered) else {
+            return interaction
+        }
+        var queued = interaction
+        queued.answerDelivery = AnswerDelivery.queued.rawValue
+        return queued
+    }
+}
+
 nonisolated struct AnswerLine: Hashable, Sendable {
     var label: String
     var answer: String

@@ -127,6 +127,7 @@
   "sandbox_blocked_count_other": "{count} blocked",
   "sandbox_blocked_sentence": "{name} tried to reach {host}, which isn't among the addresses it asked for, so it was blocked.",
   "sandbox_go_admin": "Allow in Admin Page",
+  "sandbox_admin_elsewhere": "The admin page only opens on the hub machine, or from a network its admin settings allow. Open the admin page there, then go to Extensions › {name} › Network and isolation.",
   "tool_title": "Command-line tools",
   "configuration_title": "Extension configuration",
   "fields_title": "Settings",

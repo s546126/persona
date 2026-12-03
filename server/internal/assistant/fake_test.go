@@ -905,8 +905,11 @@ func (f *fakeHub) AppCall(ctx context.Context, p AppCall) (json.RawMessage, erro
 	if err := f.hungAppCall(ctx, p); err != nil {
 		return nil, err
 	}
-	if f.inbox != nil { // outside the lock: a round calls back into the assistant
-		if out, ok, err := f.inbox.answer(ctx, p); ok {
+	f.mu.Lock()
+	in := f.inbox
+	f.mu.Unlock()
+	if in != nil { // outside the lock: a round calls back into the assistant
+		if out, ok, err := in.answer(ctx, p); ok {
 			return out, err
 		}
 	}
@@ -1035,12 +1038,12 @@ func (f *fakeHub) CredentialRevoked(_ context.Context, id string) (bool, error) 
 
 func (f *fakeHub) InboxChanged(ctx context.Context, c assistantwire.InboxChanged) {
 	f.mu.Lock()
-	hook := f.inboxHook
+	hook, in := f.inboxHook, f.inbox
 	f.mu.Unlock()
 	if hook != nil {
 		hook(ctx)
 	}
-	if in := f.inbox; in != nil {
+	if in != nil {
 		in.mu.Lock()
 		in.changed = append(in.changed, c)
 		in.mu.Unlock()

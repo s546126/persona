@@ -478,6 +478,9 @@ func (s *Service) startBackendTask(ctx context.Context, t *PlanTask, params map[
 		params["host"] = host
 	}
 	var result json.RawMessage
+	if t.launchAttempted != nil {
+		t.launchAttempted.Store(true)
+	}
 	err := s.call(ctx, t.Machine, DeviceSessionStart, params, &result)
 	if err != nil {
 		// A lost reply may hide a committed Node receipt. Reconcile the exact use.

@@ -183,30 +183,30 @@ func (n *Node) buildMachineEntry(displayPath, canonicalPath, rootPath string, in
 	}
 	switch {
 	case isSymlink:
-		item.Kind = "symlink"
+		item.Kind = proto.MachineFileEntryKindSymlink
 		if target, err := os.Readlink(canonicalPath); err == nil {
 			item.LinkTarget = target
 		}
 		if resolvedTarget, tst, err := n.statSafe(canonicalPath); err == nil {
 			if rootPath != "" && !isWithinCanonicalRoot(resolvedTarget, rootPath) {
-				item.TargetKind = "other"
+				item.TargetKind = proto.MachineFileTargetKindOther
 			} else if tst.IsDir() {
-				item.TargetKind = "dir"
+				item.TargetKind = proto.MachineFileTargetKindDir
 			} else if tst.Mode().IsRegular() {
-				item.TargetKind = "file"
+				item.TargetKind = proto.MachineFileTargetKindFile
 				item.Size = tst.Size()
 			} else {
-				item.TargetKind = "other"
+				item.TargetKind = proto.MachineFileTargetKindOther
 			}
 		} else if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errTooManyLinks) {
 			item.LinkBroken = true
 		}
 	case info.IsDir():
-		item.Kind = "dir"
+		item.Kind = proto.MachineFileEntryKindDir
 	case info.Mode().IsRegular():
-		item.Kind = "file"
+		item.Kind = proto.MachineFileEntryKindFile
 	default:
-		item.Kind = "other"
+		item.Kind = proto.MachineFileEntryKindOther
 	}
 
 	sensitive, reason := classifyMachineSensitivePath(displayPath, canonicalPath)
@@ -216,7 +216,7 @@ func (n *Node) buildMachineEntry(displayPath, canonicalPath, rootPath string, in
 	}
 	item.Sensitive = sensitive
 	item.SensitiveReason = reason
-	if item.Kind == "file" || (item.Symlink && item.TargetKind == "file") {
+	if item.Kind == proto.MachineFileEntryKindFile || (item.Symlink && item.TargetKind == proto.MachineFileTargetKindFile) {
 		item.Binary = isBinaryExtension(name)
 	}
 	return item
@@ -359,8 +359,8 @@ func (n *Node) machineFileWrite(req proto.MachineFileWriteRequest) (*proto.Machi
 
 // machineFileCreate creates a new regular file or directory inside Dir, never overwriting an existing entry.
 func (n *Node) machineFileCreate(req proto.MachineFileCreateRequest) (*proto.MachineFileCreateResponse, error) {
-	kind := strings.TrimSpace(req.Kind)
-	if kind != "file" && kind != "dir" {
+	kind := proto.MachineFileCreateKind(strings.TrimSpace(string(req.Kind)))
+	if !kind.Valid() {
 		return nil, fmt.Errorf("kind must be 'file' or 'dir'")
 	}
 	name, err := validateMachineEntryName(req.Name)
@@ -393,7 +393,7 @@ func (n *Node) machineFileCreate(req proto.MachineFileCreateRequest) (*proto.Mac
 		return nil, explainDenied(targetRes.DisplayPath, n.home, err)
 	}
 
-	if kind == "dir" {
+	if kind == proto.MachineFileCreateKindDir {
 		if err := os.Mkdir(targetRes.CanonicalPath, 0o755); err != nil {
 			if errors.Is(err, fs.ErrExist) {
 				return nil, errExists(name)
@@ -566,12 +566,12 @@ func (n *Node) machineFileDelete(req proto.MachineFileDeleteRequest) (*proto.Mac
 		return nil, machineSensitiveConfirmError(res.SensitiveReason)
 	}
 
-	kind := "file"
+	kind := proto.MachineFileDeleteKindFile
 	switch {
 	case st.Mode()&fs.ModeSymlink != 0:
-		kind = "symlink"
+		kind = proto.MachineFileDeleteKindSymlink
 	case st.IsDir():
-		kind = "dir"
+		kind = proto.MachineFileDeleteKindDir
 		df, derr := os.Open(res.CanonicalLeaf)
 		if derr != nil {
 			return nil, explainDenied(res.DisplayPath, n.home, derr)
@@ -590,7 +590,7 @@ func (n *Node) machineFileDelete(req proto.MachineFileDeleteRequest) (*proto.Mac
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, errNotFound(res.DisplayPath)
 		}
-		if kind == "dir" {
+		if kind == proto.MachineFileDeleteKindDir {
 			if ents, rerr := os.ReadDir(res.CanonicalLeaf); rerr == nil && len(ents) > 0 {
 				return nil, machineNotEmptyError()
 			}
@@ -610,7 +610,7 @@ func (n *Node) machineFileDelete(req proto.MachineFileDeleteRequest) (*proto.Mac
 
 type machineFileUploads struct {
 	mu   sync.Mutex
-	open map[string]*machineFileUpload
+	open map[proto.MachineFileUploadID]*machineFileUpload
 }
 
 type machineFileUpload struct {
@@ -662,13 +662,13 @@ func (up *machineFileUpload) stopIdleLocked() {
 	}
 }
 
-func (u *machineFileUploads) armLocked(id string, up *machineFileUpload) {
+func (u *machineFileUploads) armLocked(id proto.MachineFileUploadID, up *machineFileUpload) {
 	up.stopIdleLocked()
 	epoch := up.epoch
 	up.idle = time.AfterFunc(machineFileUploadIdle, func() { u.expire(id, up, epoch) })
 }
 
-func (u *machineFileUploads) retireLocked(id string, up *machineFileUpload) {
+func (u *machineFileUploads) retireLocked(id proto.MachineFileUploadID, up *machineFileUpload) {
 	up.retired = true
 	up.stopIdleLocked()
 	u.mu.Lock()
@@ -678,13 +678,13 @@ func (u *machineFileUploads) retireLocked(id string, up *machineFileUpload) {
 	u.mu.Unlock()
 }
 
-func (u *machineFileUploads) lookup(id string) *machineFileUpload {
+func (u *machineFileUploads) lookup(id proto.MachineFileUploadID) *machineFileUpload {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.open[id]
 }
 
-func (u *machineFileUploads) start(id string) (*machineFileUpload, error) {
+func (u *machineFileUploads) start(id proto.MachineFileUploadID) (*machineFileUpload, error) {
 	up := u.lookup(id)
 	if up == nil {
 		return nil, errUploadRetired
@@ -702,7 +702,7 @@ func (u *machineFileUploads) start(id string) (*machineFileUpload, error) {
 	return up, nil
 }
 
-func (u *machineFileUploads) expire(id string, up *machineFileUpload, epoch uint64) {
+func (u *machineFileUploads) expire(id proto.MachineFileUploadID, up *machineFileUpload, epoch uint64) {
 	up.mu.Lock()
 	if up.retired || up.epoch != epoch {
 		up.mu.Unlock()
@@ -716,7 +716,7 @@ func (u *machineFileUploads) expire(id string, up *machineFileUpload, epoch uint
 	}
 }
 
-func (u *machineFileUploads) abort(id string) {
+func (u *machineFileUploads) abort(id proto.MachineFileUploadID) {
 	up := u.lookup(id)
 	if up == nil {
 		return
@@ -736,7 +736,7 @@ func (u *machineFileUploads) abort(id string) {
 
 func (u *machineFileUploads) abortAll() {
 	u.mu.Lock()
-	ids := make([]string, 0, len(u.open))
+	ids := make([]proto.MachineFileUploadID, 0, len(u.open))
 	for id := range u.open {
 		ids = append(ids, id)
 	}
@@ -807,7 +807,7 @@ func (n *Node) machineFileUploadBegin(req proto.MachineFileUploadBeginRequest) (
 	if err != nil {
 		return nil, explainDenied(destDisplay, n.home, err)
 	}
-	id := randHex(8)
+	id := proto.MachineFileUploadID(randHex(8))
 	up := &machineFileUpload{
 		f:             tmp,
 		tmpPath:       tmp.Name(),
@@ -826,7 +826,7 @@ func (n *Node) machineFileUploadBegin(req proto.MachineFileUploadBeginRequest) (
 	up.mu.Lock()
 	n.mfUps.mu.Lock()
 	if n.mfUps.open == nil {
-		n.mfUps.open = map[string]*machineFileUpload{}
+		n.mfUps.open = map[proto.MachineFileUploadID]*machineFileUpload{}
 	}
 	n.mfUps.open[id] = up
 	n.mfUps.mu.Unlock()
@@ -999,7 +999,7 @@ func (n *Node) machineFileUploadEnd(req proto.MachineFileUploadEndRequest) (*pro
 }
 
 func (n *Node) machineFileUploadAbort(req proto.MachineFileUploadAbortRequest) {
-	if strings.TrimSpace(req.UploadID) == "" {
+	if strings.TrimSpace(string(req.UploadID)) == "" {
 		return
 	}
 	n.mfUps.abort(req.UploadID)

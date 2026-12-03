@@ -459,6 +459,7 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 	b.mu.Lock()
 	it, ok = b.items[id]
 	var item prompts.InboxItem
+	var styleTarget ownerStyleTarget
 	var authorization onDemandDraftAuthorization
 	var policyItem replyPolicyItemData
 	var existingSnap *InboxReplyPolicySnapshot
@@ -491,6 +492,7 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 			}
 		}
 		item = b.promptItemIn(it, language)
+		styleTarget = b.ownerStyleTargetLocked(it)
 		if policy.enabled {
 			policyItem = snapshotItemForReplyPolicyLocked(it)
 			existingSnap = cloneReplyPolicySnapshot(it.ReplyPolicy)
@@ -508,8 +510,20 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 	extContext, neverQuote := s.inboxExtensionContext(ctx)
 	// About me as the user last edited it in the app, else the config file's (notes), as the main chat has it.
 	d := prompts.InboxDraft{Owner: hello.Owner, Notes: s.notes(ctx), Language: answerLanguage(hello.Locale), Context: extContext}
-	input := prompts.RenderInboxDraftInput(prompts.InboxDraftInput{Language: language, Item: item, Instruction: strings.TrimSpace(instruction)})
-	d.Context = append(d.Context, s.inboxMemoryContext(ctx, input)...) // memory_extension_source.go
+	draftIn := prompts.InboxDraftInput{Language: language, Item: item, Instruction: strings.TrimSpace(instruction)}
+	memoryQuery := prompts.RenderInboxDraftInput(draftIn)
+	// Always re-read fresh Visibility config right before extracting style samples
+	// (avoiding TOCTOU across earlier reply-policy classification LLM calls).
+	styleSamples := s.ownerStyleSamplesForTarget(ctx, styleTarget, nil, false)
+	input := memoryQuery
+	if len(styleSamples) > 0 {
+		styleTag := newOwnerStyleTag(styleSamples)
+		d.OwnerStyleTag = styleTag
+		draftIn.OwnerStyleSamples = styleSamples
+		draftIn.OwnerStyleTag = styleTag
+		input = prompts.RenderInboxDraftInput(draftIn)
+	}
+	d.Context = append(d.Context, s.inboxMemoryContext(ctx, memoryQuery)...) // memory_extension_source.go
 	cctx, cancel := context.WithTimeout(ctx, draftModelWait)
 	defer cancel()
 	// A draft that repeats a sentence an extension marked never to quote (what it keeps about people: evaluations,

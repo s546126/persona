@@ -388,6 +388,11 @@ enum ExtensionOutcome {
         } else if let t = o.toast {
             app.toast = Toast(t, style: .success)
         }
+        if let target = o.openTarget {
+            link.wrappedValue = nil
+            app.openExtensionTarget(target, group: o.openGroup)
+            return
+        }
         if let url = o.url, !app.openIfExtensionSettings(url, from: o.settingsOwner), !app.openIfAsk(url), !app.openIfSourcesGraph(url) {
             if let key = ExtensionConversationLink.session(url) {
                 app.extensionOpen = nil
@@ -628,7 +633,7 @@ struct ExtensionActionButton<Content: View>: View {
     }
 
     private func run() {
-        if action.push != nil { onPush?() }
+        if action.push != nil || action.open?.isEmpty == false { onPush?() }
         let execute = model.prepared(action, with: values, displayed: displayed)
         if model.managesConfirmation && displayed == nil { Keyboard.dismiss() }
         Task {

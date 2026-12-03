@@ -27,6 +27,10 @@ import (
 // persona_core_only) or switched off (the modules row), and then the core serves no intake route, announces no
 // health_intake or health_items capability, offers no health_intake tool and sends no water reminder. The Health space (health.go)
 // stays in the core.
+//
+// This file's seams are the only places that read s.healthMod: every core ask of the module (Routes, Tool,
+// ReminderLoop, CardAction, Items, WorkoutReceived, WorkoutReport) goes through one of them, each a stable no-op or
+// error without a layer, so health.go and workouts.go never reach into the module directly.
 
 // healthRoutes makes the module's layer, unless the build has no module or the modules row switches it off (the port
 // asks the switch, moduleswitch, as every provider seam does), and registers its routes in the core's order.
@@ -53,6 +57,35 @@ func (s *Service) healthTool(ctx context.Context, call healthhost.ToolCall) (str
 		return "", errors.New("unknown tool " + call.Name)
 	}
 	return s.healthMod.Tool(ctx, call)
+}
+
+// healthItems returns the owner's added health items. present is false without a layer, so the health space's prompt
+// leaves every item flag off and mentions no health_intake tooling; the module's read failure is returned as err, and
+// the caller keeps the flags off then too.
+func (s *Service) healthItems(ctx context.Context) (items []string, present bool, err error) {
+	if s.healthMod == nil {
+		return nil, false, nil
+	}
+	items, err = s.healthMod.Items(ctx)
+	return items, true, err
+}
+
+// healthWorkoutReceived hands a strength workout to the module for enrichment; without a layer it is a no-op, so a
+// strength upload is still accepted and recorded by the core when the module is off or built out.
+func (s *Service) healthWorkoutReceived(ctx context.Context, w assistantwire.StrengthWorkout) error {
+	if s.healthMod == nil {
+		return nil
+	}
+	return s.healthMod.WorkoutReceived(ctx, w)
+}
+
+// healthWorkoutReport is the module's assembled strength report prompt for a workout. Without a layer ok is false, so
+// the workout task keeps its stored generic report instead of a module-built one.
+func (s *Service) healthWorkoutReport(ctx context.Context, id, language string) (assistantwire.StrengthReportPrompt, bool, error) {
+	if s.healthMod == nil {
+		return assistantwire.StrengthReportPrompt{}, false, nil
+	}
+	return s.healthMod.WorkoutReport(ctx, id, language)
 }
 
 // withHealth removes the intake and items capabilities when svc has no Health layer (or, before construction,

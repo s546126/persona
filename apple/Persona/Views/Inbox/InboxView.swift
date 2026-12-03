@@ -813,6 +813,7 @@ struct InboxPage: View {
         case .action: String(localized: "Nothing Needs You")
         case .working: String(localized: "Nothing in Progress")
         case .fyi: String(localized: "Nothing to Read")
+        case .noise: String(localized: "Nothing Collapsed")
         case .done: String(localized: "Nothing Done Yet")
         case .all: String(localized: "All Caught Up")
         }
@@ -1016,7 +1017,7 @@ struct InboxPage: View {
 
     // MARK: Section bar (#9053)
 
-    /// Needs You · In Progress · FYI · Done · All with their counts, the grouping at its end: the Agents list's capsule
+    /// Needs You · In Progress · FYI · Collapsed · Done · All with their counts, the grouping at its end: the Agents list's capsule
     /// on iOS (#7033); elsewhere (visionOS) the source and kind filters' own chips below it, the chosen one filled.
     @ViewBuilder private func sectionBar(_ entries: [InboxBar.Entry]) -> some View {
         #if os(iOS)
@@ -1059,8 +1060,7 @@ struct InboxPage: View {
         bar.pick(choice)
     }
 
-    /// Where an item opened from outside the list puts it (docs/assistant/inbox.md "Section bar"): the item's choice, and
-    /// for a collapsed one All with Collapsed open.
+    /// Where an item opened from outside the list puts it (docs/assistant/inbox.md "Section bar"): the item's choice.
     /// Opens the item a link asked for, as a tap on its row does; a link to an item no longer listed leaves the Inbox as is.
     private func openLinkedItem() async {
         guard let request = model.inboxToOpen else { return }
@@ -1076,14 +1076,11 @@ struct InboxPage: View {
     }
 
     private func land(on item: InboxItem) {
-        let landing = InboxBar.landing(item)
-        bar.pick(landing.choice)
-        let collapsed = InboxItem.Tier.noise.rawValue
-        if landing.openCollapsed && !folds.isOpen(collapsed) { folds.toggle(collapsed) }
+        bar.pick(InboxBar.landing(item))
     }
 
     #if DEBUG
-    /// `-showInboxSection action|working|fyi|done|all` (#9053 screenshots); without it, the launch arguments that show Done
+    /// `-showInboxSection action|working|fyi|noise|done|all` (#9053 screenshots); without it, the launch arguments that show Done
     /// (`-showInboxDone`, `-showInboxJump`) choose Done and `-showInboxPickGroups` the whole page.
     private static func debugChoice() -> InboxChoice? {
         let defaults = UserDefaults.standard

@@ -412,11 +412,14 @@ func (s *Service) tellAsker(ctx context.Context, a askTodo, title, text string) 
 // no to-do to name (ask_later.go; a.TodoID is then its card's id). owner: text is the answer the owner just gave on
 // that card, which their presence in the conversation does not hold (relayMsg.Owner).
 func (s *Service) relayToAsker(ctx context.Context, a askTodo, from, text string, owner bool) error {
+	return s.relayToAskerMsg(ctx, a, relayMsg{From: a.TodoID, FromTitle: from, Tool: askAnswerTool, Text: text, At: time.Now().UTC(), Owner: owner})
+}
+
+func (s *Service) relayToAskerMsg(ctx context.Context, a askTodo, msg relayMsg) error {
 	machine, to, err := s.askTarget(ctx, a)
 	if err != nil {
 		return err
 	}
-	msg := relayMsg{From: a.TodoID, FromTitle: from, Tool: askAnswerTool, Text: text, At: time.Now().UTC(), Owner: owner}
 	c, ok := s.session(ctx, machine, to)
 	if !ok || c.Status == proto.StatusWorking || c.Starting || s.relayWaits(to, msg) {
 		if s.queueRelay(to, msg) == 0 {

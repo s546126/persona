@@ -58,6 +58,7 @@ function keptLine(m: UndeliveredMessage, failed: boolean, now: number): string {
     const left = m.reason === "awaiting_receipt" ? secondsLeft(m.deadline, now) : undefined;
     return left === undefined ? line : `${line} · ${t("chat-undeliveredbubbles.time_left", { seconds: left })}`;
   }
+  if (m.queued && !failed) return m.error || t("chat-undeliveredbubbles.queued_default");
   if (m.delete_only && m.error) return m.error;
   if (m.computer) return m.error || t(failed ? "chat-undeliveredbubbles.held_failed" : "chat-undeliveredbubbles.held_waiting", { computer: m.computer });
   return t(failed ? "chat-undeliveredbubbles.failed" : "chat-undeliveredbubbles.waiting", { reason: m.error || t("lib-outbox.delivery_unknown") });
@@ -69,17 +70,18 @@ export const heldPlaceholder = (computer: string): string => t("chat-undelivered
 export function UndeliveredBubble({ mid, sid, m }: { mid: string; sid: string; m: UndeliveredMessage }) {
   const [busy, run] = useOnce();
   const failed = m.state === "failed";
+  const queued = Boolean(m.queued) && !failed && !m.reason;
   const expired = m.reason === "receipt_expired";
   // a logical input still on its way goes by itself: nothing to delete until it expires
   const canDelete = !(m.reason && !failed);
   const now = useNow(m.reason === "awaiting_receipt");
   return (
-    <div data-undelivered={m.id} data-undelivered-state={m.state} data-undelivered-reason={m.reason} data-undelivered-held={m.computer ? "" : undefined} className="flex flex-col gap-1.5">
-      <UserBubble msg={keptBubble(m)} mid={mid} sid={sid} sendState="failed"
-        dimmed gutterState={failed ? "failed" : "inDoubt"}
+    <div data-undelivered={m.id} data-undelivered-state={m.state} data-undelivered-reason={m.reason} data-undelivered-queued={queued ? "" : undefined} data-undelivered-held={m.computer ? "" : undefined} className="flex flex-col gap-1.5">
+      <UserBubble msg={keptBubble(m)} mid={mid} sid={sid} sendState={queued ? "sending" : "failed"}
+        dimmed gutterState={failed ? "failed" : queued ? "waiting" : "inDoubt"}
         onDelete={canDelete ? () => void run(() => deleteUndelivered(mid, sid, m)) : undefined} />
       <div role={failed ? "alert" : "status"} className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 pl-[12%] text-submeta">
-        <span className={`min-w-0 break-words ${failed ? "text-red" : "text-orange"}`}>
+        <span className={`min-w-0 break-words ${failed ? "text-red" : queued ? "text-ink-2" : "text-orange"}`}>
           {keptLine(m, failed, now)}
           {m.images ? ` · ${t("chat-undeliveredbubbles.images", { count: m.images })}` : ""}
         </span>

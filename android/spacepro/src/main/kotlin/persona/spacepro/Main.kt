@@ -10,12 +10,12 @@ import com.pico.spatial.ui.foundation.dsl.WindowContainer
 import com.pico.spatial.ui.foundation.dsl.WindowContainerSize
 import com.pico.spatial.ui.foundation.dsl.WorldScale
 import com.pico.spatial.ui.platform.resize.ContainerResizeType
-import persona.core.contracts.SessionKey
 import persona.spacepro.hooks.PicoOsHooks
 import persona.spacepro.state.SpatialAppController
 import persona.spacepro.ui.DetachedAgentWindow
 import persona.spacepro.ui.MainCockpitWindow
 import persona.spacepro.ui.RemoteScreenWindow
+import persona.spacepro.ui.spatialWindowColors
 import persona.spacepro.ui.VoiceOrbVolumeWindow
 
 const val MAIN_WINDOW_ID = "persona_main_window"
@@ -30,7 +30,7 @@ fun personaSpatialApp(scope: SpatialAppScope) = with(scope) {
     val controller = SpatialAppController.shared
 
     DefaultWindowContainer {
-        PicoTheme {
+        PicoTheme(colorScheme = spatialWindowColors) {
             MainCockpitWindow(
                 controller = controller,
                 modifier = Modifier.windowConstraints(minWidth = 1080.dp, minHeight = 680.dp),
@@ -46,17 +46,13 @@ fun personaSpatialApp(scope: SpatialAppScope) = with(scope) {
         worldScale = WorldScale.Dynamic,
         enableMaterialBackground = true,
     ) {
-        val windowMachineId = bundle?.getString(PicoOsHooks.EXTRA_MACHINE_ID)?.takeIf(String::isNotBlank)
-        val windowSessionId = bundle?.getString(PicoOsHooks.EXTRA_SESSION_ID)?.takeIf(String::isNotBlank)
-        val boundSessionKey = if (windowMachineId != null && windowSessionId != null) {
-            SessionKey(windowMachineId, windowSessionId)
-        } else {
-            null
-        }
-        PicoTheme {
+        val windowMachineId = bundle?.getString(PicoOsHooks.EXTRA_MACHINE_ID)
+        val windowSessionId = bundle?.getString(PicoOsHooks.EXTRA_SESSION_ID)
+        PicoTheme(colorScheme = spatialWindowColors) {
             DetachedAgentWindow(
                 controller = controller,
-                boundSessionKey = boundSessionKey,
+                bundleMachineId = windowMachineId,
+                bundleSessionId = windowSessionId,
                 modifier = Modifier.windowConstraints(minWidth = 840.dp, minHeight = 560.dp),
             )
         }
@@ -71,7 +67,7 @@ fun personaSpatialApp(scope: SpatialAppScope) = with(scope) {
         enableMaterialBackground = true,
     ) {
         val boundMachineId = bundle?.getString(PicoOsHooks.EXTRA_MACHINE_ID)?.takeIf(String::isNotBlank)
-        PicoTheme {
+        PicoTheme(colorScheme = spatialWindowColors) {
             RemoteScreenWindow(
                 controller = controller,
                 boundMachineId = boundMachineId,
@@ -83,15 +79,16 @@ fun personaSpatialApp(scope: SpatialAppScope) = with(scope) {
     WindowContainer(
         id = VOICE_ORB_WINDOW_ID,
         resizeType = ContainerResizeType.ContentSize,
-        defaultSize = WindowContainerSize(width = 520.dp, height = 420.dp, depth = 360.dp),
+        defaultSize = WindowContainerSize(width = 540.dp, height = 520.dp, depth = 360.dp),
         form = Form.Volumetric,
         worldScale = WorldScale.Fixed,
         enableMaterialBackground = false,
     ) {
-        PicoTheme {
+        PicoTheme(colorScheme = spatialWindowColors) {
             VoiceOrbVolumeWindow(
                 controller = controller,
-                modifier = Modifier.windowConstraints(width = 520.dp, height = 420.dp, depth = 360.dp),
+                // Upstream's volume layout; the orb (3D stage or flat sphere, SpatialTokens.OrbStage) sits in its SpatialTokens.OrbSlot.
+                modifier = Modifier.windowConstraints(width = 540.dp, height = 520.dp, depth = 360.dp),
             )
         }
     }

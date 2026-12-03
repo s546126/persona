@@ -40,4 +40,4 @@ Domain model: a new server package declares its layer; each declared package it 
 - [ ] 6 Checkable: the issue's acceptance criteria are met, with evidence for each item above.
 - [ ] 7 Fast, local-first and stateful: immediate local feedback, hub-confirmed Processing, recoverable failure; isolated before/after feedback and execution timings, with light/dark screenshots.
 - [ ] Other platforms: done / issue #N / not applicable (reason)
-- [ ] Parity list row updated
+- [ ] Cross-client tracking updated (`spec/cross-client-tracking.yaml` + regenerated `docs/cross-client-tracking.md`), or `n/a` for UI-only or single-client changes

@@ -1,4 +1,12 @@
 import { util } from '@kit.ArkTS';
+import {
+  buildMemoryCardPatch,
+  buildMemoryDreamingPayload,
+  parseMemoryCardsResponse,
+  parseMemoryDreamingValue,
+  verifyMemoryDreamingEcho
+} from '../core/MemoryDreaming';
+import type { MemoryCardDraft, MemoryCardEntry } from '../core/MemoryDreaming';
 import { HttpFailure } from '../platform/HubTransport';
 import { ResourceRow, Wire } from './Wire';
 import type { ClientModel } from './ClientModel';
@@ -80,6 +88,12 @@ export class AdminWorkspace {
   @Trace draftDirty: boolean = false;
   @Trace assistantData: Record<string, Object> = {};
   @Trace memoryRows: AdminMemory[] = [];
+  @Trace memoryCards: MemoryCardEntry[] = [];
+  @Trace memoryDreamingSupported: boolean = false;
+  @Trace memoryDreaming: boolean = false;
+  @Trace memoryDreamingSaving: boolean = false;
+  @Trace memoryDreamingManager: string = '';
+  @Trace memoryDreamingError: string = '';
   @Trace selectedMemory: string = '';
   @Trace memoryDraft: string = '';
   @Trace memoryDirty: boolean = false;
@@ -99,8 +113,10 @@ export class AdminWorkspace {
   @Trace selectedMoveMachine: string = '';
   @Trace selectedMoveDestination: string = '';
   @Trace launchers: Record<string, Object>[] = [];
+  @Trace launchersSync: Record<string, Object>[] = [];
   @Trace selectedLauncher: string = '';
   @Trace launcherDetail: Record<string, Object> = {};
+  @Trace launcherQuota: Record<string, Object> = {};
   @Trace launcherEditor: boolean = false;
   @Trace launcherNew: boolean = false;
   @Trace launcherSecretDraft: string = '';
@@ -132,6 +148,7 @@ export class AdminWorkspace {
   private launcherSecretRevision: number = 0;
   private memoryDraftRevision: number = 0;
   private newMemoryRevision: number = 0;
+  private dreamingWriteRevision: number = 0;
   private draftQueue: Promise<void> = Promise.resolve();
   private machineOwner: ClientModel | undefined;
   private machineOwnerGeneration: number = 0;
@@ -154,7 +171,10 @@ export class AdminWorkspace {
     if (!sameRoute) {
       this.revision++; this.page = page; this.loading = false; this.saving = false; this.error = ''; this.unsupported = false;
       this.refreshFailed = false; this.writeState = ''; this.notice = ''; this.installCode = {};
-      this.assistantData = {}; this.memoryRows = []; this.managers = []; this.launchers = []; this.launcherDetail = {};
+      this.assistantData = {}; this.memoryRows = []; this.memoryCards = [];
+      this.memoryDreamingSupported = false; this.memoryDreaming = false; this.memoryDreamingSaving = false;
+      this.dreamingWriteRevision++; this.memoryDreamingManager = ''; this.memoryDreamingError = '';
+      this.managers = []; this.launchers = []; this.launchersSync = []; this.launcherDetail = {}; this.launcherQuota = {};
       this.presets = []; this.importer = {}; this.healthRecords = []; this.healthResult = {}; this.hubUpdate = {};
       this.updateHistory = []; this.updateHistoryUnsupported = false; this.machineData = {}; this.engineError = '';
       this.machineRows = this.buildMachineRows(model, row); this.managerMachineRows = []; this.managerMachineManager = '';
@@ -181,7 +201,7 @@ export class AdminWorkspace {
 
   hide(): void {
     if (!this.visible) return;
-    this.visible = false; this.revision++; this.resetBusy(); this.importBusy = false;
+    this.visible = false; this.revision++; this.resetBusy(); this.importBusy = false; this.memoryDreamingSaving = false; this.dreamingWriteRevision++;
     this.launcherSecretDraft = ''; this.launcherSecretRevision++; this.root = undefined; this.machineOwner = undefined; this.draftRevision++; this.memoryDraftRevision++;
   }
 
@@ -279,7 +299,7 @@ export class AdminWorkspace {
 
   selectLauncher(name: string): void {
     if (name === this.selectedLauncher) return;
-    this.revision++; this.selectedLauncher = name; this.launcherDetail = {};
+    this.revision++; this.selectedLauncher = name; this.launcherDetail = {}; this.launcherQuota = {};
     this.launcherEditor = false; this.launcherNew = false; this.launcherSecretDraft = ''; this.launcherSecretRevision++;
   }
 
@@ -431,9 +451,22 @@ export class AdminWorkspace {
     } finally { if (this.loadingOwner === busyOwner) this.loading = false; }
   }
 
+  private syncDreamingFromAssistant(result: Record<string, Object>): void {
+    const dreaming = parseMemoryDreamingValue(result);
+    this.memoryDreamingManager = Wire.text(result, 'manager');
+    if (typeof dreaming === 'boolean') {
+      this.memoryDreamingSupported = true;
+      this.memoryDreaming = dreaming;
+    } else {
+      this.memoryDreamingSupported = false;
+      this.memoryDreaming = false;
+    }
+  }
+
   private async refreshAssistant(snapshot: AdminSnapshot): Promise<void> {
     const result = await this.read(snapshot, '/api/v1/assistant'); if (!result || !this.admits(snapshot)) return;
     this.assistantData = result;
+    this.syncDreamingFromAssistant(result);
     this.root?.syncNextSuggestions?.(result);
     if (this.page === 'conversation_options') return;
     this.setRemoteForm(Wire.payload(['machine_id', 'launcher', 'timezone', 'notes', 'main_tasks_quiet', 'agent_tasks', 'inbox_signals',
@@ -446,9 +479,25 @@ export class AdminWorkspace {
   }
 
   private async refreshMemory(snapshot: AdminSnapshot): Promise<void> {
-    const result = await this.read(snapshot, '/api/v1/assistant/memory'); if (!result || !this.admits(snapshot)) return;
+    const model = this.root, epoch = this.readEpoch;
+    let result: Record<string, Object> | undefined;
+    if (model && this.admitsRead(snapshot, epoch)) {
+      try {
+        const cardsResult = await model.repo().call('/api/v1/assistant/memory?view=cards', 'GET', {}, '', (): boolean => this.admitsRead(snapshot, epoch));
+        if (this.admitsRead(snapshot, epoch) && Array.isArray(cardsResult['files'])) {
+          result = cardsResult;
+        }
+      } catch (_) {
+        // Older hubs or minimal mocks without ?view=cards fall back to /api/v1/assistant/memory.
+      }
+    }
+    if (!result) {
+      result = await this.read(snapshot, '/api/v1/assistant/memory');
+    }
+    if (!result || !this.admits(snapshot)) return;
     const rows = Wire.rows(result, 'files').map((item: Record<string, Object>) => new AdminMemory(item));
     this.memoryRows = rows;
+    this.memoryCards = parseMemoryCardsResponse(result);
     if (!rows.some((row: AdminMemory) => row.name === this.selectedMemory)) {
       const previous = this.selectedMemory;
       this.selectedMemory = rows[0]?.name || '';
@@ -457,6 +506,19 @@ export class AdminWorkspace {
       }
     }
     if (!this.memoryDirty) { this.memoryDraft = rows.find((row: AdminMemory) => row.name === this.selectedMemory)?.content || ''; this.memoryDraftRevision++; }
+
+    const currentSnapshot = this.capture(snapshot.routeTarget);
+    if (model && this.admitsRead(currentSnapshot, epoch)) {
+      try {
+        const assistantResult = await model.repo().call('/api/v1/assistant', 'GET', {}, '', (): boolean => this.admitsRead(currentSnapshot, epoch));
+        if (this.admitsRead(currentSnapshot, epoch) && assistantResult) {
+          this.assistantData = assistantResult;
+          this.syncDreamingFromAssistant(assistantResult);
+        }
+      } catch (_) {
+        // Keep loaded memory cards intact if the auxiliary assistant metadata read fails.
+      }
+    }
   }
 
   private async refreshManagers(snapshot: AdminSnapshot): Promise<void> {
@@ -510,6 +572,7 @@ export class AdminWorkspace {
   private async refreshLaunchers(snapshot: AdminSnapshot): Promise<void> {
     const result = await this.read(snapshot, '/api/v1/launchers'); if (!result || !this.admits(snapshot)) return;
     this.launchers = Wire.rows(result, 'launchers');
+    this.launchersSync = Wire.rows(result, 'sync');
     let currentSnapshot = snapshot;
     if (!this.launcherNew && !this.launchers.some((item: Record<string, Object>) => Wire.text(item, 'name') === this.selectedLauncher)) {
       const previous = this.selectedLauncher;
@@ -673,6 +736,51 @@ export class AdminWorkspace {
       }
       if (sentRevision === this.newMemoryRevision) { this.newMemoryName = ''; this.newMemoryContent = ''; this.newMemoryRevision++; this.notice = 'admin_memory_created'; }
     }
+    try { await this.refreshMemory(this.capture()); } catch (_) { this.refreshFailed = true; this.error = 'admin_refresh_failed'; }
+    return true;
+  }
+
+  async setMemoryDreaming(snapshot: AdminSnapshot, enabled: boolean): Promise<boolean> {
+    const path = '/api/v1/assistant', owner = this.root;
+    if (!owner || (!owner.connected && !owner.demo) || this.page !== 'memory' ||
+      !this.memoryDreamingSupported || this.memoryDreamingSaving || this.saving || !this.admits(snapshot, path)) return false;
+    if (this.memoryDreaming === enabled) return true;
+    const previous = this.memoryDreaming;
+    const previousData = this.assistantData;
+    const writeRev = ++this.dreamingWriteRevision;
+    this.memoryDreaming = enabled;
+    this.memoryDreamingSaving = true;
+    this.memoryDreamingError = '';
+    try {
+      const result = await this.write(snapshot, path, 'PUT', buildMemoryDreamingPayload(enabled));
+      if (!this.admits(snapshot, path) || writeRev !== this.dreamingWriteRevision) return false;
+      const confirmed = !!result && verifyMemoryDreamingEcho(result, this.memoryDreamingManager, enabled);
+      if (confirmed && result) {
+        this.assistantData = result;
+        this.memoryDreaming = enabled;
+        this.memoryDreamingError = '';
+        return true;
+      }
+      this.memoryDreaming = previous;
+      this.assistantData = previousData;
+      this.memoryDreamingError = result ? 'memory_dreaming_unconfirmed' : (this.error || 'memory_dreaming_unconfirmed');
+      if (result) {
+        this.error = 'memory_dreaming_unconfirmed';
+        this.writeState = 'failed';
+      }
+      return false;
+    } finally {
+      if (writeRev === this.dreamingWriteRevision) this.memoryDreamingSaving = false;
+    }
+  }
+
+  async patchMemoryCard(snapshot: AdminSnapshot, name: string, original: MemoryCardEntry, draft: MemoryCardDraft): Promise<boolean> {
+    const patch = buildMemoryCardPatch(original.revision, original, draft);
+    if (!patch) return false;
+    const path = '/api/v1/assistant/memory/' + segment(name);
+    const result = await this.write(snapshot, path, 'PATCH', patch);
+    if (!result) return false;
+    if (!this.admits(snapshot)) return true;
     try { await this.refreshMemory(this.capture()); } catch (_) { this.refreshFailed = true; this.error = 'admin_refresh_failed'; }
     return true;
   }
@@ -898,6 +1006,113 @@ export class AdminWorkspace {
     if (!result) return false;
     if (this.admits(snapshot)) this.healthRecords = Wire.rows(result, 'records');
     return true;
+  }
+
+  async restoreLauncher(snapshot: AdminSnapshot, name: string): Promise<boolean> {
+    const path = '/api/v1/launchers/' + segment(name) + '/restore';
+    const result = await this.write(snapshot, path, 'POST', {});
+    if (!result) return false;
+    try { await this.refreshLaunchers(this.capture()); } catch (_) { if (this.visible) { this.refreshFailed = true; this.error = 'admin_refresh_failed'; } }
+    return true;
+  }
+
+  async testLauncherProbe(snapshot: AdminSnapshot, probe: Record<string, Object>): Promise<Record<string, Object> | undefined> {
+    const model = this.root;
+    if (!model || !this.admits(snapshot)) return undefined;
+    const generation = model.connectionGeneration(), scope = model.scope();
+    try {
+      const result = await model.repo().call('/api/v1/launchers/test', 'POST', probe, '',
+        (): boolean => this.admits(snapshot) && model.owns(generation, scope));
+      return this.admits(snapshot) && model.owns(generation, scope) ? result : undefined;
+    } catch (failure) {
+      if (!this.admits(snapshot) || !model.owns(generation, scope)) return undefined;
+      const err = failure as Error;
+      const msg = err instanceof HttpFailure ? (err.userMessage || err.code || err.message) : err.message;
+      return Wire.payload(['ok', 'error'], [false, msg || 'failed']);
+    }
+  }
+
+  async discoverLauncherModels(snapshot: AdminSnapshot, probe: Record<string, Object>): Promise<Record<string, Object> | undefined> {
+    const model = this.root;
+    if (!model || !this.admits(snapshot)) return undefined;
+    const generation = model.connectionGeneration(), scope = model.scope();
+    try {
+      const result = await model.repo().call('/api/v1/launchers/discover', 'POST', probe, '',
+        (): boolean => this.admits(snapshot) && model.owns(generation, scope));
+      return this.admits(snapshot) && model.owns(generation, scope) ? result : undefined;
+    } catch (failure) {
+      if (!this.admits(snapshot) || !model.owns(generation, scope)) return undefined;
+      const err = failure as Error;
+      const msg = err instanceof HttpFailure ? (err.userMessage || err.code || err.message) : err.message;
+      return Wire.payload(['models', 'error'], [[], msg || 'failed']);
+    }
+  }
+
+  async loadLauncherQuota(snapshot: AdminSnapshot, name: string, refresh: boolean = false): Promise<Record<string, Object> | undefined> {
+    const model = this.root;
+    if (!model || !name || !this.admits(snapshot)) return undefined;
+    const generation = model.connectionGeneration(), scope = model.scope();
+    const queryParts: string[] = [];
+    if (this.selectedMachine) queryParts.push('machine=' + segment(this.selectedMachine));
+    if (refresh) queryParts.push('refresh=1');
+    const path = '/api/v1/launchers/' + segment(name) + '/quota' + (queryParts.length ? '?' + queryParts.join('&') : '');
+    try {
+      const result = await model.repo().call(path, 'GET', {}, '',
+        (): boolean => this.admits(snapshot) && model.owns(generation, scope));
+      if (!this.admits(snapshot) || !model.owns(generation, scope)) return undefined;
+      this.launcherQuota = result;
+      return result;
+    } catch (failure) {
+      if (!this.admits(snapshot) || !model.owns(generation, scope)) return undefined;
+      if (failure instanceof HttpFailure && failure.status === 404) {
+        const unsupported = Wire.payload(['unsupported'], [true]);
+        this.launcherQuota = unsupported;
+        return unsupported;
+      }
+      const err = failure as Error;
+      const msg = err instanceof HttpFailure ? (err.userMessage || err.code || err.message) : err.message;
+      const failed = Wire.payload(['error'], [msg || 'failed']);
+      this.launcherQuota = failed;
+      return failed;
+    }
+  }
+
+  async saveLauncherWizard(snapshot: AdminSnapshot, payload: Record<string, Object>, isNew: boolean, targetName: string = ''): Promise<Record<string, Object> | undefined> {
+    const path = isNew ? '/api/v1/launchers' : '/api/v1/launchers/' + segment(targetName);
+    const result = await this.write(snapshot, path, isNew ? 'POST' : 'PUT', payload);
+    if (!result) return undefined;
+    const savedName = Wire.text(Wire.object(result, 'launcher'), 'name', Wire.text(payload, 'name', targetName));
+    if (this.admits(snapshot) && savedName && this.selectedLauncher !== savedName) {
+      this.selectedLauncher = savedName;
+      this.revision++;
+    }
+    try { await this.refreshLaunchers(this.capture()); } catch (_) { if (this.visible) { this.refreshFailed = true; this.error = 'admin_refresh_failed'; } }
+    return result;
+  }
+
+  async checkAssistantReadiness(snapshot: AdminSnapshot, probe: boolean = true): Promise<Record<string, Object> | undefined> {
+    const model = this.root;
+    if (!model || !this.admits(snapshot)) return undefined;
+    const generation = model.connectionGeneration(), scope = model.scope();
+    const path = '/api/v1/assistant/readiness' + (probe ? '?probe=1' : '');
+    try {
+      const result = await model.repo().call(path, 'GET', {}, '',
+        (): boolean => this.admits(snapshot) && model.owns(generation, scope));
+      return this.admits(snapshot) && model.owns(generation, scope) ? result : undefined;
+    } catch (failure) {
+      if (!this.admits(snapshot) || !model.owns(generation, scope)) return undefined;
+      if (failure instanceof HttpFailure && failure.status === 404) {
+        return Wire.payload(['unsupported'], [true]);
+      }
+      const err = failure as Error;
+      const msg = err instanceof HttpFailure ? (err.userMessage || err.code || err.message) : err.message;
+      return Wire.payload(['error'], [msg || 'failed']);
+    }
+  }
+
+  async reloadLauncherDetail(name: string): Promise<void> {
+    if (!name) return;
+    await this.loadLauncherDetail(this.capture(), name);
   }
 
   async saveEngine(snapshot: AdminSnapshot, engine: string): Promise<boolean> {

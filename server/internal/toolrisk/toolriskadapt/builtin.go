@@ -99,6 +99,7 @@ var builtinTools = map[string]toolrisk.Class{
 	"view_get":                 readOnly,
 	"view_show":                localWrite,
 	"view_update":              localWrite,
+	"watch_source":             localWrite, // manages Persona's own Inbox watch rules with verified consent or phone confirmation
 
 	// bot/
 	"bot_group_reply": outward,

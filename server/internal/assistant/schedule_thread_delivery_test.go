@@ -84,8 +84,9 @@ func TestScheduleToolsAcceptDeliveryAnchor(t *testing.T) {
 	}`)); err != nil {
 		t.Fatalf("schedule_followup with delivery: %v", err)
 	}
+	attestScheduleOwner(t, s, "server", "main")
 	if _, err := s.runTool(ctx, "server", "main", "schedule_routine", json.RawMessage(`{
-		"title":"Morning report","prompt":"Write morning report","time":"09:00",
+		"title":"Morning report","prompt":"Write morning report","time":"09:00","user_requested":true,
 		"delivery":{"channel":"feishu","chat_id":"oc_ops","thread_id":"omt_morning"}
 	}`)); err != nil {
 		t.Fatalf("schedule_routine with delivery: %v", err)

@@ -1255,8 +1255,22 @@ func (n *Node) attachCodex(ctx context.Context, id string) error {
 }
 
 func (n *Node) sendCodex(ctx context.Context, id, text string, images []proto.Image) error {
+	return n.sendCodexInput(ctx, id, text, images, false)
+}
+
+// A question answer belongs to the current turn, not a new turn behind it.
+// Use the protocol directly; never type into the app-server client's composer.
+func (n *Node) sendCodexInterjection(ctx context.Context, id, text string) error {
+	return n.sendCodexInput(ctx, id, text, nil, true)
+}
+
+func (n *Node) sendCodexInput(ctx context.Context, id, text string, images []proto.Image, interjection bool) error {
 	decision, planDecision := ctx.Value(codexPlanDecisionKey{}).(codexPlanDecision)
-	selected, err := n.sessionSelectedSkills(ctx, id, text)
+	selectionText := text
+	if interjection {
+		selectionText = ""
+	} // a question answer is literal data, not a skill selection
+	selected, err := n.sessionSelectedSkills(ctx, id, selectionText)
 	if err != nil {
 		return err
 	}
@@ -1321,29 +1335,31 @@ func (n *Node) sendCodex(ctx context.Context, id, text string, images []proto.Im
 		if _, a2a := ctx.Value(a2aIdleKey{}).(bool); a2a {
 			return a2aBusy()
 		}
-		clientID, _ := ctx.Value(sendTraceKey{}).(string)
-		if clientID == "" {
-			clientID = newUUID()
-		}
-		queueParams := map[string]any{"threadId": t.id, "input": input, "clientUserMessageId": clientID}
-		var ack struct {
-			QueuedSubmission struct {
-				ID string `json:"id"`
-			} `json:"queuedSubmission"`
-		}
-		queueErr := c.wire.call(ctx, "thread/queue/add", queueParams, &ack)
-		if queueErr == nil && ack.QueuedSubmission.ID != "" {
-			markSendQueued(ctx)
-			n.notifyCodex()
-			return nil
-		}
-		var rejected *codexError
-		if !errors.As(queueErr, &rejected) {
-			// Without an explicit rejection, steering could deliver the same message twice.
-			if queueErr == nil {
-				queueErr = errors.New("Codex returned no queued message receipt")
+		if !interjection {
+			clientID, _ := ctx.Value(sendTraceKey{}).(string)
+			if clientID == "" {
+				clientID = newUUID()
 			}
-			return uncertain(queueErr)
+			queueParams := map[string]any{"threadId": t.id, "input": input, "clientUserMessageId": clientID}
+			var ack struct {
+				QueuedSubmission struct {
+					ID string `json:"id"`
+				} `json:"queuedSubmission"`
+			}
+			queueErr := c.wire.call(ctx, "thread/queue/add", queueParams, &ack)
+			if queueErr == nil && ack.QueuedSubmission.ID != "" {
+				markSendQueued(ctx)
+				n.notifyCodex()
+				return nil
+			}
+			var rejected *codexError
+			if !errors.As(queueErr, &rejected) {
+				// Without an explicit rejection, steering could deliver the same message twice.
+				if queueErr == nil {
+					queueErr = errors.New("Codex returned no queued message receipt")
+				}
+				return uncertain(queueErr)
+			}
 		}
 		if t.turn == "" {
 			t.turn = c.activeTurn(ctx, t.id) // a turn already running when Persona joined (codex_daemon.go)

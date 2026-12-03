@@ -335,10 +335,15 @@ func providerModelCapabilities(models []proto.ProviderModel, model string) (effo
 }
 
 // messagesEffortForModel applies the provider's declared model capabilities on the Messages API.
-// NoEffort always suppresses effort. For confirmed Claude models, "off" is preserved so ApplyReasoningEffort
-// encodes thinking.disabled (or the model-specific sonnet-5-5 / low-effort fallback). For non-Claude models
-// with declared efforts, "off" maps to the model's lowest Messages-supported level rather than thinking.disabled.
+// Three capability states apply when thinking-off is requested:
+//  1. NoEffort == true: omit thinking and output_config.
+//  2. Declared efforts non-empty: Claude models and models whose declared catalog explicitly lists off/none/disabled
+//     preserve "off" (thinking.disabled, or Claude's model-specific fallback); other non-Claude models degrade to the
+//     lowest declared Messages-supported level rather than thinking.disabled.
+//  3. Unknown catalog (unlisted model or empty efforts with !NoEffort): preserve the requested effort so "off" sends
+//     thinking.disabled and relies on the HTTP 400 strip-and-retry cache if a gateway rejects it.
 func messagesEffortForModel(models []proto.ProviderModel, model, effort string) string {
+	effort = strings.TrimSpace(effort)
 	if effort == "" {
 		return ""
 	}
@@ -357,7 +362,7 @@ func messagesEffortForModel(models []proto.ProviderModel, model, effort string) 
 			return effort
 		}
 		if ai.ChatNoThinking(effort) {
-			if ai.MessagesClaudeModel(model) {
+			if ai.MessagesClaudeModel(model) || slices.ContainsFunc(levels, ai.ChatNoThinking) {
 				return effort
 			}
 			return ai.MessagesLowestEffort(levels)

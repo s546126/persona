@@ -79,12 +79,12 @@ func (d *DB) WriteAssistantRuleEntry(ctx context.Context, w RuleEntryWrite) (Rul
 			return err
 		}
 		// An idempotent replay: the id was derived from the same key, so the stored entry is the answer.
-		if prev, found, err := entryIn(ctx, tx, e.ID); err != nil {
+		if prev, found, err := entryIn(ctx, tx, string(e.ID)); err != nil {
 			return err
 		} else if found {
 			out = RuleEntryWritten{Entry: prev, ReplacedIDs: []string{}, Deduplicated: true}
 			for _, id := range replace {
-				if _, done, err := entryIn(ctx, tx, RetirementID(e.ID, id)); err != nil {
+				if _, done, err := entryIn(ctx, tx, RetirementID(string(e.ID), id)); err != nil {
 					return err
 				} else if done {
 					out.ReplacedIDs = append(out.ReplacedIDs, id)
@@ -167,9 +167,11 @@ func (d *DB) WriteAssistantRuleEntry(ctx context.Context, w RuleEntryWrite) (Rul
 func retirement(by, old proto.AssistantEntry) proto.AssistantEntry {
 	rule := *old.Rule
 	r := proto.AssistantEntry{
-		OriginSpace: old.OriginSpace, Category: old.Category, ID: RetirementID(by.ID, old.ID), Type: "rule",
-		Text: "Merged into " + by.ID, Quote: by.Quote, Source: by.Source, RelayedVia: []string{}, Scope: old.Scope,
-		Supersedes: old.ID, Trust: by.Trust, Status: "superseded", By: by.By, Tag: old.Tag, Rule: &rule,
+		OriginSpace: old.OriginSpace, Category: old.Category,
+		ID:   proto.AssistantEntryID(RetirementID(string(by.ID), string(old.ID))),
+		Type: "rule",
+		Text: "Merged into " + string(by.ID), Quote: by.Quote, Source: by.Source, RelayedVia: []string{}, Scope: old.Scope,
+		Supersedes: string(old.ID), Trust: by.Trust, Status: "superseded", By: by.By, Tag: old.Tag, Rule: &rule,
 	}
 	if r.By == "user" && r.Quote == "" {
 		r.Quote = by.Text

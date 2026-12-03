@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -84,7 +85,7 @@ func (s *Service) waitMachineBack(ctx context.Context, machine string) bool {
 
 // nodeStartBudget is how long a node may take over a session start before it gives up on it itself (the node's
 // startWait: claude's start and ready waits and a margin, 4m30s by default), with some slack. A var for tests.
-var nodeStartBudget = 5 * time.Minute
+var nodeStartBudget = nodeproto.SessionStartSeconds * time.Second
 
 // startMayHaveArrived is how long after sentAt a start the link took may still be under way on its node: the node's
 // own budget when the request was written (the link dropped with it out, or the wait ran out); zero for one that

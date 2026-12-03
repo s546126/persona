@@ -2661,11 +2661,18 @@ nonisolated struct APIClient: Sendable {
     /// `handoffCard`: a hand-off or explicit env card's own approval, which says so on this request alone.
     /// `occurrence`: the exact creation timestamp on the card whose button was pressed; the hub must not rebind an answer to a replacement.
     /// `secretRunEnv` selects the env feature; otherwise the hand-off feature is used.
-    func resolve(_ id: String, _ r: Resolution, opID: UUID = UUID(), occurrence: String? = nil, handoffCard: Bool = false, secretRunEnv: Bool = false) async throws -> ResolveResult {
+    func resolve(_ id: String, _ r: Resolution, opID: UUID = UUID(), occurrence: String? = nil, handoffCard: Bool = false,
+                 secretRunEnv: Bool = false, canQueue: Bool = false) async throws -> ResolveResult {
         var headers = occurrence.map { ["X-Persona-Interaction-Created-At": $0] } ?? [:]
         if handoffCard { headers["X-Persona-Features"] = secretRunEnv ? "secret_run_env" : SecretHandoff.feature }
-        return try JSON.decoder.decode(ResolveResult.self, from: try await post("/api/v1/interactions/\(Self.pathPart(id))/resolve", body: r, opID: opID,
-                                                                                 extraHeaders: headers))
+        if canQueue { headers["Prefer"] = "respond-async" }
+        do {
+            let data = try await post("/api/v1/interactions/\(Self.pathPart(id))/resolve", body: r, opID: opID, extraHeaders: headers)
+            return try JSON.decoder.decode(ResolveResult.self, from: data)
+        } catch let e as APIError where e.status == 409 && e.code == "answer_queued" {
+            // A hub that did not take the async preference still accepted the answer (#21586).
+            return ResolveResult(ok: true, status: AnswerDelivery.queued.rawValue)
+        }
     }
 
     /// One session's cards and how they ended (GET /api/v1/interactions/history), newest first; a row this app can't read

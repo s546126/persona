@@ -62,7 +62,21 @@ internal fun buildSidebarPageEntries(
     onSettings: (() -> Unit)? = null,
     settingsCount: Int = 0,
     settingsDot: Boolean = false,
+    onOverview: (() -> Unit)? = null,
+    overviewCount: Int = 0,
+    overviewDot: Boolean = false,
 ): List<SidebarPageEntry> = buildList {
+    if (onOverview != null) {
+        add(SidebarPageEntry(
+            navKey = "home",
+            label = stringResource(R.string.assistant_overview_title),
+            icon = PersonaIcons.home,
+            badge = overviewCount,
+            dot = overviewDot,
+            selected = shadedPlace == AssistantSidebarShade.Overview,
+            onClick = onOverview,
+        ))
+    }
     if (onInbox != null) {
         add(SidebarPageEntry(
             navKey = "inbox",

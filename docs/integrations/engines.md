@@ -562,17 +562,22 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   would refuse sending to threads in T3 Code's default full-access mode. A new thread goes to the T3 project whose folder is the deepest one holding
   the chosen directory, in the permission mode picked (below), else that project's default mode; a directory outside every T3 project is refused.
 - **Provider and model of a new thread** (`node/t3codebridge_models.go`): T3 Code starts a thread with the model its caller passes, else
-  its project's default model, and refuses a start in a project that has none ("Pass modelSelection: the project has no default model").
-  A project made with `t3 project`, the MCP tools or a folder opened in the desktop app has none until the user sets one, so the bridge
-  passes the provider and model itself (`t3 thread start --provider --model`, `t3_thread_launch`'s `modelSelection`), from the launcher,
-  its kind of agent (the node passes `agent_type` to T3 Code's bridge) and the model the start asked for, and from what
-  `orchestrator_capabilities` lists:
+  its default model for the project, options and all: the project's own, else the default for all projects (Settings › Threads › New
+  threads › Model); it refuses a start when there is neither ("Pass modelSelection: the project has no default model"). That default may be
+  unset, and a start with a launcher has to run that launcher's kind of agent, so the bridge passes the provider and model itself
+  (`t3 thread start --provider --model`, `t3_thread_launch`'s `modelSelection`), from the launcher, its kind of agent (the node passes
+  `agent_type` to T3 Code's bridge) and the model the start asked for, T3 Code's default model and what `orchestrator_capabilities` lists.
+  `t3_project_list` names a project's default only when the project sets one, and no MCP tool answers the default for all projects, so the
+  bridge reads that one from the server's settings (`defaultModelSelection` in `settings.json`, beside the `server-runtime.json` it finds
+  the server by); unset or unreadable, it knows only the projects' own defaults. Below, "the default model" is the project's, else that one:
   - the provider is T3 Code's provider instance named as the launcher; else, among the usable ones (enabled, installed, signed in: no
     constraint listed) of the launcher's kind (Claude Code `claudeAgent`, Codex `codex`, Antigravity `antigravity`, Cursor `cursor`, Pi `pi`,
-    OpenCode `opencode`), the project's default model's instance, else the one named after the driver, else the first listed;
-  - the model is the one picked when that provider offers it (a model it does not offer is logged and left out); else the project's default
-    model when it is that provider's; else the first model T3 Code lists for it, the top of its model picker in the user's order;
-  - a start that names neither a launcher nor a model in a project with a default model leaves both to T3 Code.
+    OpenCode `opencode`), the default model's instance, else the one named after the driver, else the first listed;
+  - the model is the one picked when that provider offers it (a model it does not offer is logged and left out); else the default model
+    when it is that provider's; else the first model T3 Code lists for it, the top of its model picker in the user's order;
+  - a thread on the default model's provider and model starts with the default's options (the thinking effort among them, below), as
+    T3 Code starts a thread that names no model: a model named with no options would run at that model's own defaults (#21640);
+  - a start that names neither a launcher nor a model while there is a default model leaves both to T3 Code.
 
   A launcher of a kind T3 Code has no usable provider of (Antigravity turned off, TRAE CLI) is refused with `launcher_kind_missing` (409),
   naming the providers it can use: at the start, and again at a waiting session's first message, as T3 Code's providers may change
@@ -585,6 +590,8 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
     the lowest above it (in the order none, minimal, low, medium, high, xhigh, max, ultra; T3 Code's own words such as `ultrathink` or
     `default` are never picked). It goes on `t3 thread start --option <id>=<level>` or in `t3_thread_launch`'s `modelSelection.options`.
     A model that lists no thinking option, or a project default model T3 Code does not describe, starts at its own default, logged.
+    A start that picks no effort runs at T3 Code's: the default model's, from its options, when the thread runs that provider and model
+    (above), else the model's own default; a picked effort on the default model replaces only the thinking option of its options.
     T3 Code does not list a thread's options, so the session shows the effort Persona started it with, kept in the bridge's memory;
   - the permission mode is T3 Code's mode of the same reach: Ask First (`default`) `approval-required`, Auto-Edit (`acceptEdits`)
     `auto-accept-edits`, Auto (`auto`) `auto`, Allow Everything (`bypassPermissions`) `full-access`, Plan Only (`plan`)

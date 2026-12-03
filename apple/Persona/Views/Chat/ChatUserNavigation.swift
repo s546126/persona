@@ -233,7 +233,7 @@ import PersonaWire
                 }
             }
         } onCancel: { [weak self] in
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 self?.cancelWaiter(id)
             }
         }

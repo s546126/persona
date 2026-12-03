@@ -62,7 +62,27 @@ type doneSeenAgent struct {
 	resumed bool
 }
 
+// Closed tasks keep their backend checkout for a week so it can be resumed.
+const closedWorkspaceRetention = 7 * 24 * time.Hour
+
 func (s *Service) taskCloseLoop(ctx context.Context) {
+	// A slow or disconnected node must not delay agent retirement.
+	cleanupDone := make(chan struct{})
+	go func() {
+		defer close(cleanupDone)
+		timer := time.NewTimer(taskCloseEvery)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-timer.C:
+				s.cleanupClosedTaskWorkspaces(ctx, now.Add(-closedWorkspaceRetention))
+				timer.Reset(time.Hour)
+			}
+		}
+	}()
+	defer func() { <-cleanupDone }()
 	t := time.NewTicker(taskCloseEvery)
 	defer t.Stop()
 	refused := taskCloseRefused{}
@@ -85,6 +105,28 @@ func (s *Service) taskCloseLoop(ctx context.Context) {
 		if now := time.Now(); now.Sub(archived) >= autoArchiveEvery {
 			archived = now
 			s.archiveClosedSessions(ctx, now) // closed sessions idle for days (agent_archive_auto.go)
+		}
+	}
+}
+
+func (s *Service) cleanupClosedTaskWorkspaces(ctx context.Context, cutoff time.Time) {
+	store, ok := s.store().(interface {
+		ExpiredWorkspaceHeads(context.Context, string, time.Time) (map[string]string, error)
+	})
+	if !ok {
+		return
+	}
+	heads, err := store.ExpiredWorkspaceHeads(ctx, s.managerIdentity(), cutoff)
+	if err != nil {
+		s.logf("closed workspace lookup: %v", err)
+		return
+	}
+	for todo, op := range heads {
+		if ctx.Err() != nil {
+			return
+		}
+		if _, err := s.CleanupBackendWorkspace(ctx, todo, op, false, false, cutoff); err != nil {
+			s.logf("closed workspace %s retained: %v", op, err)
 		}
 	}
 }

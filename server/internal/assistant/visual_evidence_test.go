@@ -706,13 +706,15 @@ func TestVisualEvidencePostAskPreparedNoDataRace(t *testing.T) {
 	needsLarkLayer(t)
 	pngBytes := visualTestPNG(t)
 
-	s, f, todo, _, _ := conclusionService(t, true)
-	gh := &uploadGateHub{
-		fakeHub: f,
-		entered: make(chan struct{}),
-		release: make(chan struct{}),
-	}
-	setHub(s, gh)
+	var gh *uploadGateHub
+	s, _, todo, _, _ := conclusionServiceWithHub(t, nil, true, func(f *fakeHub) Hub {
+		gh = &uploadGateHub{
+			fakeHub: f,
+			entered: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		return gh
+	})
 
 	root := t.TempDir()
 	s.visualEvidenceRoot = root
@@ -1062,10 +1064,12 @@ func TestVisualEvidenceValidationAndSecurityNegativeCases(t *testing.T) {
 			visualEvidenceTotalTimeout = prevTotal
 		})
 
-		s, f, todo, posts, _ := conclusionService(t, false)
+		var th *uploadTimeoutHub
+		s, f, todo, posts, _ := conclusionServiceWithHub(t, nil, false, func(f *fakeHub) Hub {
+			th = &uploadTimeoutHub{fakeHub: f}
+			return th
+		})
 		f.setLocale(string(i18n.En))
-		th := &uploadTimeoutHub{fakeHub: f}
-		setHub(s, th)
 
 		root := t.TempDir()
 		s.visualEvidenceRoot = root

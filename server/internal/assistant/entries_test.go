@@ -13,9 +13,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -61,7 +63,7 @@ func TestEntriesHTTPRPCAndWrongEvent(t *testing.T) {
 	h := &entriesHub{fakeHub: e.f}
 	e.s.hub = h
 	status, _ := serveJSON(t, e.s, "POST", "/api/v1/assistant/entries/entry-example/wrong", "", "")
-	if status != 200 || len(h.events) != 1 || h.events[0].ID != fixture.ID || h.events[0].Status != "wrong" {
+	if status != 200 || len(h.events) != 1 || h.events[0].ID != string(fixture.ID) || h.events[0].Status != "wrong" {
 		t.Fatalf("wrong: %d %+v", status, h.events)
 	}
 	before := h.events[0].RecordID
@@ -148,7 +150,7 @@ func TestEntriesCardAnswerStructuredAndDefaultsExcluded(t *testing.T) {
 		t.Fatalf("card result: %+v %v", out, err)
 	}
 	got := out.Entries[0]
-	if got.Source.Card != ix.ID || got.Source.Machine != "box" || got.Quote != "Stage" || got.Decision == nil || !reflect.DeepEqual(got.Decision.Rejected, []string{"Release"}) || got.Decision.Reversible == nil || !*got.Decision.Reversible {
+	if got.Source.Card != proto.AssistantEntryCardID(ix.ID) || got.Source.Machine != "box" || got.Quote != "Stage" || got.Decision == nil || !reflect.DeepEqual(got.Decision.Rejected, []string{"Release"}) || got.Decision.Reversible == nil || !*got.Decision.Reversible {
 		t.Fatalf("structured card: %+v", got)
 	}
 	if err := e.s.ledgerCardDecisions(ctx, ix, answer, "resolved"); err != nil {
@@ -175,7 +177,7 @@ func TestEntriesAskUserAnswerIsQueryableAndModelQuotesStayInferred(t *testing.T)
 	e.mustEnd(ix.ID, `{"answers":{"Merge the release PR now?":"Wait"}}`)
 	raw, err := e.s.toolEntries(ctx, "server", "c1x1x1", "decisions_query", json.RawMessage(`{"by":"user"}`))
 	var out proto.AssistantEntriesResult
-	if err != nil || json.Unmarshal([]byte(raw), &out) != nil || len(out.Entries) != 1 || out.Entries[0].Source.Card != ix.ID {
+	if err != nil || json.Unmarshal([]byte(raw), &out) != nil || len(out.Entries) != 1 || out.Entries[0].Source.Card != proto.AssistantEntryCardID(ix.ID) {
 		t.Fatalf("query after ask_user: %s %v", raw, err)
 	}
 	input := json.RawMessage(`{"entry":{"text":"Stage the example release.","decision":{"options":["Stage","Release"],"selected":["Stage"],"rejected":["Release"],"reason":"Retain rollback.","reversible":true}},"user_quotes":[{"quote":"Use the example workflow.","source":{"machine":"server","session":"c1x1x1","msg_uuid":"message-example"},"trust":"user_verbatim"}]}`)
@@ -216,7 +218,7 @@ func TestEntriesHTTPPersonalGrantRevocationAndCategories(t *testing.T) {
 		return []byte(`{"ok":true,"machine_id":"a-different-computer"}`), nil
 	}
 	for _, space := range []string{"", "health", "finance", "relationship"} {
-		item := proto.AssistantEntry{ID: "entry-space-" + space, Type: "decision", Text: "Keep the example choice.", Quote: "Stage", OriginSpace: space, Category: []string{"health", "finance"}, Source: proto.AssistantEntrySource{Machine: "computer-example", Session: "session-example", Message: "message-example"}, Scope: proto.AssistantEntryScope{Executor: "assistant", Personal: true}, By: "user", Trust: "user_verbatim", Status: "active", Decision: &proto.AssistantEntryDecision{Options: []string{"Stage", "Release"}, Selected: []string{"Stage"}, Rejected: []string{"Release"}, Reason: "Example rationale."}}
+		item := proto.AssistantEntry{ID: proto.AssistantEntryID("entry-space-" + space), Type: "decision", Text: "Keep the example choice.", Quote: "Stage", OriginSpace: space, Category: []string{"health", "finance"}, Source: proto.AssistantEntrySource{Machine: "computer-example", Session: "session-example", Message: "message-example"}, Scope: proto.AssistantEntryScope{Executor: "assistant", Personal: true}, By: "user", Trust: "user_verbatim", Status: "active", Decision: &proto.AssistantEntryDecision{Options: []string{"Stage", "Release"}, Selected: []string{"Stage"}, Rejected: []string{"Release"}, Reason: "Example rationale."}}
 		if _, err := database.AppendAssistantEntry(ctx, item); err != nil {
 			t.Fatal(err)
 		}
@@ -288,7 +290,7 @@ func TestEntriesExtensionCategoryFilteringPaginationAndUnknowns(t *testing.T) {
 	}
 	appendRule := func(id, space string, cats []string, personal bool) {
 		t.Helper()
-		item := proto.AssistantEntry{ID: id, Type: "rule", Text: "Example entry " + id, OriginSpace: space, Category: cats, Scope: proto.AssistantEntryScope{Executor: "assistant", Personal: personal}, By: "agent", Trust: "agent", Status: "active"}
+		item := proto.AssistantEntry{ID: proto.AssistantEntryID(id), Type: "rule", Text: "Example entry " + id, OriginSpace: space, Category: cats, Scope: proto.AssistantEntryScope{Executor: "assistant", Personal: personal}, By: "agent", Trust: "agent", Status: "active"}
 		if _, err := database.AppendAssistantEntry(ctx, item); err != nil {
 			t.Fatal(err)
 		}
@@ -385,5 +387,68 @@ func TestEntriesCollectOwnerCardAnswersAcrossSourceSpaces(t *testing.T) {
 	out, err := database.ListAssistantEntries(ctx, proto.AssistantEntriesParams{By: "user"}, true)
 	if err != nil || len(out.Entries) != 1 || out.Entries[0].OriginSpace != "health" || len(out.Entries[0].Category) != 0 {
 		t.Fatalf("source/category: %+v %v", out, err)
+	}
+}
+
+// TestEntriesDecisionRecordStrictUnknownFields locks the write boundary: an
+// outer DisallowUnknownFields decoder stops at AssistantEntry's custom
+// UnmarshalJSON, so decision_record decodes entry and each nested user_quotes
+// entry through UnmarshalJSONStrict and answers CodeInvalidParams on any
+// unknown field. Legal entries, including the expires_at null/non-zero shapes,
+// still land.
+func TestEntriesDecisionRecordStrictUnknownFields(t *testing.T) {
+	database := todoTestDB(t)
+	e := newTodoEnv(t, database)
+	ctx := context.Background()
+	record := func(raw string) error {
+		_, err := e.s.toolEntries(ctx, "server", "c1x1x1", "decision_record", json.RawMessage(raw))
+		return err
+	}
+	// Legal entries land: an explicit null deadline and a non-zero one.
+	if err := record(`{"entry":{"text":"Stage the example release.","expires_at":null,"decision":{"options":["Stage","Release"],"selected":["Stage"],"rejected":["Release"],"reason":"Retain rollback.","reversible":true}}}`); err != nil {
+		t.Fatalf("entry with expires_at null rejected: %v", err)
+	}
+	deadline := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	if err := record(`{"entry":{"text":"Keep the release notes tidy.","expires_at":"` + deadline + `","decision":{"options":["Tidy","Leave"],"selected":["Tidy"],"rejected":["Leave"],"reason":"One hour of cleanup.","reversible":true}}}`); err != nil {
+		t.Fatalf("entry with non-zero expires_at rejected: %v", err)
+	}
+	// A legal user_quote lands alongside its entry.
+	if err := record(`{"entry":{"text":"Quote the workflow.","decision":{"options":["Quote","Skip"],"selected":["Quote"]}},"user_quotes":[{"quote":"Use the example workflow.","source":{"machine":"server","session":"c1x1x1","msg_uuid":"message-example"},"trust":"user_verbatim"}]}`); err != nil {
+		t.Fatalf("valid user_quotes rejected: %v", err)
+	}
+	landed, err := database.ListAssistantEntries(ctx, proto.AssistantEntriesParams{}, true)
+	if err != nil || len(landed.Entries) != 4 {
+		t.Fatalf("valid calls wrote %d entries, want 4: %v", len(landed.Entries), err)
+	}
+	var nullDeadline, setDeadline int
+	for _, en := range landed.Entries {
+		if en.ExpiresAt.IsZero() {
+			nullDeadline++
+		} else {
+			setDeadline++
+		}
+	}
+	if nullDeadline != 3 || setDeadline != 1 {
+		t.Fatalf("deadline shapes = null %d / set %d, want 3/1", nullDeadline, setDeadline)
+	}
+	// Every strict failure answers CodeInvalidParams and writes nothing.
+	for name, raw := range map[string]string{
+		"unknown entry field":        `{"entry":{"text":"Stage it.","bogus":true}}`,
+		"unknown nested entry field": `{"entry":{"text":"Stage it.","source":{"machine":"server","bogus":true}}}`,
+		"unknown user_quotes field":  `{"entry":{"text":"Stage it."},"user_quotes":[{"quote":"q","bogus":true}]}`,
+		"unknown envelope field":     `{"entry":{"text":"Stage it."},"bogus":true}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if code := rpcCode(record(raw)); code != bus.CodeInvalidParams {
+				t.Fatalf("code = %q, want %q", code, bus.CodeInvalidParams)
+			}
+		})
+	}
+	after, err := database.ListAssistantEntries(ctx, proto.AssistantEntriesParams{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Entries) != 4 {
+		t.Fatalf("failed strict calls wrote entries: have %d, want 4", len(after.Entries))
 	}
 }

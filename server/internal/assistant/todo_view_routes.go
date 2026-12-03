@@ -58,22 +58,35 @@ func (s *Service) collectTodoReadRows(ctx context.Context, briefs, resultReports
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return nil, err
 	}
-	s.todos.mu.RLock()
-	var list []listedTodo
+	b := &s.todos
+	b.mu.RLock()
+	list := b.copyTodoReadRowsLocked(ids)
+	b.mu.RUnlock()
+	return s.hydrateTodoReadRows(ctx, list, briefs, resultReports, ids, loc)
+}
+
+// copyTodoReadRowsLocked snapshots the selected rows while the to-do book lock is held.
+func (b *todoBook) copyTodoReadRowsLocked(ids map[string]bool) []listedTodo {
+	copyRow := func(t *Todo) listedTodo {
+		return listedTodo{Todo: formatTodo(copyTodoLocked(t)), hasChildren: len(b.childrenByTodo[t.ID]) > 0}
+	}
 	if ids == nil {
-		list = make([]listedTodo, 0, len(s.todos.todos))
-		for _, t := range s.todos.todos {
-			list = append(list, listedTodo{Todo: formatTodo(copyTodoLocked(t))})
+		list := make([]listedTodo, 0, len(b.todos))
+		for _, t := range b.todos {
+			list = append(list, copyRow(t))
 		}
-	} else {
-		list = make([]listedTodo, 0, len(ids))
-		for id := range ids {
-			if t := s.todos.todos[id]; t != nil {
-				list = append(list, listedTodo{Todo: formatTodo(copyTodoLocked(t))})
-			}
+		return list
+	}
+	list := make([]listedTodo, 0, len(ids))
+	for id := range ids {
+		if t := b.todos[id]; t != nil {
+			list = append(list, copyRow(t))
 		}
 	}
-	s.todos.mu.RUnlock()
+	return list
+}
+
+func (s *Service) hydrateTodoReadRows(ctx context.Context, list []listedTodo, briefs, resultReports bool, ids map[string]bool, loc *time.Location) ([]listedTodo, error) {
 	if err := s.listDecisionReviews(ctx, list); err != nil {
 		return nil, err
 	}
@@ -82,7 +95,13 @@ func (s *Service) collectTodoReadRows(ctx context.Context, briefs, resultReports
 	if briefs {
 		links = s.briefLinksNow() // every lineage below is read from these, not from all the links each time
 	}
-	plans := make(map[string]*TaskPlan)
+	// The request-gated pieces' plans are read in one batch before the row pass, so a list never makes one plan query
+	// per piece. Storeless, each id still reads the in-memory plan; a missing plan maps to nil, as loadPlan's
+	// errPlanNotFound did, and another read error keeps failing the whole list.
+	plans, err := s.planMapForPieces(ctx, list)
+	if err != nil {
+		return nil, err
+	}
 	for i := range list {
 		piece := &list[i]
 		if resultReports {
@@ -92,15 +111,9 @@ func (s *Service) collectTodoReadRows(ctx context.Context, briefs, resultReports
 			if root, ok := s.todoNow(piece.PartOf); ok && root.RequireAcceptedAfter {
 				task := PlanTask{TodoID: piece.ID, RequestGate: root.ID}
 				if piece.PlanID != "" {
-					plan, cached := plans[piece.PlanID]
-					if !cached {
-						var err error
-						plan, err = s.loadPlan(ctx, piece.PlanID)
-						if err != nil && !errors.Is(err, errPlanNotFound) {
-							return nil, err
-						}
-						plans[piece.PlanID] = plan
-					}
+					plan := plans[piece.PlanID]
+					piece.cachedPlan, piece.cachedPlanKnown = plan, true
+					// Every plan id below was read in the batch; no entry is the not-found case the per-row load had.
 					if plan != nil && plan.State == planStarted {
 						for _, pt := range plan.Tasks {
 							if pt.TodoID == piece.ID && pt.RequestGate == root.ID && pt.OwnerStarted {
@@ -132,6 +145,62 @@ func (s *Service) collectTodoReadRows(ctx context.Context, briefs, resultReports
 	return list, nil
 }
 
+// taskPlanMap reads the named plans in one batch and answers every id, nil for one that does not exist. Storeless, the
+// plans live in memory and each id is read there. An error other than errPlanNotFound fails the read, as the per-row
+// loadPlan call it replaces did.
+func (s *Service) taskPlanMap(ctx context.Context, ids []string) (map[string]*TaskPlan, error) {
+	plans := make(map[string]*TaskPlan, len(ids))
+	if len(ids) == 0 {
+		return plans, nil
+	}
+	st := s.store()
+	if st == nil {
+		for _, id := range ids {
+			plan, err := s.loadPlan(ctx, id)
+			if err != nil && !errors.Is(err, errPlanNotFound) {
+				return nil, err
+			}
+			plans[id] = plan
+		}
+		return plans, nil
+	}
+	rows, err := st.TaskPlansByID(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		plans[row.ID] = planFromRow(row)
+	}
+	for _, id := range ids { // a batch leaves a missing id out; keep the explicit nil the per-row load cached
+		if _, ok := plans[id]; !ok {
+			plans[id] = nil
+		}
+	}
+	return plans, nil
+}
+
+// planMapForPieces reads in one batch the plans the request-gated pieces of list name (a piece whose root carries
+// RequireAcceptedAfter). It answers every named id, with nil for a plan that does not exist: the same distinction the
+// row pass used to get per id from loadPlan, whose errPlanNotFound read as nil and any other error failed the list.
+// Storeless, the plans still live in memory and each id is read there.
+func (s *Service) planMapForPieces(ctx context.Context, list []listedTodo) (map[string]*TaskPlan, error) {
+	ids := make([]string, 0)
+	known := make(map[string]bool)
+	for i := range list {
+		piece := &list[i]
+		if piece.PlanID == "" || piece.PartOf == "" || known[piece.PlanID] {
+			continue
+		}
+		root, ok := s.todoNow(piece.PartOf)
+		if !ok || !root.RequireAcceptedAfter {
+			continue
+		}
+		known[piece.PlanID] = true
+		ids = append(ids, piece.PlanID)
+	}
+	return s.taskPlanMap(ctx, ids)
+}
+
 // viewed gives every row of list its view at now and answers the list's projection.
 func (s *Service) viewed(ctx context.Context, list []listedTodo, now time.Time) todoProjection {
 	cfg, _ := s.settingsLastGood(ctx)
@@ -153,7 +222,9 @@ func applyTodoProjection(list []listedTodo, p todoProjection) {
 		list[i].Wait = p.waits[i]
 		list[i].stateSection = p.sections[i]
 		list[i].PrimaryWait = p.primaryWaits[i]
-		list[i].taskGateWait = p.taskGateWaits[list[i].ID]
+		if p.tasks != nil {
+			list[i].taskSummary = &p.tasks[i].summary
+		}
 	}
 }
 
@@ -199,18 +270,18 @@ type todoItem struct {
 // viewedTodo is to-do id as GET /api/v1/todos/{id} answers it: its row as the list has it, with its view and its
 // brief; false when there is none.
 func (s *Service) viewedTodo(ctx context.Context, id string) (listedTodo, bool, error) {
-	t, _, found, err := s.viewedTodoRuns(ctx, id, false)
+	t, _, found, err := s.viewedTodoRuns(ctx, id, false, true)
 	return t, found, err
 }
 
 // viewedTodoRuns is viewedTodo with the sessions of the to-do's active runs as its view read them (todoFactsOf),
 // which its timeline reads rather than ask the computers again (todo_timeline.go).
-func (s *Service) viewedTodoRuns(ctx context.Context, id string, extension bool) (listedTodo, []proto.Session, bool, error) {
+func (s *Service) viewedTodoRuns(ctx context.Context, id string, extension, legacy bool) (listedTodo, []proto.Session, bool, error) {
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return listedTodo{}, nil, false, err
 	}
 	cfg, _ := s.settingsLastGood(ctx)
-	ids, hierarchy := s.todoDetailNeighborhood(id, cfg.todosV2On())
+	ids, hierarchy := s.todoDetailNeighborhood(id, legacy && cfg.todosV2On())
 	if ids == nil {
 		return listedTodo{}, nil, false, nil
 	}
@@ -222,14 +293,14 @@ func (s *Service) viewedTodoRuns(ctx context.Context, id string, extension bool)
 	if i == -1 {
 		return listedTodo{}, nil, false, nil
 	}
-	p := s.projectTodoRows(ctx, list, s.todoViewNow(), s.todoSupersededFor(list), cfg, true)
+	p := s.projectTodoReads(ctx, list, s.todoViewNow(), s.todoSupersededFor(list), cfg, true, legacy)
 	if p.err != nil {
 		return listedTodo{}, nil, false, p.err
 	}
 	applyTodoProjection(list, p)
 	t := list[i]
 	t.View.Rank = 0 // A detail response is a one-item list for ordering purposes.
-	if cfg.todosV2On() {
+	if hierarchy != nil {
 		if extension {
 			// Direction and parent labels use only visible hierarchy rows.
 			visible, _, err := s.extensionRows(ctx, hierarchy, p)
@@ -261,13 +332,7 @@ func (s *Service) todoDetailNeighborhood(id string, directions bool) (map[string
 	if t == nil {
 		return nil, nil
 	}
-	ids := map[string]bool{id: true}
-	for child := range b.childrenByTodo[id] {
-		ids[child] = true
-	}
-	if t.PartOf != "" && t.PartOf != id && b.todos[t.PartOf] != nil {
-		ids[t.PartOf] = true
-	}
+	ids := b.todoNeighborIDsLocked(t)
 	if !directions {
 		return ids, nil
 	}
@@ -308,7 +373,7 @@ func (s *Service) todoViewRoutes() {
 			f(id)
 		}
 		ext := r.Header.Get(RoleHeader) == roleExtension
-		t, sessions, found, err := s.viewedTodoRuns(r.Context(), id, ext)
+		t, sessions, found, err := s.viewedTodoRuns(r.Context(), id, ext, true)
 		switch {
 		case err != nil:
 			apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)

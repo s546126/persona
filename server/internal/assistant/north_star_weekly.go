@@ -326,7 +326,7 @@ func weeklyIndependentReview(weeks []northStarWeek, rawReviews []json.RawMessage
 			}
 			return row
 		}
-		if !review.StartedAt.IsZero() {
+		if review.State != autoSkipped && !review.StartedAt.IsZero() {
 			starts[review.ID] = review.StartedAt
 		}
 		for i, week := range weeks {

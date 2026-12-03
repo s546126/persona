@@ -646,106 +646,55 @@ describe("TasksBasicPage", () => {
     expect(host.textContent).toContain("Done version 2");
   });
 
-  it("keeps pending_review out of Needs you and pages legacy mixed needs_you until all open tasks are scanned", async () => {
-    const requestedUrls: string[] = [];
+  it.each([
+    { server: "a legacy server returning mixed phases", legacy: true },
+    { server: "a server filtering before pagination", legacy: false },
+  ])("includes owner reviews and pages Needs you with $server", async ({ legacy }) => {
+    const task = (id: string, title: string, phase: string, updated_at: string) => ({
+      id, manager: "assistant", title, phase, updated_at,
+    });
+    const decision = task("todo_decide", "Make a rollout decision", "needs_you", "2026-12-01T11:00:00Z");
+    const review = task("todo_review", "Review the research report", "pending_review", "2026-12-01T10:30:00Z");
+    const deferred = task("todo_deferred", "Decide later", "needs_you", "2026-12-01T09:00:00Z");
+    const closed = task("todo_closed", "Closed task", "done", "2026-12-01T08:00:00Z");
+    const counts = { open: 3, closed: 500, needs_you: legacy ? 1 : 3 };
+    const requestedCursors: (string | null)[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string) => {
-        const url = String(input);
-        requestedUrls.push(url);
-        if (url.includes("filter=needs_you") && url.includes("cursor=legacy_p2")) {
-          return json({
-            tasks: [
-              {
-                id: "todo_needs_2",
-                manager: "assistant",
-                title: "Deferred needs-you task on page 2",
-                phase: "needs_you",
-                updated_at: "2026-12-01T09:00:00Z",
-              },
-              {
-                id: "todo_closed_2",
-                manager: "assistant",
-                title: "Closed page 2",
-                phase: "done",
-                updated_at: "2026-12-01T07:00:00Z",
-              },
-            ],
-            // counts.needs_you under-reports (1 < 2 actual needs_you); all 3 open tasks are now scanned.
-            counts: { open: 3, closed: 500, needs_you: 1 },
-            next_cursor: "legacy_closed_only_p3",
-          });
+        const params = new URL(String(input), "http://localhost").searchParams;
+        if (params.get("filter") !== "needs_you") return json({ tasks: [review], counts });
+        const cursor = params.get("cursor");
+        requestedCursors.push(cursor);
+        if (cursor === "page2") {
+          return json({ tasks: [deferred], counts, next_cursor: legacy ? "closed_history" : undefined });
         }
-        if (url.includes("filter=needs_you")) {
-          // Legacy server ignores ?filter=needs_you and returns mixed phases: 1 needs_you + 1 pending_review + 1 done.
-          return json({
-            tasks: [
-              {
-                id: "todo_needs_1",
-                manager: "assistant",
-                title: "Immediate needs-you task",
-                phase: "needs_you",
-                updated_at: "2026-12-01T11:00:00Z",
-              },
-              {
-                id: "todo_review_1",
-                manager: "assistant",
-                title: "Supervisor pending review",
-                phase: "pending_review",
-                updated_at: "2026-12-01T10:30:00Z",
-              },
-              {
-                id: "todo_closed_1",
-                manager: "assistant",
-                title: "Closed page 1",
-                phase: "done",
-                updated_at: "2026-12-01T08:00:00Z",
-              },
-            ],
-            counts: { open: 3, closed: 500, needs_you: 1 },
-            next_cursor: "legacy_p2",
-          });
-        }
-        return json({
-          tasks: [
-            {
-              id: "todo_review_1",
-              manager: "assistant",
-              title: "Supervisor pending review",
-              phase: "pending_review",
-              updated_at: "2026-12-01T10:30:00Z",
-            },
-          ],
-          counts: { open: 3, closed: 500, needs_you: 1 },
-        });
+        return json({ tasks: legacy ? [decision, review, closed] : [decision, review], counts, next_cursor: "page2" });
       }),
     );
 
     act(() => root.render(<TasksBasicPage />));
     await flush();
+    expect(host.textContent).toContain(review.title);
 
-    // Active tab includes pending_review.
-    expect(host.textContent).toContain("Supervisor pending review");
-
-    // Switch to Needs you tab -> excludes pending_review, keeps sentinel mounted because openScanned (2) < counts.open (3)
-    // even though matchedCount (1) >= counts.needs_you (1).
-    const needsTab = [...host.querySelectorAll('[role="tab"]')].find((el) =>
+    const needsTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((el) =>
       el.textContent?.includes(t("tasks-core.filter_needs_you")),
-    ) as HTMLElement;
+    )!;
     act(() => needsTab.click());
     await flush();
 
-    expect(host.textContent).toContain("Immediate needs-you task");
-    expect(host.textContent).not.toContain("Supervisor pending review");
+    expect(host.textContent).toContain(decision.title);
+    expect(host.textContent).toContain(review.title);
+    expect(host.textContent).not.toContain(closed.title);
+    // The legacy count underreports, and paging must still reach the remaining open task.
     const sentinel = host.querySelector('[data-testid="tasks-load-more-sentinel"]')!;
     expect(sentinel).toBeTruthy();
-
-    // Auto-loading page 2 discovers the second needs_you task and stops once openScanned (3) >= counts.open (3).
-    act(() => triggerIntersection(sentinel, true));
+    act(() => triggerIntersection(sentinel));
     await flush();
-    expect(host.textContent).toContain("Deferred needs-you task on page 2");
+
+    expect(host.textContent).toContain(deferred.title);
     expect(host.querySelector('[data-testid="tasks-load-more-sentinel"]')).toBeNull();
-    expect(requestedUrls.some((u) => u.includes("legacy_closed_only_p3"))).toBe(false);
+    expect(requestedCursors).toEqual([null, "page2"]);
   });
 
   it("auto-continues across rolling-upgrade empty pages and stops at the consecutive empty-page safety cap", async () => {
@@ -810,9 +759,102 @@ describe("TasksBasicPage", () => {
     expect(host.querySelector('[data-testid="tasks-list-empty"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="tasks-loading-more"]')).toBeNull();
   });
+
+  it("creates tasks via inline top quick-add on Enter, refreshes list, keeps focus, and exposes View details toast action (P4-14d)", async () => {
+    let createdCount = 0;
+    const createdTitles: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/v1/tasks" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body)) as { title: string };
+          createdCount++;
+          createdTitles.push(body.title);
+          return json({
+            task: {
+              id: `todo_quick_${createdCount}`,
+              manager: "assistant",
+              title: body.title,
+              notes: "",
+              created_at: "2026-12-01T12:00:00Z",
+              updated_at: "2026-12-01T12:00:00Z",
+              quiet: false,
+            },
+          });
+        }
+        return json({
+          tasks: createdTitles.map((title, idx) => ({
+            id: `todo_quick_${idx + 1}`,
+            manager: "assistant",
+            title,
+            phase: "idle",
+            updated_at: "2026-12-01T12:00:00Z",
+          })),
+          counts: { open: createdTitles.length, closed: 0, needs_you: 0 },
+        });
+      }),
+    );
+
+    act(() => root.render(<TasksBasicPage />));
+    await flush();
+
+    const quickInput = host.querySelector<HTMLInputElement>('[data-testid="tasks-quick-add-input"]')!;
+    expect(quickInput).not.toBeNull();
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+
+    act(() => {
+      quickInput.focus();
+      setter.call(quickInput, "Capture quick task");
+      quickInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      quickInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    await flush();
+
+    expect(createdTitles).toEqual(["Capture quick task"]);
+    expect(quickInput.value).toBe("");
+    expect(host.textContent).toContain("Capture quick task");
+    // Does not force navigation away from the list so rapid capture stays uninterrupted.
+    expect(location.pathname).toBe("/tasks");
+  });
 });
 
 describe("TaskDetailView independent (manager, id) cold read and 5 closed loops", () => {
+  it.each(["pending_review", "done", "cancelled"])("keeps the review and lifecycle actions for %s", async (phase) => {
+    const pending = phase === "pending_review";
+    const at = "2026-12-01T10:30:00Z";
+    const path = "/api/v1/tasks/todo_review";
+    const task = {
+      id: "todo_review", manager: "assistant", title: "Review the research report", phase,
+      created_at: at, updated_at: at, agents: [],
+      ...(pending ? { ask: { verdict: "Review the findings", asked_at: at } } : { done_at: at }),
+    };
+    const writes: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn((input: string, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.body) writes.push({ url, method: init.method, body: JSON.parse(String(init.body)) });
+      return url.endsWith("/timeline") ? json({ events: [] }) : json({ task });
+    }));
+
+    act(() => root.render(<TaskDetailView taskId={task.id} manager={task.manager} />));
+    await flush();
+
+    const button = (key: string) => [...host.querySelectorAll("button")].find((el) => el.textContent?.trim() === t(key));
+    const accept = button("tasks-core.ask_accept");
+    const reopen = button("tasks-core.action_reopen");
+    expect(Boolean(button("tasks-core.action_complete"))).toBe(pending);
+    expect(Boolean(accept)).toBe(pending);
+    expect(Boolean(reopen)).toBe(!pending);
+
+    act(() => (pending ? accept! : reopen!).click());
+    await flush();
+    expect(writes).toEqual(pending
+      ? [{ url: `${path}/accept`, method: "POST", body: { asked_at: at } }]
+      : [{ url: path, method: "PATCH", body: { done: false } }]);
+  });
+
   it("cold-reads a task not present in the list, renders all 5 loops, and executes core write actions", async () => {
     const requests: { method: string; url: string; manager: string | null }[] = [];
     vi.stubGlobal(
@@ -911,25 +953,30 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     await flush();
     expect(location.pathname).toBe("/s/mac-studio/sess_abc");
 
-    // Loop 1 mutations: Mark done, Quiet, Seen, Re-check, and Delete confirmation dialog
-    const doneBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(t("tasks-core.action_complete")))!;
+    // Loop 1 mutations: Mark done in sticky bar; Quiet, Re-check, and Delete in ⋯ overflow menu; deprecated Mark seen removed
+    expect(host.textContent).not.toMatch(/Mark seen|标记已读|既読にする/);
+
+    const doneBtn = host.querySelector<HTMLButtonElement>('[data-testid="task-toggle-done"]')!;
     act(() => doneBtn.click());
     await flush();
     expect(requests.some((r) => r.method === "PATCH" && r.url === "/api/v1/tasks/todo_cold_51")).toBe(true);
 
-    const quietBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(t("tasks-core.action_quiet_on")))!;
-    act(() => quietBtn.click());
-    await flush();
+    const clickMenuAction = async (label: string) => {
+      const moreBtn = host.querySelector<HTMLButtonElement>('[data-testid="task-detail-more-menu"] button')!;
+      act(() => moreBtn.click());
+      await flush();
+      const item = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((el) =>
+        el.textContent?.includes(label),
+      )!;
+      expect(item).toBeTruthy();
+      act(() => item.click());
+      await flush();
+    };
+
+    await clickMenuAction(t("tasks-core.action_quiet_on"));
     expect(requests.some((r) => r.method === "PUT" && r.url === "/api/v1/tasks/todo_cold_51/quiet")).toBe(true);
 
-    const seenBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(t("tasks-core.action_mark_seen")))!;
-    act(() => seenBtn.click());
-    await flush();
-    expect(requests.some((r) => r.method === "PUT" && r.url === "/api/v1/tasks/todo_cold_51/seen")).toBe(true);
-
-    const checkBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(t("tasks-core.action_done_check")))!;
-    act(() => checkBtn.click());
-    await flush();
+    await clickMenuAction(t("tasks-core.action_done_check"));
     expect(requests.some((r) => r.method === "POST" && r.url === "/api/v1/tasks/todo_cold_51/done-check")).toBe(true);
 
     // Loop 5 clear external run
@@ -938,10 +985,8 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     await flush();
     expect(requests.some((r) => r.method === "DELETE" && r.url === "/api/v1/tasks/todo_cold_51/external-run")).toBe(true);
 
-    // Delete uses in-app confirmation Dialog (never window.confirm)
-    const deleteBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(t("tasks-core.action_delete")))!;
-    act(() => deleteBtn.click());
-    await flush();
+    // Delete via ⋯ overflow menu uses in-app confirmation Dialog (never window.confirm)
+    await clickMenuAction(t("tasks-core.action_delete"));
     const dialog = document.body.querySelector('[role="dialog"]')!;
     expect(dialog).toBeTruthy();
     const confirmDeleteBtn = [...dialog.querySelectorAll("button")].find((b) => b.textContent?.includes(t("tasks-core.action_delete")))!;
@@ -978,7 +1023,7 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     act(() => retryBtn.click());
     await flush();
     expect(host.querySelector('[data-testid="task-detail-view"]')).not.toBeNull();
-    expect(host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${t("tasks-core.title_label")}"]`)?.value).toBe("Recovered after retry");
+    expect(host.querySelector('[data-testid="task-title-display"]')?.textContent).toBe("Recovered after retry");
 
     // 2. Plain 404 WITHOUT task_not_found code is NOT treated as deleted.
     vi.stubGlobal("fetch", vi.fn(() => json({ error: "proxy not found" }, 404)));
@@ -1155,9 +1200,14 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     expect(imageFetches).toBe(1);
     expect(revokeSpy).toHaveBeenCalledTimes(0);
 
-    // Triggering a mutation reloads detail with a new images array reference; existing blob URL must NOT be revoked or re-fetched.
-    const quietBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(t("tasks-core.action_quiet_on")))!;
-    act(() => quietBtn.click());
+    // Triggering a mutation via ⋯ menu reloads detail with a new images array reference; existing blob URL must NOT be revoked or re-fetched.
+    const moreBtn = host.querySelector<HTMLButtonElement>('[data-testid="task-detail-more-menu"] button')!;
+    act(() => moreBtn.click());
+    await flush();
+    const quietItem = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((el) =>
+      el.textContent?.includes(t("tasks-core.action_quiet_on")),
+    )!;
+    act(() => quietItem.click());
     await flush();
 
     expect(imageFetches).toBe(1);
@@ -1257,5 +1307,178 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
 
     const extSection = host.querySelector('[data-testid="task-external-run-section"]')!;
     expect(extSection.querySelectorAll("a").length).toBe(0);
+  });
+
+  it("hides redundant assistant name in single-assistant hubs, shows it in multi-assistant hubs, and omits deprecated mark-seen", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        const url = String(input);
+        if (url.endsWith("/timeline")) return json({ id: "todo_single_mgr", manager: "asuna", events: [] });
+        return json(makeRichDetail({ id: "todo_single_mgr", manager: "asuna", images: [] }));
+      }),
+    );
+
+    // 1. Single-assistant roster: must hide redundant "Assistant: Asuna"
+    setRoster({
+      default: "asuna",
+      managers: [{ id: "asuna", name: "Asuna", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true }],
+    });
+    act(() => root.render(<TaskDetailView taskId="todo_single_mgr" manager="asuna" />));
+    await flush();
+
+    expect(host.querySelector('[data-testid="task-detail-manager"]')).toBeNull();
+    expect(host.querySelector('[data-testid="task-detail-meta"]')?.textContent).not.toContain("Asuna");
+    // Deprecated mark-seen button must not appear in sticky bar or overflow menu
+    expect(host.textContent).not.toMatch(/Mark seen|标记已读|既読にする/);
+    const moreBtn = host.querySelector<HTMLButtonElement>('[data-testid="task-detail-more-menu"] button')!;
+    act(() => moreBtn.click());
+    await flush();
+    const menuLabels = [...document.body.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent ?? "");
+    expect(menuLabels.some((lbl) => lbl.includes(t("tasks-core.action_done_check")))).toBe(true);
+    expect(menuLabels.some((lbl) => lbl.includes(t("tasks-core.action_quiet_on")))).toBe(true);
+    expect(menuLabels.some((lbl) => lbl.includes(t("tasks-core.action_delete")))).toBe(true);
+    expect(menuLabels.some((lbl) => /Mark seen|Mark unseen|标记已读|标为未读|既読にする|未読にする/.test(lbl))).toBe(false);
+
+    // Close menu and switch to multi-assistant roster: assistant name must now show
+    act(() => moreBtn.click());
+    act(() => {
+      setRoster({
+        default: "asuna",
+        managers: [
+          { id: "asuna", name: "Asuna", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true },
+          { id: "team-mgr", name: "Team", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true },
+        ],
+      });
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="task-detail-manager"]')?.textContent).toContain("Asuna");
+  });
+
+  it("supports reading-first click-to-edit and blur/shortcut auto-save for title and notes with no-op guard, Esc revert, and error preservation (P4-14d)", async () => {
+    let failNextPatch = false;
+    const patches: Record<string, unknown>[] = [];
+    let currentTitle = "Initial task title";
+    let currentNotes = "Original context notes";
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (url.endsWith("/timeline")) return json({ id: "todo_inline_edit", manager: "team-mgr", events: [] });
+        if (method === "PATCH" && url === "/api/v1/tasks/todo_inline_edit") {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { title?: string; notes?: string };
+          patches.push(body);
+          if (failNextPatch) {
+            failNextPatch = false;
+            return json({ error: "write rejected" }, 500);
+          }
+          if (body.title !== undefined) currentTitle = body.title;
+          if (body.notes !== undefined) currentNotes = body.notes;
+          return json({
+            task: {
+              id: "todo_inline_edit",
+              manager: "team-mgr",
+              title: currentTitle,
+              notes: currentNotes,
+              created_at: "2026-12-01T08:00:00Z",
+              updated_at: "2026-12-01T11:00:00Z",
+              quiet: false,
+            },
+          });
+        }
+        return json(
+          makeRichDetail({
+            id: "todo_inline_edit",
+            title: currentTitle,
+            notes: currentNotes,
+            images: [],
+            ask: null,
+            start_error: "",
+          }),
+        );
+      }),
+    );
+
+    act(() => root.render(<TaskDetailView taskId="todo_inline_edit" manager="team-mgr" />));
+    await flush();
+
+    // 1. Reading state by default: no open title/notes textareas, no sticky Save button.
+    expect(host.querySelector('[data-testid="task-title-display"]')?.textContent).toBe("Initial task title");
+    expect(host.querySelector('[data-testid="task-title-input"]')).toBeNull();
+    expect(host.querySelector('[data-testid="task-notes-display"]')?.textContent).toContain("Original context notes");
+    expect(host.querySelector('[data-testid="task-notes-input"]')).toBeNull();
+    expect(host.querySelector('[data-testid="task-save-meta"]')).toBeNull();
+
+    const setTextarea = (el: HTMLTextAreaElement, val: string) => {
+      const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!;
+      desc.set!.call(el, val);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    // 2. Click title -> unchanged blur sends ZERO PATCH requests.
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="task-title-display"]')!.click());
+    await flush();
+    const titleInput0 = host.querySelector<HTMLTextAreaElement>('[data-testid="task-title-input"]')!;
+    expect(titleInput0).not.toBeNull();
+    act(() => {
+      titleInput0.focus();
+      titleInput0.blur();
+    });
+    await flush();
+    expect(patches).toHaveLength(0);
+    expect(host.querySelector('[data-testid="task-title-input"]')).toBeNull();
+
+    // 3. Click title -> type draft -> Escape cancels & restores without PATCH.
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="task-title-display"]')!.click());
+    await flush();
+    const titleInput1 = host.querySelector<HTMLTextAreaElement>('[data-testid="task-title-input"]')!;
+    act(() => setTextarea(titleInput1, "Discarded draft"));
+    act(() => titleInput1.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    await flush();
+    expect(patches).toHaveLength(0);
+    expect(host.querySelector('[data-testid="task-title-display"]')?.textContent).toBe("Initial task title");
+
+    // 4. Click title -> edit -> blur saves via editTask PATCH.
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="task-title-display"]')!.click());
+    await flush();
+    const titleInput2 = host.querySelector<HTMLTextAreaElement>('[data-testid="task-title-input"]')!;
+    act(() => {
+      titleInput2.focus();
+      setTextarea(titleInput2, "Refined task title");
+    });
+    act(() => titleInput2.blur());
+    await flush();
+    expect(patches).toEqual([{ title: "Refined task title" }]);
+    expect(host.querySelector('[data-testid="task-title-display"]')?.textContent).toBe("Refined task title");
+
+    // 5. Click notes -> edit -> Cmd/Ctrl+Enter saves via editTask PATCH.
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="task-notes-display"]')!.click());
+    await flush();
+    const notesInput1 = host.querySelector<HTMLTextAreaElement>('[data-testid="task-notes-input"]')!;
+    act(() => setTextarea(notesInput1, "Updated notes line"));
+    act(() =>
+      notesInput1.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }),
+      ),
+    );
+    await flush();
+    expect(patches).toEqual([{ title: "Refined task title" }, { notes: "Updated notes line" }]);
+    expect(host.querySelector('[data-testid="task-notes-display"]')?.textContent).toContain("Updated notes line");
+
+    // 6. Save failure preserves user's input in edit mode and surfaces inline error.
+    failNextPatch = true;
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="task-notes-display"]')!.click());
+    await flush();
+    const notesInput2 = host.querySelector<HTMLTextAreaElement>('[data-testid="task-notes-input"]')!;
+    act(() => {
+      notesInput2.focus();
+      setTextarea(notesInput2, "Draft kept on failure");
+    });
+    act(() => notesInput2.blur());
+    await flush();
+    expect(host.querySelector<HTMLTextAreaElement>('[data-testid="task-notes-input"]')?.value).toBe("Draft kept on failure");
+    expect(host.querySelector('[data-testid="task-notes-error"]')).not.toBeNull();
   });
 });

@@ -11,8 +11,11 @@ import { ClientModel } from '../models/ClientModel';
 import { SessionSpace } from '../models/SessionSpace';
 import { Wire } from '../models/Wire';
 import { TokenFormat } from '../core/TokenFormat';
+import { computeContextUsage } from '../core/ContextUsage';
+import type { UnifiedContextUsage } from '../core/ContextUsage';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { Haptics } from '../platform/Haptics';
+import { ContextUsageDetailRow } from './ContextUsageGauge';
 import { NeedsYouPulseDot, WorkingArcSpinner } from './StatusMotionMarks';
 
 class InfoLine {
@@ -82,11 +85,16 @@ export struct PhoneSessionHeading {
     if (typeof n !== 'number' || !Number.isFinite(n)) return '';
     return TokenFormat.count(n) + ' tokens';
   }
+  private displayLanguage(): string {
+    return this.model.language === 'default' ? i18n.System.getSystemLanguage() : this.model.language;
+  }
+  @Computed get contextUsage(): UnifiedContextUsage | null {
+    return computeContextUsage(this.model.selected.data(), this.info.detail);
+  }
   private started(): string {
     const date = new Date(this.raw('started_at'));
     if (!Number.isFinite(date.getTime())) return '';
-    const locale = this.model.language === 'default' ? i18n.System.getSystemLanguage() : this.model.language;
-    return date.toLocaleString(locale,{year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+    return date.toLocaleString(this.displayLanguage(),{year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
   }
   @Builder emblem() {
     if (this.mark().includes('claude')) Image($r('app.media.project_agent_claude')).width(this.markSize()).height(this.markSize()).objectFit(ImageFit.Contain)
@@ -105,13 +113,17 @@ export struct PhoneSessionHeading {
   }
   private usageRows(): InfoLine[] {
     const turns = this.info.detail['turns'];
-    return [
-      new InfoLine('context',tr('phone_session_context'),this.tokenCount('context_tokens'),Symbols.health),
+    const lines: InfoLine[] = [];
+    if (this.contextUsage === null) {
+      lines.push(new InfoLine('context',tr('phone_session_context'),this.tokenCount('context_tokens'),Symbols.health));
+    }
+    lines.push(
       new InfoLine('turns',tr('chat'),typeof turns === 'number' ?
         tr(turns === 1 ? 'phone_session_turn_one' : 'phone_session_turns').replace('{n}',String(turns)) : '',Symbols.persona),
       new InfoLine('output',tr('phone_session_output'),this.tokenCount('output_tokens'),$r('sys.symbol.textformat')),
       new InfoLine('started',tr('phone_session_started'),this.started(),$r('sys.symbol.clock')),
-    ];
+    );
+    return lines;
   }
   private locationRows(): InfoLine[] {
     return [
@@ -148,6 +160,27 @@ export struct PhoneSessionHeading {
         .constraintSize({maxWidth:'59%'}).maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis}).ellipsisMode(EllipsisMode.CENTER)
     }.width('100%').constraintSize({minHeight:30+20*this.infoScale}).padding({left:16,right:18,top:7,bottom:7})
       .accessibilityGroup(true).id('session.info.'+line.id)
+  }
+  @Builder usageSection(lines: InfoLine[]) {
+    Column() {
+      if (this.contextUsage !== null) {
+        ContextUsageDetailRow({
+          usage: this.contextUsage,
+          iconColumn: this.iconColumn(),
+          infoScale: this.infoScale,
+          language: this.displayLanguage(),
+        })
+      }
+      ForEach(lines.filter((line: InfoLine) => !!line.value),(line: InfoLine,index: number) => {
+        Stack({alignContent:Alignment.TopStart}) {
+          this.entry(line)
+          if (this.contextUsage !== null || index > 0) {
+            Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({left:29+this.iconColumn(),right:18})
+              .hitTestBehavior(HitTestMode.None).accessibilityLevel('no').id('session.info.divider.'+line.id)
+          }
+        }.width('100%')
+      },(line: InfoLine) => line.id+':'+line.label+':'+line.value)
+    }.width('100%').backgroundColor(Colors.surface).borderRadius(20).clip(true)
   }
   @Builder rows(lines: InfoLine[]) {
     Column() {
@@ -236,7 +269,7 @@ export struct PhoneSessionHeading {
             this.rows(this.runtimeRows())
             if (!Wire.bool(this.info.detail,'usage_unknown')) {
               this.sectionTitle('phone_session_usage')
-              this.rows(this.usageRows())
+              this.usageSection(this.usageRows())
             }
             this.sectionTitle('location')
             this.rows(this.locationRows())

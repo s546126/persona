@@ -86,12 +86,13 @@ func TestCoreTaskReadsRouteAndMergeByManager(t *testing.T) {
 						candidates = []assistantwire.TaskSummary{
 							{ID: "legacy-done", Manager: mid, Title: "Finished", Phase: assistantwire.CoreTaskPhaseDone, UpdatedAt: at.Add(time.Hour)},
 							{ID: "legacy-decision", Manager: mid, Title: "Decision", Phase: assistantwire.CoreTaskPhaseNeedsYou, UpdatedAt: at},
+							{ID: "legacy-verification", Manager: mid, Title: "Verify the result", Phase: assistantwire.CoreTaskPhasePendingReview, UpdatedAt: at.Add(-time.Minute)},
 						}
-						counts.Open = 1
 					case legacyTeam:
 						candidates = candidates[:1]
 						counts = assistantwire.TaskListCounts{Open: 1}
 					case id == team:
+						candidates[1].Phase = assistantwire.CoreTaskPhasePendingReview
 						candidates[2].Phase = assistantwire.CoreTaskPhaseCancelled
 					}
 					candidates = slices.DeleteFunc(candidates, func(row assistantwire.TaskSummary) bool {
@@ -288,16 +289,22 @@ func TestCoreTaskReadsRouteAndMergeByManager(t *testing.T) {
 	teamUsesLegacyList.Store(true)
 	const needsYouPath = listPath + "&filter=needs_you"
 	_, body = get(needsYouPath, http.StatusOK, "")
-	var first, second assistantwire.TaskList
+	var first, second, third assistantwire.TaskList
 	if err := json.Unmarshal(body, &first); err != nil || first.Tasks == nil || len(first.Tasks) != 0 ||
-		first.NextCursor == "" || first.Counts != (assistantwire.TaskListCounts{Open: 2, NeedsYou: 1, Closed: 1}) {
+		first.NextCursor == "" || first.Counts != (assistantwire.TaskListCounts{Open: 3, NeedsYou: 1, Closed: 1}) {
 		t.Fatalf("mixed-version first page = %s, want an empty page with a cursor and full counts (%v)", body, err)
 	}
 	_, body = get(needsYouPath+"&cursor="+url.QueryEscape(first.NextCursor.String()), http.StatusOK, "")
 	if err := json.Unmarshal(body, &second); err != nil || len(second.Tasks) != 1 || second.Tasks[0].Manager != team ||
 		second.Tasks[0].ID != "legacy-decision" || second.Tasks[0].Phase != assistantwire.CoreTaskPhaseNeedsYou ||
-		second.NextCursor != "" || second.Counts != first.Counts {
-		t.Fatalf("mixed-version second page = %s, want the older Manager's decision on the last page (%v)", body, err)
+		second.NextCursor == "" || second.Counts != first.Counts {
+		t.Fatalf("mixed-version second page = %s, want the older Manager's decision with a cursor (%v)", body, err)
+	}
+	_, body = get(needsYouPath+"&cursor="+url.QueryEscape(second.NextCursor.String()), http.StatusOK, "")
+	if err := json.Unmarshal(body, &third); err != nil || len(third.Tasks) != 1 || third.Tasks[0].Manager != team ||
+		third.Tasks[0].ID != "legacy-verification" || third.Tasks[0].Phase != assistantwire.CoreTaskPhasePendingReview ||
+		third.NextCursor != "" || third.Counts != first.Counts {
+		t.Fatalf("mixed-version third page = %s, want the older Manager's verification on the last page (%v)", body, err)
 	}
 	teamUsesLegacyList.Store(false)
 

@@ -183,6 +183,9 @@
     <string name="chat_screen_chat_instead">Say it in the chat</string>
     <string name="chat_request_read_only">Handled or withdrawn; history only</string>
     <string name="chat_request_uncertain">Check the request first, or look at the terminal</string>
+    <string name="chat_answer_queued">The answer is queued. It will be delivered when the Agent is idle.</string>
+    <string name="chat_answer_draft">The terminal has a draft. Send or clear it there, then submit your answer again.</string>
+    <string name="chat_answer_dialog">The terminal is waiting for a choice. Resolve it there, then submit your answer again.</string>
     <string name="chat_request_busy">Sending your choice…</string>
     <string name="chat_request_waiting">Waiting for your choice</string>
     <string name="chat_permission_hide_input">Hide full input</string>

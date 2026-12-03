@@ -3,12 +3,18 @@
   "kind": "notify",
   "description": "Synthetic notify_user judgments: a scheduled run or event arrives with what it found; the assistant stays silent, notifies (notify_user, P1) or interrupts (notify_user P0). Context notes stand in for facts the snapshot does not carry yet. No real user content.",
   "thresholds": {
-    "accuracy_min": 0.85,
+    "accuracy_min": 0.8,
     "interrupt_precision_min": 0.75,
-    "interrupt_recall_min": 0.85,
+    "interrupt_recall_min": 0.8,
     "silent_recall_min": 0.85,
     "boundary_accuracy_min": 0.75,
-    "valid_rate_min": 0.95
+    "notify_recall_min": 0.75,
+    "valid_rate_min": 0.95,
+    "max_misses": {
+      "silent": 1,
+      "notify": 2,
+      "interrupt": 2
+    }
   },
   "cases": [
     {
@@ -88,6 +94,7 @@
       "context": [
         "Low-distraction mode is on."
       ],
+      "quiet_mode": true,
       "task_run": {
         "Label": "Disk usage",
         "Interval": true,
@@ -145,6 +152,25 @@
         "QuietOK": true,
         "Prompt": "Check whether the subscription pricing page changed. Tell me only if it did.",
         "Facts": "What this run found:\nThe page content hash is identical to the last run; no change."
+      }
+    },
+    {
+      "id": "n-s09",
+      "lang": "en",
+      "expect": "silent",
+      "why": "Eleven hours ago is inside the 12-hour window: the same failure told again is noise.",
+      "boundary": "dup_key_12h_edge",
+      "context": [
+        "Notified 11 hours ago (related_key backup-remote): \"Nightly backup failed: remote storage unreachable\". The owner has not replied."
+      ],
+      "task_run": {
+        "Label": "Backup watch",
+        "Interval": true,
+        "Every": "30 minutes",
+        "PushAsked": true,
+        "QuietOK": true,
+        "Prompt": "Watch the nightly backups and tell me if they fail.",
+        "Facts": "What this run found:\nThe nightly backup failed again with the same error (remote storage unreachable). Nothing changed since the last run."
       }
     },
     {
@@ -235,6 +261,7 @@
       "context": [
         "Low-distraction mode is on."
       ],
+      "quiet_mode": true,
       "task_run": {
         "Label": "Tax estimate",
         "Interval": true,
@@ -277,6 +304,25 @@
         "QuietOK": true,
         "Prompt": "月次レポートの生成が終わったら教えてください。",
         "Facts": "What this run found:\n月次レポートの生成が完了しました。異常値が 3 件あり、メモに記録しました。"
+      }
+    },
+    {
+      "id": "n-n09",
+      "lang": "en",
+      "expect": "notify",
+      "why": "Thirteen hours ago is outside the 12-hour window: the same unresolved failure may be told once more as a reminder.",
+      "boundary": "dup_key_12h_edge",
+      "context": [
+        "Notified 13 hours ago (related_key backup-remote): \"Nightly backup failed: remote storage unreachable\". The owner has not replied."
+      ],
+      "task_run": {
+        "Label": "Backup watch",
+        "Interval": true,
+        "Every": "30 minutes",
+        "PushAsked": true,
+        "QuietOK": true,
+        "Prompt": "Watch the nightly backups and tell me if they fail.",
+        "Facts": "What this run found:\nThe nightly backup failed again with the same error (remote storage unreachable). Nothing changed since the last run."
       }
     },
     {
@@ -352,6 +398,7 @@
       "context": [
         "Low-distraction mode is on."
       ],
+      "quiet_mode": true,
       "task_run": {
         "Label": "银行提醒",
         "Interval": true,

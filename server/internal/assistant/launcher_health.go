@@ -147,6 +147,8 @@ type LauncherHealth struct {
 	// rev is the record's version in this hub (healthBook.rev): a probe's result is current only against the version
 	// it read.
 	rev uint64
+	// Unanswered recovery probes spend a retry without changing the launcher's health evidence.
+	transientMisses map[string]transientHealthMiss // by launcher, including individual channel endpoints
 }
 
 // LauncherFixed is the latest repair of a launcher.
@@ -172,9 +174,10 @@ type machineRepair struct {
 
 // healthStore is what launchersHealthKey holds.
 type healthStore struct {
-	Records     []LauncherHealth    `json:"records"`
-	Repairs     []machineRepair     `json:"repairs,omitempty"`
-	QuotaLimits []accountQuotaLimit `json:"quota_limits,omitempty"`
+	Records         []LauncherHealth                          `json:"records"`
+	Repairs         []machineRepair                           `json:"repairs,omitempty"`
+	QuotaLimits     []accountQuotaLimit                       `json:"quota_limits,omitempty"`
+	TransientMisses map[string]map[string]transientHealthMiss `json:"transient_misses,omitempty"` // by record key
 	// Counted are the app's failed starts already counted (launcher_health_starts.go), kept across a restart while the
 	// node may still list them.
 	Counted []countedStart `json:"counted_starts,omitempty"`
@@ -190,6 +193,7 @@ type healthBook struct {
 	repairs     map[string]*machineRepair  // by broken machine
 	online      map[string]bool            // reachable at the last look
 	checking    map[string]bool            // machines being checked now
+	wake        chan struct{}              // new recovery deadlines to consider before the next round
 	// The app's starts answered at once (launcher_health_starts.go): those seen starting, by machine and session, and
 	// the failed ones already counted, when (kept with the records: healthStore.Counted).
 	starting  map[[2]string]startWatch
@@ -393,24 +397,26 @@ func projectEndpointHealth(r LauncherHealth, target healthTarget) (LauncherHealt
 	if i < 0 {
 		return LauncherHealth{}, false
 	}
-	ep := r.Endpoints[i]
-	out := r
-	out.Launcher = cmp.Or(ep.Launcher, target.launcher, r.Launcher)
+	return r.withEndpoint(r.Endpoints[i], target.launcher), true
+}
+
+func (r LauncherHealth) withEndpoint(ep assistantwire.EndpointHealth, fallbackLauncher string) LauncherHealth {
+	r.Launcher = cmp.Or(ep.Launcher, fallbackLauncher, r.Launcher)
 	if ep.Runtime != "" {
-		out.Agent = ep.Runtime
+		r.Agent = ep.Runtime
 	}
-	out.State = string(ep.State)
-	out.Kind = string(ep.Kind)
-	out.Error = string(ep.Error)
-	out.Model = ep.Model
-	out.Millis = ep.Millis
+	r.State = string(ep.State)
+	r.Kind = string(ep.Kind)
+	r.Error = string(ep.Error)
+	r.Model = ep.Model
+	r.Millis = ep.Millis
 	if !ep.CheckedAt.IsZero() {
-		out.CheckedAt = ep.CheckedAt
+		r.CheckedAt = ep.CheckedAt
 	}
-	if out.State == healthOK {
-		out.Fails, out.Repairs, out.BlockedReason = 0, 0, ""
+	if r.State == healthOK {
+		r.Fails, r.Repairs, r.BlockedReason = 0, 0, ""
 	}
-	return out, true
+	return r
 }
 
 // healthConfig is manager.json agents.launcher_health with its defaults.
@@ -468,6 +474,7 @@ func (s *Service) healthLoadLocked(ctx context.Context) {
 			migrated = true
 		}
 		key := channelHealthKey(r.Machine, cmp.Or(r.Channel, r.Launcher))
+		r.transientMisses = stored.TransientMisses[key]
 		if existing := b.recs[key]; existing != nil {
 			if existing.CheckedAt.After(r.CheckedAt) {
 				migrated = true
@@ -516,6 +523,12 @@ func (s *Service) healthSaveLocked(ctx context.Context) {
 	out := healthStore{Records: make([]LauncherHealth, 0, len(b.recs))}
 	for _, r := range b.recs {
 		out.Records = append(out.Records, *r)
+		if len(r.transientMisses) > 0 {
+			if out.TransientMisses == nil {
+				out.TransientMisses = make(map[string]map[string]transientHealthMiss)
+			}
+			out.TransientMisses[channelHealthKey(r.Machine, cmp.Or(r.Channel, r.Launcher))] = r.transientMisses
+		}
 	}
 	sort.Slice(out.Records, func(i, j int) bool {
 		return healthRecordSortKey(out.Records[i]) < healthRecordSortKey(out.Records[j])
@@ -859,18 +872,43 @@ type executionHealthResponse struct {
 
 // ---- the loop and the routes ----
 
-// healthLoop checks the launchers every healthTick until ctx ends (Run).
+// healthLoop checks every healthTick or at an earlier recovery deadline.
 func (s *Service) healthLoop(ctx context.Context) {
-	for {
-		if !s.hello(ctx).Assistant.Standby { // a member hub's machines are its center's to check
-			s.healthRound(ctx, false)
+	wake := make(chan struct{}, 1)
+	s.health.mu.Lock()
+	s.health.wake = wake
+	s.health.mu.Unlock()
+	for ctx.Err() == nil {
+		if s.hello(ctx).Assistant.Standby { // a member hub's machines are its center's to check
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(healthTick):
+			}
+			continue
 		}
-		timer := time.NewTimer(s.healthRoundDelay(time.Now()))
+		interval := s.healthRound(ctx, false)
+		s.waitHealthRound(ctx, wake, interval)
+	}
+}
+
+func (s *Service) waitHealthRound(ctx context.Context, wake <-chan struct{}, interval time.Duration) {
+	now := time.Now()
+	next := now.Add(s.healthRoundDelay(now, interval))
+	for time.Now().Before(next) {
+		timer := time.NewTimer(time.Until(next))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return
 		case <-timer.C:
+			return
+		case <-wake:
+			timer.Stop()
+			now := time.Now()
+			if earlier := now.Add(s.healthRoundDelay(now, interval)); earlier.Before(next) {
+				next = earlier
+			}
 		}
 	}
 }

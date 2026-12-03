@@ -220,6 +220,14 @@ data class KnowledgeUpdate(
     val tags: List<String>? = null,
     val status: String? = null,
     @SerialName("project_kind") val projectKind: String? = null,
+    /** Topic or entry display name (`PUT /api/v1/kb/topics/{id}`); locked once set by hand. */
+    val name: String? = null,
+    /** One-line description (`PUT /api/v1/kb/topics/{id}`); locked once set by hand. */
+    val note: String? = null,
+    /** Aliases to add to a topic or project (`PUT /api/v1/kb/topics/{id}`). */
+    val aliases: List<String>? = null,
+    /** Aliases to remove from a topic or project (`PUT /api/v1/kb/topics/{id}`). */
+    @SerialName("remove_aliases") val removeAliases: List<String>? = null,
 )
 
 @Serializable
@@ -278,6 +286,14 @@ interface KnowledgeRepository {
     /** Hands a finished recording to an Agent; the answer is the try the hub kept, sent or failed. */
     suspend fun handOff(id: String, request: MeetingHandoffRequest): MeetingHandoff =
         throw UnsupportedOperationException("Meeting handoff unavailable")
+
+    /** Whether background knowledge-point topic curation (`kb_topics` on `GET /api/v1/assistant`) is enabled. */
+    suspend fun topicsCurationEnabled(): Boolean =
+        throw UnsupportedOperationException("Topics curation unavailable")
+
+    /** Enables or disables background knowledge-point topic curation (`PUT /api/v1/assistant` with `kb_topics`). */
+    suspend fun setTopicsCurationEnabled(enabled: Boolean): Boolean =
+        throw UnsupportedOperationException("Topics curation unavailable")
 }
 
 /** The composition root clears this before disposing a pairing's HTTP client. */

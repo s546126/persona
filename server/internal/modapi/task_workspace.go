@@ -19,11 +19,12 @@ const TaskWorkspacePath = assistantwire.TaskWorkspacePath
 type WorkspaceDirectionID = wireids.ConversationID
 type WorkspaceRepositoryID = assistantwire.TodoRepositoryID
 
-// WorkspaceBoardQuery narrows the board to matching tasks. Zero values leave the corresponding filter off.
+// WorkspaceBoardQuery selects the matching tasks and the board's child presentation.
 type WorkspaceBoardQuery struct {
-	Direction  WorkspaceDirectionID
-	Repository WorkspaceRepositoryID
-	StaleAfter time.Duration
+	Direction           WorkspaceDirectionID
+	Repository          WorkspaceRepositoryID
+	StaleAfter          time.Duration
+	IncludeOpenChildren bool
 }
 
 // WorkspaceBoard uses the same wire contract as the board in the legacy to-do list.

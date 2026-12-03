@@ -38,11 +38,39 @@ interface TasksApi {
     suspend fun todos(): List<Todo>
     /** A new to-do (`POST /api/v1/todos`), due at [due] when given (`due_at` or `due_date`: the calendar's tap, #4200). */
     suspend fun createTodo(title: String, notes: String = "", due: persona.core.contracts.TodoDue? = null): Todo = error("createTodo not implemented")
+    /**
+     * Creates a new to-do with optional private images (`POST /api/v1/todos`, #11084), carrying [operationId] in
+     * `X-Persona-Op-Id` when [images] is non-empty and verifying persisted image metadata on the response.
+     */
+    suspend fun createTodoWithImages(
+        title: String,
+        notes: String = "",
+        due: persona.core.contracts.TodoDue? = null,
+        images: List<persona.core.contracts.TodoImageUpload> = emptyList(),
+        operationId: String? = null,
+    ): Todo = if (images.isEmpty()) createTodo(title, notes, due) else throw persona.core.contracts.TodoImagesUnsupportedException()
+    /** Reads one private to-do image's exact bytes (`GET /api/v1/todos/{id}/images/{image}`, #11084) under [manager]. */
+    suspend fun todoImageBytes(todoId: String, imageId: String, manager: String? = null): ByteArray =
+        throw persona.core.contracts.TodoImagesUnsupportedException()
+    /**
+     * Reads on-demand causal audit events for a to-do (`GET /api/v1/todos/{id}/trace`, #16433) under [manager].
+     * Returns null when the hub does not expose the trace route (older hub 404) or when `todos_v2` is disabled (409).
+     */
+    suspend fun todoCausalTrace(todoId: String, manager: String? = null): persona.core.contracts.TodoCausalTraceResponse? = null
+    /**
+     * Reads the server-owned v2 to-do board projection (`GET /api/v1/todos?closed_limit=50`, #18465).
+     * Returns null on older hubs, when `todos_v2` is disabled, or when the route is unavailable.
+     */
+    suspend fun todoBoard(manager: String? = null): persona.core.contracts.generated.TodoBoardRead? = null
     suspend fun patchTodo(id: String, title: String? = null, notes: String? = null, done: Boolean? = null): Todo = error("patchTodo not implemented")
     /** Files a Just finished to-do under Done, or removes only that seen mark for Undo (`PUT` / `DELETE …/{id}/seen`). */
     suspend fun setTodoSeen(id: String, seen: Boolean): Todo = error("setTodoSeen not implemented")
     /** Moves a to-do's due date (`PATCH /api/v1/todos/{id}` with `due_at` or `due_date`, the other cleared; #2045). */
     suspend fun setTodoDue(id: String, due: persona.core.contracts.TodoDue): Todo = error("setTodoDue not implemented")
+    /** Clears a to-do's due date (`PATCH /api/v1/todos/{id}` with `{"due_at": null}`), leaving reminder and priority intact. */
+    suspend fun clearTodoDue(id: String): Todo = error("clearTodoDue not implemented")
+    /** Updates a to-do's priority (`PATCH /api/v1/todos/{id}` with `{"priority": "high" | "" | "low"}`). */
+    suspend fun setTodoPriority(id: String, priority: String): Todo = error("setTodoPriority not implemented")
     /** The detail page's due date, reminder and priority, all three in one PATCH (#4636). */
     suspend fun setTodoPlan(id: String, plan: persona.core.contracts.TodoPlan): Todo = error("setTodoPlan not implemented")
     suspend fun deleteTodo(id: String) = Unit
@@ -57,6 +85,11 @@ interface TasksApi {
     /** Records a decision by hand; with [supersedesId], one that revises that earlier decision. A blank reason is not sent. */
     suspend fun addTodoDecision(todoId: String, question: String, choice: String, reason: String = "", supersedesId: String = ""):
         persona.core.contracts.TodoDecision = error("addTodoDecision not implemented")
+    /** Submits explicit options or custom replies for multiple pending decisions (`POST /api/v1/todos/decisions/batch`). */
+    suspend fun submitTodoDecisionsBatch(items: List<persona.core.contracts.TodoDecisionBatchItem>):
+        persona.core.contracts.TodoDecisionBatchResponse = error("submitTodoDecisionsBatch not implemented")
+    /** Server-computed same-cause clusters of pending decisions (`GET /api/v1/todos/decisions/groups`); null when unsupported or disabled. */
+    suspend fun todoDecisionGroups(): persona.core.contracts.generated.TodoDecisionGroupsResponse? = null
 
     /** A conversation's feed after [since] (an ISO time; null: all of it), with the plans its `plan` items name. */
     suspend fun feed(conversation: String, since: String?): FeedResponse

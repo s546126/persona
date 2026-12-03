@@ -122,5 +122,10 @@
   "manager_restart_err_not_supervised": "この外部アシスタントはシステムサービスで管理されていないため自動再起動できません。ホスト上で手動再起動してください。",
   "manager_restart_err_restart_unsupported": "このバージョンのアシスタントはリモート再起動に未対応です。更新するか手動で再起動してください。",
   "manager_restart_err_quiesced": "メンテナンスまたはバックアップのため一時停止中です。しばらくしてからお試しください。",
-  "manager_restart_err_offline": "このアシスタントは現在オフラインのため再起動できません。"
+  "manager_restart_err_offline": "このアシスタントは現在オフラインのため再起動できません。",
+  "area_sidebar": "サイドバー",
+  "sidebar_keep_place_title": "ToDo 内のエージェントを開いてもサイドバーの位置を保つ",
+  "sidebar_keep_place_hint": "サイドバーの ToDo グループからエージェントを開いても、サイドバーが「エージェント」一覧の同じエージェントまでスクロールしなくなり、ToDo 一覧の位置を保てます。「エージェント」一覧から開く動作は従来どおりです。",
+  "sidebar_keep_place_activation": "すぐに有効になり、次に ToDo グループから開くエージェントから適用されます。",
+  "sidebar_keep_place_rollback": "オフにすると、開いたエージェントまで「エージェント」一覧がスクロールする動作に戻ります。失われるものはありません。"
 }

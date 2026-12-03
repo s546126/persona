@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
@@ -176,9 +178,113 @@ func (s *Service) admissionQueueLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if !s.tasks.admissionClaimsRecovered.Load() {
+				rctx, cancel := context.WithTimeout(ctx, taskFailTimeout)
+				if err := s.recoverAdmissionQueueClaims(rctx, s.tasks.recoverBefore); err != nil {
+					s.logf("admission queue: recover stale claims: %v", err)
+				}
+				cancel()
+			}
 			s.sweepAdmissionQueue(ctx)
 		}
 	}
+}
+
+func (s *Service) setAdmissionDispatching(todoID string, active bool) {
+	if todoID == "" {
+		return
+	}
+	s.tasks.mu.Lock()
+	defer s.tasks.mu.Unlock()
+	if active {
+		if s.tasks.admissionDispatching == nil {
+			s.tasks.admissionDispatching = map[string]int{}
+		}
+		s.tasks.admissionDispatching[todoID]++
+		return
+	}
+	if n := s.tasks.admissionDispatching[todoID]; n <= 1 {
+		delete(s.tasks.admissionDispatching, todoID)
+	} else {
+		s.tasks.admissionDispatching[todoID] = n - 1
+	}
+}
+
+func (s *Service) isAdmissionDispatching(todoID string) bool {
+	if todoID == "" {
+		return false
+	}
+	s.tasks.mu.Lock()
+	defer s.tasks.mu.Unlock()
+	return s.tasks.admissionDispatching[todoID] > 0
+}
+
+// admissionQueueClaimRecoverable reports whether a persisted Claimed=true queue entry belongs to an ordinary
+// admission-queue retry (written by retryQueuedStart) rather than a specialized or no-replay queue whose claim
+// must stay untouched across restarts.
+func admissionQueueClaimRecoverable(pt PlanTask, q *TaskQueue) bool {
+	if q == nil || !q.Claimed {
+		return false
+	}
+	if q.Key == workspaceQueueKey || q.Workspace != nil ||
+		q.Key == pendingPlacementQueueKey || q.Placement != nil ||
+		q.Gateway != nil ||
+		q.Key == requestGateKey || pt.startWithoutReplay() {
+		return false
+	}
+	return true
+}
+
+// recoverAdmissionQueueClaims resets stale Claimed=true admission-queue entries left behind by a previous hub
+// process so sweepAdmissionQueue can resume retrying or expiring them per NextAt. Specialized and no-replay
+// queues (workspace, pending placement, gateway quota wait, request gate, handoff) keep their persisted claim.
+func (s *Service) recoverAdmissionQueueClaims(ctx context.Context, before time.Time) error {
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return err
+	}
+	plans, err := s.readQueueCandidatePlans(ctx)
+	if err != nil {
+		return err
+	}
+	s.recoverAdmissionQueueClaimsIn(ctx, plans, before)
+	return nil
+}
+
+func (s *Service) recoverAdmissionQueueClaimsIn(ctx context.Context, plans []*TaskPlan, before time.Time) {
+	now := time.Now().UTC()
+	for _, p := range plans {
+		if p.State != planStarted || p.UpdatedAt.After(before) {
+			continue
+		}
+		for i := range p.Tasks {
+			pt := p.Tasks[i]
+			q := pt.Queue
+			if pt.TodoID == "" || pt.Error != "" || !admissionQueueClaimRecoverable(pt, q) {
+				continue
+			}
+			if s.isAdmissionDispatching(pt.TodoID) || s.taskStartOnWay(pt.TodoID) {
+				continue
+			}
+			pt.planID, pt.planIndex = p.ID, i
+			if todo, ok := s.todoNow(pt.TodoID); !ok || todo.DoneAt != nil || todo.Cancelled() ||
+				slices.ContainsFunc(todo.Agents, func(a TodoAgent) bool { return a.active() }) ||
+				s.planRequestGate(pt) != "" {
+				s.replaceTaskQueue(ctx, pt, nil, queueCAS)
+				continue
+			}
+			released := *q
+			released.Claimed = false
+			// Legacy in-flight claims pushed NextAt out by admissionQueueMaxWait; pull such stale deadlines back to
+			// now so the next sweep resumes retrying or expiring the entry instead of stalling up to max wait.
+			if released.NextAt.After(now) && (q.Key == blockerWaitQueueKey || released.NextAt.After(now.Add(admissionQueueInterval))) {
+				released.NextAt = now
+			}
+			if s.replaceTaskQueue(ctx, pt, &released, queueCAS) {
+				s.logf("task %s: admission queue: reset stale claim from previous process", pt.TodoID)
+			}
+		}
+	}
+	s.tasks.admissionClaimsRecovered.Store(true)
 }
 
 // sweepAdmissionQueue runs one pass: due retries start again, over-bounds waits fail for good, and tasks whose todo
@@ -208,7 +314,14 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 				s.retryGatewayWait(cctx, p, i, pt, now)
 				continue
 			}
-			if q.Claimed || q.NextAt.After(now) {
+			if q.Claimed {
+				continue
+			}
+			// A task parked on a gate line may start before NextAt once that exact line passes: the sweep is the only
+			// timer, so an early retry still happens at most once per sweep, retryQueuedStart claims the entry while
+			// the attempt is in flight, and the retry goes back through the same atomic gate, preserving ordinary
+			// refusal, attempt and no-double-start semantics.
+			if q.NextAt.After(now) && !s.admissionLineClear(cctx, pt, q) {
 				continue
 			}
 			todo, ok := s.todoNow(pt.TodoID)
@@ -240,6 +353,74 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 	s.sweepWorkspaceQueues(cctx)
 }
 
+// admissionLineClear reports whether the single gate line that parked this queue entry passes right now, WITHOUT
+// taking a claim. q.Key is the refusal's specific line (admissionDeniedError.reason), never the wrapper
+// admission_refused sentence: an empty, wrapper or otherwise unknown key is not a line this read-only view can
+// re-evaluate, so it returns false and the task keeps waiting for NextAt.
+//
+// Only the queued task's current target machine (pt.Machine) is checked: a flexible task whose current machine is
+// still over its line while another computer is free keeps waiting for NextAt rather than probing reroute targets
+// here, so this read-only check makes no node RPCs and cannot misfire. The check is advisory only; the retry still
+// goes through the atomic gate, so a stale "clear" answer cannot admit a start the gate would refuse.
+func (s *Service) admissionLineClear(ctx context.Context, pt PlanTask, q *TaskQueue) bool {
+	// Resolve limits the same way placeStart does for this start (settings, tier/default launcher, pool),
+	// so the line checked here matches the line the retry's gate enforces.
+	cfg := s.admissionSettings(ctx)
+	direction := s.taskDirection(ctx, &pt)
+	gateOff := s.devs == nil || cfg.Enabled != nil && !*cfg.Enabled
+	switch q.Key {
+	case admissionGroupFullKey:
+		if gateOff {
+			return true
+		}
+		// A start-defaults rule with presets chooses a tier dynamically at dispatch time, so a task with no stored
+		// launcher, tier, model or pool cannot be matched to one launcher group here without rolling a preset.
+		if pt.Launcher == "" && pt.Tier == "" && pt.Model == "" && pt.Pool == "" {
+			if defaults, ok := s.taskStartDefaults(ctx, &pt); ok && len(defaults.Presets) > 0 {
+				return false
+			}
+		}
+		launcher, err := s.fallbackTaskLauncher(ctx, pt, pt.Machine)
+		if err != nil {
+			return false
+		}
+		launcher = s.startLauncher(ctx, launcher)
+		lim := s.withPoolLimit(ctx,
+			s.limitsFor(ctx, pt.Machine, direction, pt.Project, cfg).withLauncher(cfg, launcher),
+			pt.Pool, launcher)
+		return s.groupViolation(lim) == nil
+	case "assistant-tasks.admission_direction_full":
+		if gateOff || direction == "" {
+			return true
+		}
+		lim := s.limitsFor(ctx, pt.Machine, direction, pt.Project, cfg)
+		return directionLineClear(s.directionInFlight(ctx, direction), lim.directionCap)
+	// Every reason machineViolationWith can produce, machine facts, swap and process lines included.
+	case "assistant-tasks.admission_procs",
+		"assistant-tasks.admission_load",
+		"assistant-tasks.admission_memory",
+		"assistant-tasks.admission_swap",
+		"assistant-tasks.admission_swap_memory",
+		"assistant-tasks.admission_stale",
+		"assistant-tasks.admission_no_metrics",
+		"assistant-tasks.admission_no_cores",
+		"assistant-tasks.admission_memory_ambiguous":
+		if gateOff {
+			return true
+		}
+		lim := s.limitsFor(ctx, pt.Machine, direction, pt.Project, cfg)
+		return s.machineViolation(ctx, pt.Machine, lim) == nil
+	}
+	return false
+}
+
+// directionLineClear reports whether the direction line passes for inFlight against limit, matching
+// placementViolationLocked (which refuses whenever running >= lim.directionCap). A non-positive limit therefore
+// returns false rather than pulling a queued start forward into an immediate refusal.
+func directionLineClear(inFlight, limit int) bool {
+	return limit > 0 && inFlight < limit
+}
+
 // queueBounded says the generic attempt and time bounds apply. Group, prerequisite, quota, workspace, placement and blocker waits manage their own.
 func queueBounded(q *TaskQueue) bool {
 	return q.Key != admissionGroupFullKey && q.Key != requestGateKey && q.Key != gatewayQuotaWaitKey && q.Key != workspaceQueueKey && q.Key != pendingPlacementQueueKey && q.Key != blockerWaitQueueKey
@@ -250,20 +431,53 @@ func queueExpired(q *TaskQueue, now time.Time) bool {
 }
 
 // retryQueuedStart starts the task again through the ordinary async start path, which re-runs the gate and either
-// links the agent or parks the task again. The queue record is kept (not cleared) with NextAt pushed past the max wait
-// so the sweep cannot start it twice while this attempt is in flight: success clears it in runPlanTaskStart, another
-// refusal parks it again with the attempt counted on.
+// links the agent or parks the task again. The queue record is kept (not cleared) with Claimed set so subsequent
+// sweeps - including pull-forward checks while a facts-based gate line still passes - cannot start the same task
+// twice while this attempt is in flight: success or a non-gate failure clears it in runPlanTaskStart, another gate
+// refusal writes a fresh unclaimed entry with the attempt counted on, the completion hook releases an orphaned claim
+// on early return, and startup recovery resets stale persisted claims after a hub restart.
 func (s *Service) retryQueuedStart(ctx context.Context, p *TaskPlan, i int, pt PlanTask) {
 	pt.planID, pt.planIndex = p.ID, i
-	next := *pt.Queue
-	next.NextAt = time.Now().Add(admissionQueueMaxWait)
+	prev := *pt.Queue
+	next := prev
+	next.Claimed = true
+	s.setAdmissionDispatching(pt.TodoID, true)
 	if !s.replaceTaskQueue(ctx, pt, &next, queueDispatch) {
+		s.setAdmissionDispatching(pt.TodoID, false)
 		return
 	}
+	attempted := &atomic.Bool{}
 	pt.Queue = &next
+	pt.launchAttempted = attempted
 	s.logf("task %s: admission queue: retrying start on %s", pt.TodoID, pt.Machine)
 	// The same kind of start the gate refused: a first start that now fails past the gate is told as one (#8092).
-	s.startPlanTaskAsync(p.ID, p.Conversation, i, pt, pt.Queue != nil && pt.Queue.Retry, nil)
+	s.startPlanTaskAsync(p.ID, p.Conversation, i, pt, next.Retry, func() {
+		defer s.setAdmissionDispatching(pt.TodoID, false)
+		s.releaseOrphanedQueueClaim(pt, prev, attempted.Load())
+	})
+}
+
+// releaseOrphanedQueueClaim clears or unclaims pt's queue entry when runPlanTaskStart returned early without clearing
+// or re-parking it (such as a request gate appearing or a transient store error in queuePlanTodo before startTaskAgent
+// ran). It uses an exact compare-and-set against the claimed entry retryQueuedStart wrote, so normal success, failure
+// and re-refusal paths (which already cleared or replaced the entry) are no-ops. No-replay starts that already
+// attempted a node launch (or reached an unconfirmed no-replay outcome) are never unclaimed automatically.
+func (s *Service) releaseOrphanedQueueClaim(pt PlanTask, prev TaskQueue, launchAttempted bool) {
+	if pt.startWithoutReplay() && launchAttempted {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), taskFailTimeout)
+	defer cancel()
+	if todo, ok := s.todoNow(pt.TodoID); !ok || todo.DoneAt != nil || todo.Cancelled() ||
+		slices.ContainsFunc(todo.Agents, func(a TodoAgent) bool { return a.active() }) ||
+		s.planRequestGate(pt) != "" {
+		s.replaceTaskQueue(ctx, pt, nil, queueCAS)
+		return
+	}
+	released := prev
+	released.Claimed = false
+	released.NextAt = time.Now().UTC().Add(admissionQueueInterval)
+	s.replaceTaskQueue(ctx, pt, &released, queueCAS)
 }
 
 // clearAdmissionQueue drops a task's queue marker once a retry got past the gate: its agent started for good, or its

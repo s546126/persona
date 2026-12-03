@@ -49,7 +49,9 @@ type WorkspaceHierarchyLink struct {
 // WorkspaceHierarchy is the parent and immediate children of a task.
 type WorkspaceHierarchy struct {
 	WorkspaceHierarchyLink
-	Children []TaskID `json:"children"`
+	Children   []TaskID      `json:"children"`
+	Parent     *TaskSummary  `json:"parent,omitempty"`
+	ChildItems []TaskSummary `json:"child_items,omitempty"`
 }
 
 type WorkspaceSplitPriority string

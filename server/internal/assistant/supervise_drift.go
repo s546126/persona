@@ -712,7 +712,7 @@ func countCurrentStretchReviews(t Todo) int {
 
 func isNonCodeOrNoDiffPhase(t Todo, brief *TaskBrief) bool {
 	v := t.Supervision
-	if v != nil && v.AutoReview != nil && v.AutoReview.State == autoFailed && v.AutoReview.Error == whyNoChange {
+	if v != nil && v.AutoReview != nil && (v.AutoReview.State == autoSkipped || v.AutoReview.State == autoFailed && v.AutoReview.Error == whyNoChange) {
 		return true
 	}
 	if strings.EqualFold(strings.TrimSpace(t.StageKind), "code") {
@@ -729,7 +729,7 @@ func isNonCodeOrNoDiffPhase(t Todo, brief *TaskBrief) bool {
 	if strings.EqualFold(strings.TrimSpace(t.StageKind), "general") {
 		return true
 	}
-	if t.PRURL == "" && len(t.PRs) == 0 && (v == nil || v.AutoReview == nil || v.AutoReview.State == autoFailed) {
+	if t.PRURL == "" && len(t.PRs) == 0 && (v == nil || v.AutoReview == nil || v.AutoReview.State == autoFailed || v.AutoReview.State == autoSkipped) {
 		return true
 	}
 	return false

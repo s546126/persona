@@ -123,6 +123,7 @@
   "sandbox_blocked_count_other": "ブロック {count}",
   "sandbox_blocked_sentence": "{name}が{host}に接続しようとしましたが、申請したアドレスに含まれていないためブロックされました。",
   "sandbox_go_admin": "管理画面で許可",
+  "sandbox_admin_elsewhere": "管理画面は hub のあるコンピュータ、またはその管理設定で許可されたネットワークからのみ開けます。そこで管理画面を開き、「拡張機能 › {name} › ネットワークと分離」へ進んでください。",
   "tool_title": "コマンドラインプログラム",
   "configuration_title": "拡張機能の設定",
   "fields_title": "設定",

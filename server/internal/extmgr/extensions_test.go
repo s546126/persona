@@ -108,6 +108,10 @@ func TestMain(m *testing.M) {
 		serveRoutineForTest()
 		return
 	}
+	if os.Getenv("PERSONA_TEST_PLUGIN") == "inbox_scopes" {
+		serveInboxScopesForTest()
+		return
+	}
 	if os.Getenv("PERSONA_TEST_PLUGIN") == "modelchannel" {
 		serveModelChannelExtensionForTest()
 		return

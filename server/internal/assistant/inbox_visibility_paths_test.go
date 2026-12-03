@@ -37,10 +37,11 @@ func TestInboxVisibilityOriginStoreFailureFailsClosed(t *testing.T) {
 		c.Visibility = visibilityTestConfig()
 	})
 	h.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
+	waitFor(t, "the backfill's read of the to-dos", h.spaceBackfillScanIdle)
+	h.setStore(func() Store { return originErrorStore{h.st} })
 	h.origins.mu.Lock()
 	h.origins.loaded, h.origins.m = false, nil
 	h.origins.mu.Unlock()
-	h.setStore(func() Store { return originErrorStore{h.st} })
 	// No origin hint simulates an older node. An unreadable origin book must not make this an ordinary tool call.
 	res := h.mcpCallWithOrigin(t.Context(), "server", "s1", "lark_messages", json.RawMessage(`{"chat_id":"synthetic-allowed"}`), true, "")
 	if !res.IsError || len(ext.calls) != 0 {

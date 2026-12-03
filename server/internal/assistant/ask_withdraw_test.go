@@ -37,6 +37,13 @@ func TestAskUserWithdrawWaitingOwnCardDeliversReasonAndIsIdempotent(t *testing.T
 	if asked.ToolName != "ask_user" || asked.SessionID != "s1" || asked.MachineID != "mac" {
 		t.Fatalf("unexpected pending card: %+v", asked)
 	}
+	// Wait for tellCard to finish publishing the card to the hub and exit its post-tell held() check,
+	// otherwise withdrawing concurrently causes tellCard to emit a second EventFleetResolved by design.
+	waitFor(t, "ask_user card published to hub", func() bool {
+		return len(ft.toldOf(assistantwire.EventFleetInteraction)) == 1
+	})
+	ft.s.fleet.cardTell.Lock()
+	ft.s.fleet.cardTell.Unlock()
 
 	out, err := runAskWithdraw(ft.s, "mac", "s1", map[string]any{
 		"interaction_id": asked.ID,

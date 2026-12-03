@@ -41,8 +41,10 @@ import (
 //   - A start with no first message opens a session that waits for one: that message starts the thread, which goes on
 //     under the same session id (t3codebridge_waiting.go).
 //   - A new thread runs with the provider and model the bridge picks from the start's launcher and model and what T3
-//     Code offers, not only its project's default model, which a project may not have (t3codebridge_models.go), and
-//     with the thinking effort and permission mode the start picked, never in a broader mode (t3codebridge_modes.go).
+//     Code offers, not only T3 Code's default model, which may be unset (t3codebridge_models.go); with that default's
+//     options when it runs its provider and model, read from the server's settings file beside its state for the
+//     default for all projects; and with the thinking effort and permission mode the start picked, never in a broader
+//     mode (t3codebridge_modes.go).
 //   - A message with pictures goes through T3 Code's MCP attachment tools instead, sent with a full-access session the
 //     bridge signs in for that message and revokes after (t3codebridge_pictures.go).
 //
@@ -77,6 +79,7 @@ type t3codeServerState struct {
 	ServerVersion string `json:"serverVersion"`
 
 	mcpEndpoint string // the MCP endpoint built from the parsed, checked origin; set by t3codeServerOf
+	settings    string // the server's settings file, beside its state (t3codeAllProjectsDefault); set by t3codeServerOf
 }
 
 // t3codeHome is the T3 home: $T3CODE_HOME, else ~/.t3 (T3 Code's resolveBaseDir).
@@ -110,6 +113,7 @@ func t3codeServerOf(home string) (t3codeServerState, bool) {
 			continue
 		}
 		st.mcpEndpoint = endpoint
+		st.settings = filepath.Join(home, dir, "settings.json")
 		if !t3codeAlive(st.PID) {
 			continue
 		}
@@ -295,6 +299,7 @@ func (rh *RuntimeHost) runT3CodeBridge(ctx context.Context, st t3codeServerState
 		cancel()
 	}()
 	b := newT3CodeBridge(newT3CodeMCP(st.mcpEndpoint, sess.Token), bridgeEnd, rh.logger.Printf)
+	b.settings = st.settings
 	rh.setT3CodeStatus("")
 	ver := firstOf(st.ServerVersion, rh.version)
 	return b.run(ctx, ver)
@@ -364,6 +369,9 @@ type t3codeBridge struct {
 	peer *rpc.Peer
 	logf func(string, ...any)
 	wake chan struct{} // a refresh now (after a change Persona made)
+	// settings is the server's settings file, where T3 Code keeps its default model for all projects
+	// (t3codeAllProjectsDefault); "" when not known.
+	settings string
 
 	mu       sync.Mutex
 	threadOf map[string]string             // Persona session_id -> T3 thread id

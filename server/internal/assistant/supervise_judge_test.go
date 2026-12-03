@@ -160,15 +160,23 @@ func TestAcceptedTaskFollowUpIsNotStoppedShort(t *testing.T) {
 			t.Fatalf("%+v %v: told %s", j.c, j.err, k)
 		}
 	}
-	// The same stop of a task never reviewed is told (the guard is only for one closed by review).
-	open := reopened
-	sup := *open.Supervision
-	sup.State = ""
-	open.Supervision = &sup
-	s.superviseJudged(ctx, open, time.Now(), taskDoneCheck{Verdict: verdictNotDone, Reason: "还差一处"}, nil)
+	// The same stop of a task never reviewed is told (the guard is only for one closed by review). The judgment reads
+	// the task as it is now (#21624), so the ledger itself goes back to unreviewed for this, then to accepted again.
+	setReviewState := func(state string) {
+		t.Helper()
+		if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
+			v.State = state
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setReviewState("")
+	s.superviseJudged(ctx, todoNow(s, todo.ID), time.Now(), taskDoneCheck{Verdict: verdictNotDone, Reason: "还差一处"}, nil)
 	if k := stopSignals(s, todo.ID); k != sigIdle {
 		t.Fatalf("an open task's stop: %q", k)
 	}
+	setReviewState(reviewAccepted)
 	s.supervise.mu.Lock()
 	delete(s.supervise.pending, todo.ID+"|"+sigIdle)
 	s.supervise.mu.Unlock()

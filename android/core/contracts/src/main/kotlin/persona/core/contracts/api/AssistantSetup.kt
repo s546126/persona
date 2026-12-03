@@ -144,9 +144,17 @@ data class AssistantConfig(
      */
     @Serializable(with = StrictOptionalBooleanSerializer::class)
     @SerialName("agents_highlights") val agentsHighlights: Boolean? = null,
+    /**
+     * Background curation of durable knowledge points by topic (`kb_topics` on `GET` / `PUT /api/v1/assistant`,
+     * docs/assistant/knowledge.md "Topics"): on by default; null from an older hub that omits it.
+     */
+    @SerialName("kb_topics") val kbTopics: Boolean? = null,
 ) {
     /** Whether the main conversation folds its background rounds: on unless turned off, also on a hub that omits it. */
     val backgroundFolded: Boolean get() = mainBackgroundFolded ?: true
+
+    /** Whether background knowledge-point topic curation is enabled: on unless turned off, also when omitted. */
+    val topicsCurationEnabled: Boolean get() = kbTopics ?: true
 
     /** The automatic supervision mode in effect: the explicit mode, else the legacy switch as all / off, else null. */
     val effectiveSupervisionMode: AutoSupervisionMode?
@@ -245,6 +253,8 @@ data class AssistantConfigUpdate(
     @SerialName("agents_highlights") val agentsHighlights: Boolean? = null,
     /** Optimistic-lock expected current value for `agents_highlights`; serialized only when non-null. */
     @SerialName("expected_agents_highlights") val expectedAgentsHighlights: Boolean? = null,
+    /** Background knowledge-point topic curation (`kb_topics`); null leaves the setting unchanged. */
+    @SerialName("kb_topics") val kbTopics: Boolean? = null,
 ) {
     companion object {
         const val CLEAR_MAIN = "-"

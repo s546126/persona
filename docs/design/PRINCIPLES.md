@@ -35,12 +35,31 @@ Complex capabilities sit behind settings or an advanced entry and open on reques
 - New advanced options default to off and live in Settings or an advanced group, not on the main chat or Agents screens.
 - Detail opens on request: tool execution stays one summary line (super rule 2); expert terms and raw values (model IDs, ports, paths, hub, node, MCP) appear only in the advanced area that needs them, or come with a plain explanation (`DESIGN_SYSTEM.md` section 5).
 - A new look is an opt-in style or theme color; the default style stays pixel-identical.
-- Web Labs is for temporary trials of real features or new implementations alongside the stable path. Each trial keeps
-  the stable default and a lossless rollback, with a linked issue to graduate or remove it. Shipped module switches
-  belong in Settings › General. Put permanent per-browser and advanced preferences in their owning category and keep
-  irreversible changes, internal debug controls and placeholder demos out of Labs. See [Labs](../web/web.md#labs).
+- Temporary UI trials live in Web Labs and follow the 3-stage Labs lifecycle and preference placement rules in [Labs](../web/web.md#labs).
 
-**How to check**: with the feature off, before / after screenshots of the primary screens are identical; the PR names where the option lives and that it is off by default.
+### Reversible rollout for existing UI interaction changes
+
+This section is the single source of truth for deciding when a change to an existing UI interaction must ship behind a reversible switch (Labs or Settings) and when it must not add a toggle.
+
+**Must ship behind a reversible switch (Labs or Settings):**
+- Changes to core task workflows.
+- Changes to habitual send or keyboard/shortcut gestures.
+- Changes to primary navigation flows.
+- Replacing an existing page with a new interaction paradigm.
+
+**Explicit exemptions (do not add toggles for these):**
+- **Bugfixes restoring prior commitments**: fixes that restore documented or tested behavior; the PR cites the original spec, test, or acceptance criterion.
+- **Data-integrity, permission, or security fixes**: must apply unconditionally to every path, including both sides of any active switch.
+- **Minor visual refinements**: polish that preserves interaction flows (still bound by `AppStyle`, theme colors, and `docs/design/DESIGN_SYSTEM.md`).
+- **Constraints locked by super rules**: behavior mandated by `docs/SUPER_RULES.md` Rules 2–5.
+
+**Super rules govern both paths:** any reversible switch—both its stable path and its experimental or switched path—must obey `docs/SUPER_RULES.md` Rules 2–5:
+- **Rule 2**: chat tool execution stays collapsed into one summary line by default on every client.
+- **Rule 3**: never retain legacy home layout switchers or read/migrate saved old-layout preferences.
+- **Rule 4**: restrain accumulating options and engineering jargon in everyday-facing interfaces.
+- **Rule 5**: preserve recoverable drafts, immediate local feedback, and lossless send/delivery reconciliation.
+
+**How to check**: with the feature off, before / after screenshots of the primary screens are identical; the PR names where the option lives and that it is off by default, or cites the applicable exemption above.
 
 ## 3. User control
 

@@ -399,6 +399,8 @@
     <string name="designsystem_core_channels_unsupported">这台 hub 还不支持渠道，请先更新 hub</string>
     <string name="designsystem_core_channel_not_found">这台 hub 上没有这个渠道了</string>
     <string name="designsystem_core_interaction_gone">请求已在别处处理</string>
+    <string name="designsystem_core_codex_answer_unconfirmed">Codex 未确认收到回答。请先检查会话或终端。</string>
+    <string name="designsystem_core_codex_answer_gone">Agent 已结束或问题已关闭，回答未能送达。</string>
     <string name="designsystem_core_interaction_expired">这个请求已经过期，回答没有送到</string>
     <string name="designsystem_core_interaction_cancelled">电脑上已经撤回了这个请求，回答没有送到</string>
     <string name="designsystem_core_interaction_dismissed">这个请求已经交回电脑处理，回答没有送到</string>

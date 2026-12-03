@@ -33,7 +33,7 @@ struct ReplyTranslationSwitch<Shown: View, Original: View>: View {
     @ViewBuilder let original: () -> Original
 
     var body: some View {
-        if let entry = row.entry, entry.visible, entry.target == ReplyTranslations.target, entry.text == text {
+        if let entry = row.shown(for: text) {
             shown(entry).replyTranslationAttached(entry)
         } else {
             original()
@@ -140,16 +140,26 @@ extension MarkdownUI.Theme {
     /// Under a heading: a little heavier, as the heading is.
     @MainActor static var personaTranslationHeading: MarkdownUI.Theme { translationHeadingAtScale.value }
     @MainActor private static let translationHeadingAtScale = PerTextScale { makeTranslation(heading: true) }
+    /// In a table cell: a step smaller than the cell's words (`FittedTableCell`'s `ReplyMetrics.table`).
+    @MainActor static var personaTranslationCell: MarkdownUI.Theme { translationCellAtScale.value }
+    @MainActor private static let translationCellAtScale = PerTextScale {
+        makeTranslation(heading: false, size: ReplyMetrics.table * Theme.Reply.translationSize)
+    }
 
-    @MainActor private static func makeTranslation(heading: Bool) -> MarkdownUI.Theme {
+    /// size: em of the reply's words. It goes on the paragraph: this `Markdown`'s root sets its size in points after its
+    /// theme's text style (the size it finds there, scaled with the text size), so an em in `text`, or one set around
+    /// this view, was lost and the translation drew as large as the reply; given the reply's already scaled size, it was
+    /// scaled twice. Its text style starts from the reply's size unscaled, as `persona`'s does (#21598).
+    @MainActor private static func makeTranslation(heading: Bool, size: CGFloat = Theme.Reply.translationSize) -> MarkdownUI.Theme {
         persona
             .text {
-                FontSize(.em(Theme.Reply.translationSize))
+                FontSize(Theme.Level.body.size * Theme.Font.scale)
                 ForegroundColor(Theme.Reply.secondaryInk)
                 if heading { FontWeight(.medium) }
             }
             .paragraph { config in
                 config.label.runFonts().fixedSize(horizontal: false, vertical: true).relativeLineSpacing(.em(ReplyMetrics.lineSpacing))
+                    .markdownTextStyle { FontSize(.em(size)) } // around the line spacing too, which is in its em
             }
     }
 }
@@ -179,6 +189,8 @@ struct ReplyTranslationSlotView: View {
     let entry: ReplyTranslationEntry
     let id: String
     var heading = false
+    /// A table cell's (`personaTranslationCell`).
+    var cell = false
     /// A table cell's: its words' alignment.
     var alignment: HorizontalAlignment = .leading
 
@@ -190,7 +202,7 @@ struct ReplyTranslationSlotView: View {
             ReplyTranslationPlaceholder()
         } else {
             Markdown(state.text)
-                .markdownTheme(heading ? .personaTranslationHeading : .personaTranslation)
+                .markdownTheme(cell ? .personaTranslationCell : heading ? .personaTranslationHeading : .personaTranslation)
                 .markdownSoftBreakMode(.lineBreak)
                 .accessibilityIdentifier("chat.translation.slot")
         }

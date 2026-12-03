@@ -163,7 +163,7 @@ func TestAnOutsideClaudesQuestionIsACard(t *testing.T) {
 	}
 }
 
-func TestOutsideAnswerWithTrailingTextUsesNow(t *testing.T) {
+func TestOutsideAnswerRequiresExplicitInterruptWithoutHook(t *testing.T) {
 	n, f, home := herdrNode(t)
 	noPaneEnv(t)
 	shortPeerWait(t, 3*time.Second)
@@ -177,7 +177,15 @@ func TestOutsideAnswerWithTrailingTextUsesNow(t *testing.T) {
 	if len(cards) != 1 {
 		t.Fatalf("pending question cards = %d, want 1", len(cards))
 	}
-	if err := n.codexAnswer(context.Background(), sidA, cards[0].ID, proto.Resolution{Answers: map[string]string{"Which one?": "B"}}); err != nil {
+	resolution := proto.Resolution{Answers: map[string]string{"Which one?": "B"}}
+	if !cards[0].CanQueueAnswer || !cards[0].CanInterruptAnswer || cards[0].CanAnswerWorking {
+		t.Fatalf("unsafe fallback capabilities: %+v", cards[0])
+	}
+	if err := n.codexAnswerAtDelivery(t.Context(), sidA, cards[0].ID, cards[0].CreatedAt, resolution, true, true); refusalCode(err) != proto.CodexAnswerBusy || len(inbox.users()) != 0 {
+		t.Fatalf("an ordinary answer interrupted the question: %v", err)
+	}
+	resolution.Action = "interrupt_and_deliver"
+	if err := n.codexAnswerAtDelivery(t.Context(), sidA, cards[0].ID, cards[0].CreatedAt, resolution, true, true); err != nil {
 		t.Fatalf("answer returned error: %v", err)
 	}
 	priority, _ := inboxPriority(t, inbox, 0)

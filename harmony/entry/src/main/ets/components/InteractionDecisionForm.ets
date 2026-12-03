@@ -955,7 +955,7 @@ export struct InteractionDecisionForm {
 
   private approveTaskPlan(mode:string):void {
     if (!this.canRespond()) return;
-    Haptics.tap();
+    Haptics.impactMedium();
     this.selected='approve'; this.setText('mode',mode); this.submit('approve');
   }
 
@@ -1258,7 +1258,7 @@ export struct InteractionDecisionForm {
             if (event.type===TouchType.Down) this.pressedButton='allow';
             else if (event.type===TouchType.Up || event.type===TouchType.Cancel) { if (this.pressedButton==='allow') this.pressedButton=''; }
           })
-          .onClick(() => { Haptics.tap(); this.sendPermission('allow'); }).id('interaction.permission.allow')
+          .onClick(() => { Haptics.impactMedium(); this.sendPermission('allow'); }).id('interaction.permission.allow')
       }.width('100%')
       if (interactionSessionAllowance(this.request)) {
         Row() {
@@ -1269,7 +1269,7 @@ export struct InteractionDecisionForm {
             .lineHeight(Tokens.typeLineHeightVp('caption', this.headerEnvironment.fontScale, this.headerEnvironment.isCompactSlab)).fontColor(Colors.ink)
             .accessibilityRole(AccessibilityRoleType.BUTTON).enabled(this.permissionAllowed())
             .responseRegion({x:0,y:-6,width:'100%',height:'160%'})
-            .onClick(() => this.sendPermission('allow_session')).id('interaction.permission.allow_session')
+            .onClick(() => { Haptics.impactMedium(); this.sendPermission('allow_session'); }).id('interaction.permission.allow_session')
         }.width('100%').justifyContent(FlexAlign.Center)
         if (this.permissionScope()) Text(this.permissionScope())
           .fontSize(Tokens.typeSize('caption', this.headerEnvironment.isCompactSlab))

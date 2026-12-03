@@ -2,7 +2,9 @@
 the `/api/v1/translate/message` `stream` row), for the apps' Translate under a reply.
 
 MOCK_REPLY_TRANSLATE=1: Persona's conversation ends with an English reply (a heading, a paragraph with code and a link, a
-nested list, a quote, a table and a code block), and an Agents chat of its own on the MacBook has the same reply.
+nested list, a quote, a table and a code block), and an Agents chat of its own on the MacBook has the same reply. The
+replies carry `text_lang` as the hub sets it (#21695): another Agents chat ends with a Chinese reply ("zh"), which an app
+in Chinese offers Translate for only in its menus.
 POST /api/v1/translate/message answers as the assistant manager does: `{text, target, stream: true}` with the reply's
 blocks at once; `{id, after}` with what the "model" wrote since the cursor (a few characters every 40 ms after 300 ms),
 held until there is something or for 1.5 s; `{id, cancel: true}` stops it, and an unknown or stopped id is 404
@@ -23,6 +25,11 @@ HELP = ("MOCK_REPLY_TRANSLATE=1|stall|old  An English reply in Persona's convers
 
 SESSION = "a1f3c2d4-0000-4000-8000-000000020662"
 QUESTION = "How do I release this?"
+# A reply already in Chinese, with English terms in it (#21695): the hub marks it "zh".
+SESSION_ZH = "a1f3c2d4-0000-4000-8000-000000021695"
+QUESTION_ZH = "发布前还要做什么？"  # i18n-ignore: made-up chat content
+REPLY_ZH = ("发布前先在分支上跑一遍 `npm run build`，确认所有 test 都通过，再请一位 reviewer 看一下改动。\n\n"  # i18n-ignore: made-up chat content
+            "- 小改动只需要一位 reviewer。\n- 构建失败就推迟到下周四。\n\n做完我会把截图发给你。")  # i18n-ignore: made-up chat content
 
 # (kind, prefix, source, translation, cont): every prefix + source, then SUFFIX, give the reply back exactly.
 PARTS = [
@@ -150,10 +157,13 @@ def register(d):
     if not MODE:
         return
     hub = d.hub
-    hub.ITEMS[hub.ASK1] = hub.ITEMS[hub.ASK1] + [hub.it("user", "text", 2, text=QUESTION), hub.it("assistant", "text", 1, text=REPLY)]
-    hub.ITEMS[SESSION] = [hub.it("user", "text", 6, text=QUESTION), hub.it("assistant", "text", 5, text=REPLY)]
+    hub.ITEMS[hub.ASK1] = hub.ITEMS[hub.ASK1] + [hub.it("user", "text", 2, text=QUESTION), hub.it("assistant", "text", 1, text=REPLY, text_lang="en")]
+    hub.ITEMS[SESSION] = [hub.it("user", "text", 6, text=QUESTION), hub.it("assistant", "text", 5, text=REPLY, text_lang="en")]
     hub.SESSIONS.append(hub.sess("macbook", SESSION, "Release checklist", "/Users/me/code/weather", "done", "unread", "weather", 1,
                                  "reply-tr", 23, 5, "Ship on Thursday unless the build is red."))
+    hub.ITEMS[SESSION_ZH] = [hub.it("user", "text", 8, text=QUESTION_ZH), hub.it("assistant", "text", 7, text=REPLY_ZH, text_lang="zh")]
+    hub.SESSIONS.append(hub.sess("macbook", SESSION_ZH, "发布前检查", "/Users/me/code/weather", "done", "read", "weather", 1,  # i18n-ignore: made-up chat content
+                                 "reply-zh", 24, 7, "做完我会把截图发给你。"))  # i18n-ignore: made-up chat content
     d.route("POST", "/api/v1/translate/message", translate_message)
     d.route("GET", "/mock/reply_translate", lambda h, req: h.send_json(dict(_asked, running=len(_jobs))))
 

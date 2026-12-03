@@ -87,18 +87,23 @@ const idleScreen = `⏺ All tests pass.
 // none is given) until a send-now key is pressed (unless stuck), then the screen with nothing queued.
 type queueHost struct {
 	bareHost
-	mu       sync.Mutex
-	scrolled string
-	atEnd    bool
-	queued   string
-	sent     bool
-	stuck    bool
-	first    string
+	mu        sync.Mutex
+	scrolled  string
+	atEnd     bool
+	queued    string
+	sent      bool
+	stuck     bool
+	first     string
+	afterKeys func()
+	ansi      string
 }
 
-func (h *queueHost) Read(context.Context, host.PaneRef, host.ReadOpts) (string, error) {
+func (h *queueHost) Read(_ context.Context, _ host.PaneRef, opts host.ReadOpts) (string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if opts.ANSI && h.ansi != "" {
+		return h.ansi, nil
+	}
 	if h.first != "" {
 		return h.first, nil
 	}
@@ -124,7 +129,72 @@ func (h *queueHost) SendKeys(ctx context.Context, p host.PaneRef, keys ...string
 		}
 	}
 	h.mu.Unlock()
+	if h.afterKeys != nil {
+		h.afterKeys()
+	}
 	return h.bareHost.SendKeys(ctx, p, keys...)
+}
+
+func TestAutomaticClaudeSendNowOwnsOneMessageAndRequiresAbsorptionReceipt(t *testing.T) {
+	old := sendNowWait
+	sendNowWait = 350 * time.Millisecond
+	t.Cleanup(func() { sendNowWait = old })
+	for _, outcome := range []string{"confirmed", "other queued input", "unknown hint", "unsafe hint", "local draft", "wrong screen", "lost receipt", "wrong receipt", "old receipt"} {
+		t.Run(outcome, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "session.jsonl")
+			lines := []string{`{"type":"queue-operation","operation":"enqueue","content":"follow-up"}`}
+			if outcome == "other queued input" {
+				lines = append(lines, `{"type":"queue-operation","operation":"enqueue","content":"local user's draft"}`)
+			}
+			if outcome == "old receipt" {
+				lines = append(lines, `{"type":"queue-operation","operation":"remove","reason":"absorbed_mid_turn","content":"follow-up"}`, lines[0])
+			}
+			writeLines(t, path, lines)
+			ownScreen := strings.ReplaceAll(queuedScreenCtrlEnter, "Also say the word pineapple at the end.", "follow-up")
+			h := &queueHost{bareHost: bareHost{kind: host.Orca}, queued: ownScreen, ansi: strings.ReplaceAll(ownScreen, "❯ Press up to edit queued messages", "❯ \x1b[2mPress up to edit queued messages\x1b[22m")}
+			if outcome == "local draft" {
+				h.ansi = strings.ReplaceAll(h.ansi, "\x1b[2mPress up to edit queued messages\x1b[22m", "local draft")
+			}
+			if outcome == "wrong screen" {
+				h.ansi = strings.ReplaceAll(h.ansi, "follow-up", "another message")
+			}
+			if outcome == "unknown hint" {
+				h.first = queuedScreenNoHint
+				h.ansi = strings.ReplaceAll(h.ansi, "ctrl+enter to send now", "native action unavailable")
+			}
+			if outcome == "unsafe hint" {
+				h.ansi = strings.ReplaceAll(h.ansi, "ctrl+enter to send now", "ctrl+c to send now")
+			}
+			h.afterKeys = func() {
+				if outcome == "confirmed" {
+					appendLine(t, path, `{"type":"queue-operation","operation":"remove","reason":"absorbed_mid_turn","content":"follow-up"}`)
+				}
+				if outcome == "wrong receipt" {
+					appendLine(t, path, `{"type":"queue-operation","operation":"remove","reason":"absorbed_mid_turn","content":"another message"}`)
+				}
+			}
+			n := &Node{hosts: host.NewRegistry(h), agents: map[string]host.Agent{"s1": {Agent: "claude", PaneID: "orca:t1:l1"}}, paths: map[string]string{"s1": path}, metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}}
+			err := n.sendQueuedNowAt(t.Context(), "s1", "follow-up")
+			switch outcome {
+			case "confirmed":
+				if err != nil || len(h.keys) != 1 {
+					t.Fatalf("native delivery: %v keys=%v", err, h.keys)
+				}
+				_ = n.sendQueuedNowAt(t.Context(), "s1", "follow-up")
+				if len(h.keys) != 1 {
+					t.Fatal("duplicate native delivery")
+				}
+			case "other queued input", "unknown hint", "unsafe hint", "local draft", "wrong screen":
+				if err == nil || maybeDelivered(err) || len(h.keys) != 0 {
+					t.Fatalf("unsafe preflight: %v keys=%v", err, h.keys)
+				}
+			default:
+				if err == nil || !maybeDelivered(err) || len(h.keys) != 1 {
+					t.Fatalf("uncertain receipt: %v keys=%v", err, h.keys)
+				}
+			}
+		})
+	}
 }
 
 func codeOf(err error) string {

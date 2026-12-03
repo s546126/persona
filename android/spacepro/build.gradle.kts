@@ -2,6 +2,7 @@ plugins {
     id("persona.android.application")
     id("persona.spatial.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+    alias(libs.plugins.ksp)
 }
 
 val spaceProAppId = providers.gradleProperty("personaSpaceProApplicationId")
@@ -16,7 +17,9 @@ val spaceProVersionName = providers.gradleProperty("personaSpaceProVersionName")
 
 android {
     namespace = "persona.spacepro"
-    compileSdk = 35
+    // App Functions (androidx.appfunctions) needs the API 37 platform; minSdk and targetSdk stay 35
+    // so PICO OS behaviour changes are not opted in.
+    compileSdk = 37
 
     defaultConfig {
         applicationId = spaceProAppId
@@ -92,6 +95,8 @@ dependencies {
     implementation(libs.serialization.json)
     implementation(libs.okhttp)
     implementation(libs.zxing)
+    implementation(libs.androidx.appfunctions)
+    ksp(libs.androidx.appfunctions.compiler)
 
     implementation(platform(libs.pico.spatial.bom))
     implementation(libs.pico.spatial.core)
@@ -99,8 +104,6 @@ dependencies {
     implementation(libs.pico.spatial.ui.platform)
     implementation(libs.pico.spatial.ui.foundation)
     implementation(libs.pico.spatial.ui.design)
-    implementation(libs.pico.spatial.sense)
-    implementation(libs.pico.spatial.tracking)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

@@ -103,8 +103,9 @@ type todoViewBook struct {
 }
 
 type todoListedClass struct {
-	view todoClass
-	task [32]byte
+	view             todoClass
+	task             [32]byte // zero when the row has no Core list fingerprint
+	taskNextChangeAt time.Time
 }
 
 // clock is the views' now.
@@ -214,8 +215,9 @@ func (s *Service) todoViewsSeen(gen uint64, p todoProjection, ids map[string]boo
 		}
 		b.told[p.facts[i].ID] = c
 		listed := todoListedClass{view: c}
-		if p.tasksKernel {
-			listed.task = s.taskFingerprint(p, i)
+		if p.taskListErr == nil && p.tasks != nil && p.tasks[i].listed {
+			listed.task = taskFingerprint(p.tasks[i].summary)
+			listed.taskNextChangeAt = p.tasks[i].nextChangeAt
 		}
 		b.listed[p.facts[i].ID] = listed
 	}

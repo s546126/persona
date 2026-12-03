@@ -1,0 +1,17 @@
+{
+  "source_mail": "メール",
+  "source_lark": "Lark",
+  "source_github": "GitHub",
+  "source_subscription": "購読",
+  "from": "送信元: {sender}",
+  "create_watch": "{source} にウォッチルール「{title}」を作成します。",
+  "resume_watch": "{source} のウォッチルール「{title}」を再開します。",
+  "on_match_notify": "一致時: 直接通知を送ります（モデルは起動しません）。",
+  "on_match_wake": "一致時: 会話を起こして確認・対応します。",
+  "standing": "一時停止または削除するまで有効です。",
+  "one_shot": "1 回だけ通知し、その後自動でオフになります。",
+  "filter_senders": "送信元: {value}。",
+  "filter_keywords": "キーワード: {value}。",
+  "filter_mentions": "メンション: {value}。",
+  "declined": "ウォッチルールの変更を拒否しました。"
+}

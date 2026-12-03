@@ -40,7 +40,20 @@ type BrowserSecretFill struct {
 	Items  []BrowserSecretItem `json:"items"`
 }
 
-// BrowserSecretItem is one reference a browser call may fill, never its value.
+// ComputerSecretFill is computer.call's secrets, for run_steps only
+// (docs/extensions/secret-providers.md "Filling an app"): the one-time ticket the values were staged under, the app
+// the user approved (its bundle id: the batch's app must be it, and every step stays in it), and the references in
+// the order their values were staged. A node without nodeproto.ComputerSecretFill does not know it.
+type ComputerSecretFill struct {
+	Ticket string              `json:"ticket"`
+	App    AppBundleID         `json:"app"`
+	Items  []BrowserSecretItem `json:"items"`
+}
+
+// AppBundleID is a Mac app's bundle identifier (com.example.app), as Cua Driver lists it.
+type AppBundleID string
+
+// BrowserSecretItem is one reference a browser or computer call may fill, never its value.
 type BrowserSecretItem struct {
 	Ref  string     `json:"ref"`
 	Kind SecretKind `json:"kind"`

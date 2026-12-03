@@ -176,6 +176,9 @@
     <string name="chat_screen_chat_instead">改在对话里说</string>
     <string name="chat_request_read_only">已处理或已撤回，仅查看历史</string>
     <string name="chat_request_uncertain">请先核对请求或到终端查看</string>
+    <string name="chat_answer_queued">回答已排队，待 Agent 空闲时送达。</string>
+    <string name="chat_answer_draft">终端里有草稿。请在终端发送或清空草稿，再提交回答。</string>
+    <string name="chat_answer_dialog">终端正在等待选择。请在终端处理后，再提交回答。</string>
     <string name="chat_request_busy">正在回传你的选择…</string>
     <string name="chat_request_waiting">等待你的选择</string>
     <string name="chat_permission_hide_input">收起完整参数</string>

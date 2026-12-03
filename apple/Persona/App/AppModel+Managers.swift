@@ -63,6 +63,7 @@ extension AppModel {
                 followScope()
                 #if os(iOS)
                 refreshStarred(force: false)
+                refreshAssistantNotifications(force: false)
                 #endif
             }
             return
@@ -106,6 +107,7 @@ extension AppModel {
             relistAssistant()
             #if os(iOS)
             refreshStarred(force: false)
+            refreshAssistantNotifications(force: false)
             #endif
         }
     }

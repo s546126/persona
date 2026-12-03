@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -142,10 +143,102 @@ func (s *Service) startLauncher(ctx context.Context, launcher string) string {
 	return "claude"
 }
 
+const transientHealthRetry = 5 * time.Minute
+const maxTransientHealthRetries = 3
+
+type transientHealthMiss struct {
+	Count int       `json:"count"`
+	At    time.Time `json:"at"`
+}
+
+func transientHealthKind(kind string) bool {
+	return kind == errKindOther || kind == errKindTimeout
+}
+
+// transientRetryAt uses the persisted streak and latest evidence time. A blocked transient fault can still recover
+// here, including when a repair agent is unavailable. A repair already in progress has its own recheck.
+func (r LauncherHealth) transientRetryAt(now time.Time, interval time.Duration) time.Time {
+	if interval <= 0 || r.Fails < 1 || r.Fails > maxTransientHealthRetries || now.Sub(r.CheckedAt) >= healthStale ||
+		(r.State != healthFailing && r.State != healthBlocked) || !transientHealthKind(r.Kind) {
+		return time.Time{}
+	}
+	miss := r.transientMisses[r.Launcher]
+	failures := r.Fails + max(0, min(miss.Count, maxTransientHealthRetries))
+	if failures > maxTransientHealthRetries {
+		return time.Time{}
+	}
+	lastAttempt := r.CheckedAt
+	if miss.Count > 0 && miss.At.After(lastAttempt) {
+		lastAttempt = miss.At
+	}
+	return lastAttempt.Add(min(interval, transientHealthRetry<<(failures-1)))
+}
+
+func (r LauncherHealth) quotaResetRetryAt() time.Time {
+	if reset, ok := r.limitReset(); ok && !r.agyQuota() {
+		at := reset.Add(limitContinueAfter)
+		if r.CheckedAt.Before(at) {
+			return at
+		}
+	}
+	return time.Time{}
+}
+
+// probeRecords yields the same endpoint views that checkMachine uses, since a channel's aggregate may describe a
+// different endpoint from the one that needs a retry.
+func (r LauncherHealth) probeRecords(yield func(LauncherHealth) bool) {
+	if len(r.Endpoints) == 0 {
+		yield(r)
+		return
+	}
+	for _, ep := range r.Endpoints {
+		if !yield(r.withEndpoint(ep, "")) {
+			return
+		}
+	}
+}
+
+func (r LauncherHealth) automaticRecoveryDue(now time.Time, interval time.Duration) bool {
+	for probe := range r.probeRecords {
+		if probe.Kind == errKindUsageLimit && probe.State != healthOK {
+			return true // the machine check applies the quota cadence and model cooldowns
+		}
+		if retryDue(now, probe.transientRetryAt(now, interval)) {
+			return true
+		}
+	}
+	return false
+}
+
+func retryDue(now, at time.Time) bool {
+	return !at.IsZero() && !now.Before(at)
+}
+
+func (s *Service) recordTransientHealthMiss(ctx context.Context, machine, launcher string, observed LauncherHealth) {
+	target := s.resolveHealthTarget(ctx, machine, launcher)
+	b := &s.health
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r, _ := b.recordFor(machine, launcher, target)
+	if r == nil || r.rev != observed.rev {
+		return // a success or a different failure arrived while the probe was in flight
+	}
+	misses := maps.Clone(r.transientMisses)
+	if misses == nil {
+		misses = make(map[string]transientHealthMiss)
+	}
+	miss := misses[observed.Launcher]
+	misses[observed.Launcher] = transientHealthMiss{Count: miss.Count + 1, At: time.Now()}
+	r.transientMisses = misses
+	s.healthSaveLocked(ctx)
+	b.wakeForRecovery()
+}
+
 // healthRound is one look at the machines: the launchers due on each reachable one are checked (each machine's one
 // after another, the machines side by side), then repaired; the repair agents at work are followed. wait: return
-// when it is all done (tests, a forced check), else it goes on in the background.
-func (s *Service) healthRound(ctx context.Context, wait bool) {
+// when it is all done (tests, a forced check), else it goes on in the background. The loop uses the same interval
+// to schedule the next wake.
+func (s *Service) healthRound(ctx context.Context, wait bool) time.Duration {
 	cfg := s.healthConfig(ctx)
 	devices := s.devices(ctx)
 	b := &s.health
@@ -158,18 +251,20 @@ func (s *Service) healthRound(ctx context.Context, wait bool) {
 		cameOnline := d.Reachable && !b.online[d.ID]
 		b.online[d.ID] = d.Reachable
 		busy := b.checking[d.ID]
-		recoverQuota := false
-		for _, r := range b.recs {
-			if r.Machine == d.ID && r.Kind == errKindUsageLimit && r.State != healthOK {
-				recoverQuota = true
-				break
+		check := d.Reachable && !busy && cfg.on
+		if d.Reachable && !busy && !cfg.on {
+			for _, r := range b.recs {
+				if r.Machine == d.ID && r.automaticRecoveryDue(round, cfg.interval) {
+					check = true
+					break
+				}
 			}
 		}
-		if d.Reachable && (cfg.on || recoverQuota) && !busy {
+		if check {
 			b.checking[d.ID] = true
 		}
 		b.mu.Unlock()
-		if !d.Reachable || (!cfg.on && !recoverQuota) || busy {
+		if !check {
 			continue
 		}
 		wg.Add(1)
@@ -199,6 +294,7 @@ func (s *Service) healthRound(ctx context.Context, wait bool) {
 		wg.Wait()
 	}
 	s.followRepairs(ctx, cfg)
+	return cfg.interval
 }
 
 // installedRuntimesOn returns the runtimes discovered on machine d from non-managed launchers and d.ClaudeVersion.
@@ -234,6 +330,15 @@ func (s *Service) checkMachine(ctx context.Context, d Device, cfg healthConfig, 
 	if asked && !slices.Contains(names, only) {
 		names = append(names, only)
 	}
+	eligible := names
+	if only == "" && cfg.interval > 0 {
+		// A runtime outside the usual scans gets only its due recovery probes, without entering automatic repair.
+		for _, name := range runtimes {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
 	// A record goes with its launcher: one the machine no longer lists, not one this run merely does not check (a
 	// runtime's launcher nobody runs on keeps the record a failed start left, #14534).
 	listed := slices.Clone(names)
@@ -264,7 +369,7 @@ func (s *Service) checkMachine(ctx context.Context, d Device, cfg healthConfig, 
 	}
 	b.mu.Unlock()
 	var out []LauncherHealth
-	for _, name := range names {
+	for i, name := range names {
 		if ctx.Err() != nil {
 			break
 		}
@@ -278,35 +383,38 @@ func (s *Service) checkMachine(ctx context.Context, d Device, cfg healthConfig, 
 			}
 		}
 		r, ok := s.launcherHealth(ctx, d.ID, name)
+		now := time.Now()
 		recoverQuota := ok && r.Kind == errKindUsageLimit && r.State != healthOK
-		if !cfg.on && cfg.interval > 0 && !recoverQuota {
-			continue // Off still means no general scans; only existing subscription failures are recovered.
+		retryAt := r.transientRetryAt(now, cfg.interval)
+		recoverTransient := retryDue(now, retryAt)
+		if (i >= len(eligible) || !cfg.on && cfg.interval > 0) && !recoverQuota && !recoverTransient {
+			continue // Recovery-only checks need a current quota fault or a due transient retry.
 		}
 		if whileFailing[name] && !(ok && r.unusableForDispatch()) && !recoverQuota && !(asked && name == only) {
 			continue // a runtime's launcher that works, or was never seen failing here: nothing to recheck (#10369)
 		}
 		if only == "" && recoverQuota && r.agyQuota() {
-			if _, due := r.agyQuotaProbe(time.Now()); !due {
+			if _, due := r.agyQuotaProbe(now); !due {
 				continue
 			}
 		} else if only == "" {
-			since := time.Since(r.CheckedAt)
+			since := now.Sub(r.CheckedAt)
 			interval := cfg.interval
 			if recoverQuota && interval > healthQuotaRecheck {
 				interval = healthQuotaRecheck
 			}
-			resetDue := false
-			if reset, limited := r.limitReset(); limited {
-				due := reset.Add(limitContinueAfter)
-				resetDue = !time.Now().Before(due) && r.CheckedAt.Before(due)
-			}
 			// A reset is an estimate, not proof that the account is still exhausted. Recheck known
 			// failures periodically before it; the first round after it is due regardless of interval.
-			if ok && r.State == healthNotLoggedIn {
+			switch {
+			case !retryAt.IsZero():
+				if !recoverTransient && !(cameOnline && since >= healthOnlineRecheck) {
+					continue
+				}
+			case ok && r.State == healthNotLoggedIn:
 				if since < healthNotLoggedInRecheck {
 					continue
 				}
-			} else if ok && since < interval && !resetDue && !(cameOnline && since >= healthOnlineRecheck) {
+			case ok && since < interval && !retryDue(now, r.quotaResetRetryAt()) && !(cameOnline && since >= healthOnlineRecheck):
 				continue
 			}
 			if ok && r.Kind == errKindNotInTerminal && r.failing() {
@@ -315,9 +423,11 @@ func (s *Service) checkMachine(ctx context.Context, d Device, cfg healthConfig, 
 		}
 		if res, ok := s.probeLauncherWithRetry(ctx, d.ID, name); ok {
 			out = append(out, s.recordHealth(ctx, d.ID, name, res))
+		} else if only == "" && recoverTransient && ctx.Err() == nil {
+			s.recordTransientHealthMiss(ctx, d.ID, name, r)
 		}
 	}
-	return out, names
+	return out, eligible
 }
 
 // checkMachineChannel runs an on-demand health check for one channel (or all channels when channel is "") on machine d,

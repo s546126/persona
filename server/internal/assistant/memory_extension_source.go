@@ -420,7 +420,7 @@ func (s *Service) recallExtensionMemory(ctx context.Context, session, tag, proje
 	if len(terms) == 0 && normProject == "" {
 		var out []recalledMemory
 		for _, e := range mostImportantWithin(a.Entries, memoryRecallMax) {
-			out = append(out, recalledMemory{ID: e.ID, Text: e.Text})
+			out = append(out, recalledMemory{ID: string(e.ID), Text: e.Text})
 		}
 		return out
 	}
@@ -438,7 +438,7 @@ func (s *Service) recallExtensionMemory(ctx context.Context, session, tag, proje
 	}
 	var candidates []scored
 	for idx, e := range a.Entries {
-		orig := byID[e.ID]
+		orig := byID[string(e.ID)]
 		matchesProject := false
 		if normProject != "" {
 			hasProjectScope, matchedProj := projectScopeMatch(orig.Tags, normProject)
@@ -502,7 +502,7 @@ func (s *Service) recallExtensionMemory(ctx context.Context, session, tag, proje
 			continue
 		}
 		left -= len(c.entry.Text)
-		out = append(out, recalledMemory{ID: c.entry.ID, Text: c.entry.Text})
+		out = append(out, recalledMemory{ID: string(c.entry.ID), Text: c.entry.Text})
 		if left == 0 {
 			break
 		}

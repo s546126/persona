@@ -148,7 +148,7 @@ func (s *Service) nonSensitiveExtensionEntries(ctx context.Context, session stri
 	var out []memoryExtensionEntry
 	for _, e := range b.Entries {
 		ae := proto.AssistantEntry{
-			ID:          memoryExtensionIDPrefix + e.ID,
+			ID:          proto.AssistantEntryID(memoryExtensionIDPrefix + e.ID),
 			Text:        e.Text,
 			OriginSpace: e.OriginSpace,
 			Category:    e.Categories,
@@ -184,7 +184,7 @@ func (s *Service) standingMemoryIDsAndTexts(ctx context.Context, session string,
 	}
 	a := s.assembleExtension(ctx, s.assembleForConversation(ctx, session, assembleStanding), standing)
 	for _, e := range a.Entries {
-		ids[e.ID] = true
+		ids[string(e.ID)] = true
 		if norm := normalizeMemoryLine(e.Text); norm != "" {
 			texts[norm] = true
 		}

@@ -12,6 +12,8 @@ vi.hoisted(() => {
 import { t } from "../i18n";
 import { resetDirectionNames } from "../lib/direction-names";
 import { resetDirectionTree, type DirectionTree } from "../lib/direction-tree";
+import { SIDEBAR_KEEP_PLACE_KEY } from "../lib/labs-sidebar-keep-place";
+import { holdSidebarScroll, sidebarScrollHeld } from "../lib/sidebar-api";
 import { refresh, reset } from "../lib/store";
 import type { Session } from "../lib/types";
 import { Sidebar } from "./Sidebar";
@@ -166,5 +168,34 @@ describe("the 常驻 rows' disclosure", () => {
     expect(host.querySelector("[data-direction]")).toBeNull();
     expect(host.textContent).not.toContain("书记官");
     expect(taskLinks()).toEqual([]);
+  });
+});
+
+describe("opening an Agent under a to-do (#21604)", () => {
+  beforeEach(() => {
+    // Expire any scroll hold on this row from a previous test.
+    holdSidebarScroll("s:mac/s1", 0);
+  });
+
+  const openIcon = async () => {
+    await renderSidebar();
+    act(() => disclosure("lead-a").click());
+    await flush();
+    act(() => direction("lead-a")!.querySelector<HTMLButtonElement>(`button[aria-label="${t("sidebar.task_agents", { name: "Pick the icon" })}"]`)!.click());
+    await flush();
+    const row = direction("lead-a")!.querySelector<HTMLAnchorElement>('a[href="/s/mac/s1"]');
+    expect(row).not.toBeNull();
+    act(() => row!.click());
+  };
+
+  it("keeps the sidebar's scroll where it is when the lab is on", async () => {
+    localStorage.setItem(SIDEBAR_KEEP_PLACE_KEY, "1");
+    await openIcon();
+    expect(sidebarScrollHeld("s:mac/s1")).toBe(true);
+  });
+
+  it("changes nothing when the lab is off (the default)", async () => {
+    await openIcon();
+    expect(sidebarScrollHeld("s:mac/s1")).toBe(false);
   });
 });

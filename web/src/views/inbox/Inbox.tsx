@@ -24,6 +24,8 @@ import { lazyDialog } from "../LazyOverlay";
 import { HandOffToasts } from "./InboxHandOff";
 import { InboxShortcutsHost, openInboxShortcuts } from "./InboxShortcuts";
 import { inboxKey } from "../../lib/inbox-keys";
+import { reloadScoped, useInboxScopePolling } from "../../lib/inbox-scopes";
+import { ScopeMenu, useScopeSessionPick } from "./InboxScopes";
 
 const BackgroundActivity = lazyDialog(() => import("../chat/BackgroundActivity").then((m) => m.default));
 
@@ -49,6 +51,12 @@ export function Inbox({ id, manager, onToggleSidebar }: { id?: string; manager?:
   // a new mail is the current assistant's (docs/assistant/managers.md "Clients"): its own mail accounts, sent through it
   const scope = useScope();
   const composer = scope.several ? otherManager(scope.id) : undefined;
+  // Inbox scopes (#21259, lib/inbox-scopes.ts): the current assistant's, read here rather than in the list, which is drawn
+  // anew with each returned history entry; `/inbox?session=` picks the one that stands for that Agent session, under the
+  // manager the roster settles on
+  const scopeManager = scope.several ? scope.id : "";
+  useInboxScopePolling(scopeManager);
+  useScopeSessionPick(!id, scopeManager);
   const { mailbox } = useMailbox();
   const accounts = useMailAccounts({ manager: composer });
   const [composing, setComposing] = useState(false);
@@ -132,7 +140,12 @@ export function Inbox({ id, manager, onToggleSidebar }: { id?: string; manager?:
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
         <IconButton icon="sidebar" label={t("inbox-inbox.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
         {id && <IconButton icon="chevronLeft" label={t("inbox-inbox.back_to_inbox")} onClick={backToInboxList} className="@3xl:hidden" />}
-        <h1 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-ink">{t("inbox-inbox.title")}</h1>
+        {/* the title, then what the list shows when an extension offers scopes (the list's: not over an opened item that
+            has the list's place) */}
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <h1 className="min-w-0 shrink-0 truncate text-[14px] font-semibold text-ink">{t("inbox-inbox.title")}</h1>
+          <ScopeMenu className={cx(id && "@max-3xl:hidden")} />
+        </div>
         {loading && loaded && <Spinner />}
         {/* the list's: not over an opened item that has the list's place */}
         <Button ref={selectButton} tone="quiet" onClick={() => setPicked(picking ? null : new Set())} className={cx(!picking && id && "@max-3xl:hidden")}>
@@ -142,7 +155,10 @@ export function Inbox({ id, manager, onToggleSidebar }: { id?: string; manager?:
           <>
             {main && <IconButton icon="list" label={t("chat-chatview.background_activity")} onClick={() => setActivityOpen(true)} />}
             {mailbox && <IconButton icon="compose" label={accounts.length ? t("inbox-inbox.compose") : t("inbox-inbox.compose_no_account")} onClick={() => setComposing(true)} disabled={!accounts.length} />}
-            <IconButton icon="retry" label={t("inbox-inbox.refresh")} onClick={() => void refreshInbox()} disabled={loading} />
+            <IconButton icon="retry" label={t("inbox-inbox.refresh")} onClick={() => {
+              void refreshInbox();
+              void reloadScoped(); // the scope picked, if any: its rows too
+            }} disabled={loading} />
           </>
         )}
       </header>

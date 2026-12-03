@@ -4,19 +4,61 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+var testTimerServices struct {
+	mu sync.Mutex
+	m  map[testing.TB][]*Service
+}
+
+// trackTestTimers records a Service whose background timers read package-level relay timing globals so
+// presenceTimes/ownerTurnTimes cleanups drain those timers before restoring globals even if registered later.
+func trackTestTimers(t testing.TB, s *Service) {
+	testTimerServices.mu.Lock()
+	if testTimerServices.m == nil {
+		testTimerServices.m = map[testing.TB][]*Service{}
+	}
+	testTimerServices.m[t] = append(testTimerServices.m[t], s)
+	testTimerServices.mu.Unlock()
+	t.Cleanup(func() {
+		testTimerServices.mu.Lock()
+		list := slices.DeleteFunc(testTimerServices.m[t], func(cur *Service) bool { return cur == s })
+		if len(list) == 0 {
+			delete(testTimerServices.m, t)
+		} else {
+			testTimerServices.m[t] = list
+		}
+		testTimerServices.mu.Unlock()
+	})
+}
+
+func stopTrackedTimers(t testing.TB) {
+	testTimerServices.mu.Lock()
+	services := slices.Clone(testTimerServices.m[t])
+	testTimerServices.mu.Unlock()
+	for _, s := range services {
+		s.stopSuperviseTimers()
+		s.stopQuietTimers()
+		waitAnsweredCardHooks(t, s)
+	}
+}
+
 // presenceTimes sets how long the owner counts as present and the longest a decision waits, for a test.
 func presenceTimes(t testing.TB, present, decision time.Duration) {
 	t.Helper()
 	oldPresent, oldDecision := ownerPresentFor, relayDecisionMax
 	ownerPresentFor, relayDecisionMax = present, decision
-	t.Cleanup(func() { ownerPresentFor, relayDecisionMax = oldPresent, oldDecision })
+	t.Cleanup(func() {
+		stopTrackedTimers(t)
+		ownerPresentFor, relayDecisionMax = oldPresent, oldDecision
+	})
 }
 
 // ownerTurnTimes sets the owner-turn gate's safety limits for a test (#6394).
@@ -24,7 +66,10 @@ func ownerTurnTimes(t *testing.T, startWait, max time.Duration) {
 	t.Helper()
 	oldStart, oldMax := ownerTurnStartWait, ownerTurnMax
 	ownerTurnStartWait, ownerTurnMax = startWait, max
-	t.Cleanup(func() { ownerTurnStartWait, ownerTurnMax = oldStart, oldMax })
+	t.Cleanup(func() {
+		stopTrackedTimers(t)
+		ownerTurnStartWait, ownerTurnMax = oldStart, oldMax
+	})
 }
 
 // stopHolds stops the timers a test's held queues left.

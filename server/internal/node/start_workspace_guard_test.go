@@ -1,12 +1,14 @@
 package node
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -202,6 +204,30 @@ func TestBackendWorkspacePreservesAgyRefusalAndReconcilesLateRuntimeSession(t *t
 		t.Fatalf("delivered:none refusal left launch receipt behind: %+v", insp.Launch)
 	}
 
+	// A cancellation can cross the runtime's authoritative refusal on the wire.
+	// Once the runtime acknowledges it never created a session, the next
+	// launcher must be able to use the workspace.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rt.mu.Lock()
+	rt.answerCtx = func(callCtx context.Context, method string, params json.RawMessage) (any, error) {
+		if method != "session.start" {
+			return map[string]any{"ok": true}, nil
+		}
+		cancel()
+		select {
+		case <-callCtx.Done():
+			return nil, refusal("cancelled", "cancelled before session creation", nil)
+		case <-time.After(3 * time.Second):
+			return nil, errors.New("runtime did not receive cancellation")
+		}
+	}
+	rt.mu.Unlock()
+	_, _ = requestCtx(t, ctx, n, devicewire.MethodStartBackendSession, params)
+	if insp := workspaceCall(t, n, "inspect", req); insp.Launch != nil {
+		t.Fatalf("acknowledged pre-creation cancellation kept the workspace locked: %+v", insp.Launch)
+	}
+
 	// Simulate an unconfirmed agy launch receipt (no ExpectedSessionID) followed
 	// by the runtime reporting the late session in root.
 	receiptPath := filepath.Join(n.dir, "task-workspaces", taskworkspace.Hash(req.WorkspaceID), "receipt.json")
@@ -234,6 +260,10 @@ func TestBackendWorkspacePreservesAgyRefusalAndReconcilesLateRuntimeSession(t *t
 		_, active := n.liveSessionInWorkspace(root)
 		return active
 	})
+	// The hub inspects the receipt before it can retry or release the launch.
+	if got := workspaceCall(t, n, "inspect", req); got.Launch == nil || got.Launch.SessionID != "agy-late-backend-1" {
+		t.Fatalf("inspect did not reconcile the late session: %+v", got.Launch)
+	}
 	out, err := request(t, n, devicewire.MethodStartBackendSession, params)
 	if err != nil {
 		t.Fatalf("reconcile retry failed: %v", err)

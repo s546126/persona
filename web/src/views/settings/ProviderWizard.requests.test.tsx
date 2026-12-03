@@ -13,6 +13,16 @@ import { resetReadiness } from "../../lib/readiness";
 import { getState } from "../../lib/store";
 import { ProviderWizard } from "./ProviderWizard";
 
+// #20877 gated the Connect step's automatic check on the Claude API risk
+// preview's readiness (a /launchers/api-risk round trip). These timing tests
+// exercise the URL/key typing state machine, not the risk warning, so give the
+// hook its ready/no-warning state synchronously (the component still renders
+// the real ProviderWizard and its real auto-check timers).
+vi.mock("./ClaudeAPIWarning", () => ({
+  useClaudeAPIWarning: () => ({ warning: "", ready: true, loaded: true }),
+  ClaudeAPIWarning: () => null,
+}));
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Editor = ProviderView | "new" | null;

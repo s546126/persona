@@ -86,6 +86,8 @@ func bindingError(err error) error {
 			return ErrBindingExists
 		case "assistant_external_binding_todo":
 			return db.ErrTodoNotFound
+		case "assistant_external_binding_watch":
+			return ErrWatchNotFound
 		}
 	}
 	return err

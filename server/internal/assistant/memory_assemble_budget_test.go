@@ -18,7 +18,7 @@ import (
 func budgetEntries(prefix string, n, size int) []proto.AssistantEntry {
 	var out []proto.AssistantEntry
 	for i := range n {
-		out = append(out, proto.AssistantEntry{ID: prefix + strconv.Itoa(i), Text: "qa alpha beta " + strings.Repeat("q", size-len("qa alpha beta "))})
+		out = append(out, proto.AssistantEntry{ID: proto.AssistantEntryID(prefix + strconv.Itoa(i)), Text: "qa alpha beta " + strings.Repeat("q", size-len("qa alpha beta "))})
 	}
 	return out
 }
@@ -57,7 +57,7 @@ func TestMemoryStandingBudgetsApart(t *testing.T) {
 	// An extension entry from elsewhere (personal, general) spends the same extension budget, not the ledger's
 	// personal one.
 	elsewhere := func(e proto.AssistantEntry) infoUse {
-		if strings.HasPrefix(e.ID, memoryExtensionIDPrefix) {
+		if strings.HasPrefix(string(e.ID), memoryExtensionIDPrefix) {
 			return infoUse{Known: true, SourceTrack: "qa-plain"}
 		}
 		return infoUse{Known: true}
@@ -76,11 +76,11 @@ func TestMemoryStandingBudgetsApart(t *testing.T) {
 // Past the extension's budget the existing rule holds: the most important (newest) first, an entry that does not fit
 // is left out and a smaller, older one that still fits goes.
 func TestMemoryExtensionStandingOverBudget(t *testing.T) {
-	small := proto.AssistantEntry{ID: memoryExtensionIDPrefix + "qa-small", Text: strings.Repeat("s", 90)}
+	small := proto.AssistantEntry{ID: proto.AssistantEntryID(memoryExtensionIDPrefix + "qa-small"), Text: strings.Repeat("s", 90)}
 	entries := append([]proto.AssistantEntry{small}, budgetEntries(memoryExtensionIDPrefix+"qa-", 10, 500)...)
 	a := assembleEntries(entries, standingMain, knownGeneral)
 	// Newest first: qa-9 … qa-2 take 4000 bytes, qa-1 and qa-0 do not fit the 96 left, qa-small does.
-	want := append([]string{small.ID}, budgetIDs(memoryExtensionIDPrefix+"qa-", 2, 10)...)
+	want := append([]string{string(small.ID)}, budgetIDs(memoryExtensionIDPrefix+"qa-", 2, 10)...)
 	if got := entryIDList(a.Entries); !slices.Equal(got, want) {
 		t.Errorf("over the default budget = %v, want %v", got, want)
 	}
@@ -173,7 +173,7 @@ func TestMemoryExtensionStandingDefaultEndToEnd(t *testing.T) {
 			t.Errorf("standing = %v, missing %s", got, e.ID)
 		}
 	}
-	if !slices.Contains(got, entryQAPlain.ID) || !slices.Contains(got, entryQAMain.ID) {
+	if !slices.Contains(got, string(entryQAPlain.ID)) || !slices.Contains(got, string(entryQAMain.ID)) {
 		t.Errorf("standing = %v, missing the ledger's entries", got)
 	}
 	// The snapshot's section carries them all as well (assembleExtension).

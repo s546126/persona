@@ -622,6 +622,7 @@
     <string name="agents_todos_section_awaiting_review">Delivered · awaiting review</string>
     <string name="agents_todos_section_pr">PR to merge</string>
     <string name="agents_todos_section_other">Other open</string>
+    <string name="agents_todos_section_check">Check and close</string>
     <string name="agents_todos_section_shelved">Shelved</string>
     <string name="agents_todos_filter_button">Filter and sort</string>
     <string name="agents_todos_filter_show">Show</string>
@@ -651,7 +652,8 @@
     </plurals>
     <string name="agents_todo_restore">Restore</string>
     <string name="agents_todo_seen">Got it</string>
-    <string name="agents_todo_seen_moved">Moved to Done</string>
+    <string name="agents_todo_seen_moved">Moved to Check and close</string>
+    <string name="agents_todo_seen_acknowledged">Marked as seen</string>
     <string name="agents_todo_seen_moved_open">Moved to Other open</string>
     <string name="agents_todo_seen_undo">Undo</string>
     <string name="agents_todo_seen_failed">Something went wrong: %1$s</string>

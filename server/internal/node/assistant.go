@@ -162,6 +162,11 @@ type assistantProc struct {
 
 	compactLang     i18n.Lang
 	compactCanceled bool // Claude reported a local cancellation before the command's result
+	// compactionStartedAt is the StartedAt generation of the compaction this process is running (stamped from the
+	// session record when compactAssistantProc/compactIdle start it). The stream completion readers clear the
+	// compaction flags before they finalize the Running record, so sweepCompactions uses this generation to tell
+	// that completion window apart from a replacement process that never ran the compaction (#21590 review P2).
+	compactionStartedAt time.Time
 
 	// release: the main conversation's release policy as the reaper last read it from its record (assistant_reap.go).
 	release           assistantRelease
@@ -1256,7 +1261,13 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		originChanged := assistantOriginToolPolicy(p.origin) != assistantOriginToolPolicy(origin) ||
 			assistantOriginToolPolicy(p.model.Origin) != assistantOriginToolPolicy(origin)
 		roleChanged := p.model.SupervisionInstructions != execution.SupervisionInstructions
-		active := p.busy || len(p.tasks) > 0
+		// A compaction is work of its own that sets neither p.busy nor a task inventory (the compaction's init is
+		// deliberately not a turn, see the system/init reader below). Count it here so a restart condition that
+		// would replace the process (stale instructions, start-only permission mode, stale tool search, execution
+		// change) keeps the compacting process: the message is written to it and Claude Code queues it behind the
+		// compaction, as the existing keep-and-wait path for busy turns does. Killing the compacting process instead
+		// leaves session.compaction=running on the replacement, which carries no compaction flags (#21579).
+		active := p.busy || len(p.tasks) > 0 || p.compacting || p.manual || p.releaseCompaction
 		if originChanged {
 			// The old built-in policy must also survive compactions and accepted or queued input that has not started a turn.
 			active = p.workingLocked()

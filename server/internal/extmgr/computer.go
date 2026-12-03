@@ -383,6 +383,23 @@ func (h *Manager) callComputerTool(ctx context.Context, sessionID, name string, 
 	if err != nil {
 		return proto.TextResult(err.Error(), true)
 	}
+	if name == "computer_run" { // a fill's references: computer_secrets.go
+		if a.Script != "" && len(h.scriptSecretRefs(a.Script)) > 0 {
+			return proto.TextResult(`Nothing was filled: a script cannot take secret references; give steps, with {"secret": "op://…"} in a type_text or set_value step`, true)
+		}
+		refs, err := stepSecretRefs(a.Steps)
+		if err != nil {
+			return proto.TextResult("Nothing was filled: "+err.Error(), true)
+		}
+		if len(refs) > 0 {
+			var b struct {
+				Delay int `json:"delay_ms"`
+			}
+			_ = json.Unmarshal(args, &b)
+			return h.callComputerWithSecrets(ctx, m, sessionID, computerFillCall{app: a.App, pid: a.PID, win: a.WindowID,
+				steps: a.Steps, observe: a.Observe, delay: b.Delay}, refs)
+		}
+	}
 	session := cuaConversationLabel(sessionID)
 	lcu := h.callBackend(m) == "lcu"
 	if a.PID != 0 || a.WindowID != 0 {
@@ -637,12 +654,20 @@ func (h *Manager) callBackend(m *Machine) string {
 
 // computerCallOnce runs one computer-use tool on m's node, as it is (computerCall handles a session that ended).
 func (h *Manager) computerCallOnce(ctx context.Context, m *Machine, session, conversation, tool string, args map[string]any) (*proto.ComputerResult, error) {
+	return h.computerCallWith(ctx, m, session, conversation, tool, args, nil)
+}
+
+// computerCallWith is computerCallOnce with more of computer.call's params (a fill's secrets, computer_secrets.go).
+func (h *Manager) computerCallWith(ctx context.Context, m *Machine, session, conversation, tool string, args, more map[string]any) (*proto.ComputerResult, error) {
 	var res proto.ComputerResult
 	s := h.cua()
 	backend := h.callBackend(m)
 	params := map[string]any{
 		"session": session, "conversation": conversation, "tool": tool, "args": args,
 		"backend": backend, "keep_awake": s.awake(), "click_sound": s.ClickSound,
+	}
+	for k, v := range more {
+		params[k] = v
 	}
 	capable := m.mcpWaitCapable()
 	if callID := mcpwait.CallFrom(ctx); capable && proto.ValidMCPWaitCallID(callID) {

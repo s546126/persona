@@ -188,6 +188,7 @@ data class InteractionResolvedEvent(
     @SerialName("answers") val answersJson: JsonElement? = null,
     /** The occurrence that ended; absent from an older hub, whose ID-only behavior stays unchanged. */
     @WireTime @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("answer_delivery") val answerDelivery: String? = null,
 ) : ServerEvent {
     val byAssistant: Boolean get() = answeredBy == DelegatedAnswer.ASSISTANT
     val answers: Map<String, String> get() = textValues(answersJson)

@@ -72,9 +72,18 @@ func suggestionOffers(g *InboxSuggestion) assistantwire.InboxSuggestionOffers {
 // inboxHandoffOffers are GET /api/v1/inbox/{id}'s handoff for the user's own devices, using only this manager's devices
 // and settings. The live Agent and Persona conversation lists are ranked independently.
 func (s *Service) inboxHandoffOffers(ctx context.Context, item *InboxItem, lang i18n.Lang, allConversations bool) *assistantwire.InboxHandoffOffers {
+	var exclude *SessionRef
+	if item.Agent != nil {
+		exclude = &SessionRef{MachineID: item.Agent.MachineID, SessionID: item.Agent.SessionID}
+	}
+	h := s.handoffTargets(ctx, s.settings(ctx), exclude)
+	out := h.Offers(string(lang), allConversations)
+	return &out
+}
+
+func (s *Service) handoffTargets(ctx context.Context, cfg Settings, exclude *SessionRef) inboxofferadapt.Handoff {
 	var h inboxofferadapt.Handoff
 	if s.devs != nil {
-		cfg := s.settings(ctx)
 		archived, archiveKnown := s.archivedSet()
 		for _, d := range s.devs.List() {
 			if !d.Online {
@@ -87,7 +96,7 @@ func (s *Service) inboxHandoffOffers(ctx context.Context, item *InboxItem, lang 
 					return false
 				}
 				_, isArchived := archived[row.SessionID]
-				processing := item.Agent != nil && item.Agent.SessionID == row.SessionID && s.sameMachine(item.Agent.MachineID, d.ID)
+				processing := exclude != nil && exclude.SessionID == row.SessionID && s.sameMachine(exclude.MachineID, d.ID)
 				return !d.Reachable || !archiveKnown || isArchived || processing ||
 					row.SessionID == cfg.Main || row.SessionID == cfg.BackgroundSupervisor || background.matches(&row) ||
 					spaceOf(row) != "" || s.isGuest(ctx, d.ID, row.SessionID) || s.isInboxModelCall(ctx, d.ID, row.SessionID, row.Origin)
@@ -95,6 +104,5 @@ func (s *Service) inboxHandoffOffers(ctx context.Context, item *InboxItem, lang 
 			h.Computer(cmp.Or(d.Name, d.ID), d.Online, sessions)
 		}
 	}
-	out := h.Offers(string(lang), allConversations)
-	return &out
+	return h
 }

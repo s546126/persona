@@ -281,3 +281,197 @@ func TestCriterionMergedProofRemainsSatisfied(t *testing.T) {
 		})
 	}
 }
+
+func TestCriterionReturnDeadWorkerInUserCheckExitsNeedsYouAndWakesSupervisor(t *testing.T) {
+	ctx := context.Background()
+	s, f, task := acceptedForUserCheck(t)
+	s.stopSuperviseTimers()
+	task = formatTodo(todoNow(s, task.ID))
+	if task.Supervision.state(task) != reviewUserCheck || waitingForOwner(s) != 1 || askOf(s, task.ID) == nil {
+		t.Fatalf("precondition failed: state=%q waiting=%d ask=%+v", task.Supervision.state(task), waitingForOwner(s), askOf(s, task.ID))
+	}
+
+	// Mark the linked worker offline/exited so sendToTask fails, and ensure an earlier ordinary
+	// sigIdle with the same transcript does not suppress the supervisor handoff wake.
+	worker := task.Agents[0]
+	f.setSessions(worker.MachineID, proto.Session{
+		SessionID: worker.SessionID, MachineID: worker.MachineID,
+		Cwd: "/code/space-test", Agent: "claude",
+		Status: proto.StatusOffline, LastText: "Ready for review.",
+		UpdatedAt: time.Now().UTC(),
+	})
+	f.setSessions("server", proto.Session{SessionID: "conv1", Assistant: true, Status: proto.StatusIdle})
+	s.supervise.mu.Lock()
+	clear(s.supervise.pending)
+	s.supervise.pending[task.ID+"|"+sigIdle] = superviseSignal{
+		Todo: task.ID, Kind: sigIdle, Key: "prior-ordinary-idle",
+		Machine: worker.MachineID, Session: worker.SessionID,
+		At: time.Now().Add(-time.Minute),
+	}
+	s.supervise.mu.Unlock()
+	s.sendDigest(ctx)
+	sendsBefore := len(f.notices())
+
+	entry := task.Supervision.Criteria[0]
+	other := task.Supervision.Criteria[1]
+	const returnReason = "Worker exited; please re-check layout spacing"
+	w := criterionActionRequest(s, task.ID, entry.Criterion, entry.Review.Revision, "return", returnReason, roleFull)
+	if w.Code != http.StatusOK {
+		t.Fatalf("criterion return with exited worker = %d %s, want 200", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Todo               Todo   `json:"todo"`
+		Delivery           string `json:"delivery"`
+		SupervisorNotified bool   `json:"supervisor_notified"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v (%s)", err, w.Body.String())
+	}
+	if resp.Delivery != "failed" || !resp.SupervisorNotified {
+		t.Fatalf("unexpected return response: delivery=%q supervisor_notified=%v body=%s", resp.Delivery, resp.SupervisorNotified, w.Body.String())
+	}
+	if resp.Todo.Supervision.State == reviewUserCheck {
+		t.Fatalf("response todo stayed wedged in user_check: %+v", resp.Todo.Supervision)
+	}
+
+	// Verify live state: exited user_check, left Needs you, preserved ReturnPending and other criteria.
+	got := todoNow(s, task.ID)
+	if got.Supervision.state(got) == reviewUserCheck || got.ReopenedAt == nil {
+		t.Fatalf("dead-worker return left task in user_check: state=%q reopened=%v", got.Supervision.state(got), got.ReopenedAt)
+	}
+	if got.Supervision.Criteria[0].State != "not_met" || !got.Supervision.Criteria[0].ReturnPending ||
+		got.Supervision.Criteria[0].ReturnReason != returnReason || got.Supervision.Criteria[1].State != other.State {
+		t.Fatalf("criterion state mismatch after dead-worker return: %+v", got.Supervision.Criteria)
+	}
+	if waitingForOwner(s) != 0 || askOf(s, task.ID) != nil {
+		t.Fatalf("dead-worker return left zombie card in Needs you: waiting=%d ask=%+v", waitingForOwner(s), askOf(s, task.ID))
+	}
+
+	// Restart recovery sweep must NOT restore a zombie user_check ask.
+	s.verifySupervisedAsks(ctx)
+	if waitingForOwner(s) != 0 || askOf(s, task.ID) != nil {
+		t.Fatalf("verifySupervisedAsks restored zombie user_check card: waiting=%d ask=%+v", waitingForOwner(s), askOf(s, task.ID))
+	}
+
+	// Verify the supervisor handoff signal was queued with Handoff: true and delivers to supervisor.
+	s.supervise.mu.Lock()
+	sig, hasSig := s.supervise.pending[task.ID+"|"+sigIdle]
+	s.supervise.mu.Unlock()
+	if !hasSig || !sig.Handoff || !strings.HasPrefix(sig.Key, "criterion-return|") ||
+		!strings.Contains(sig.Detail, entry.Criterion) || !strings.Contains(sig.Detail, returnReason) {
+		t.Fatalf("expected criterion return supervisor handoff signal, got has=%v sig=%+v", hasSig, sig)
+	}
+	s.sendDigest(ctx)
+	afterNotices := f.notices()
+	if len(afterNotices) != sendsBefore+1 {
+		t.Fatalf("supervisor did not receive dead-worker criterion return wake: got %d notices, want %d", len(afterNotices), sendsBefore+1)
+	}
+	if !strings.Contains(afterNotices[len(afterNotices)-1], returnReason) {
+		t.Fatalf("supervisor notice omitted return reason: %s", afterNotices[len(afterNotices)-1])
+	}
+
+	// Duplicate return with the old revision is rejected with 409 and sends no duplicate wake.
+	dup := criterionActionRequest(s, task.ID, entry.Criterion, entry.Review.Revision, "return", returnReason, roleFull)
+	if dup.Code != http.StatusConflict {
+		t.Fatalf("duplicate return = %d %s, want 409", dup.Code, dup.Body.String())
+	}
+	s.sendDigest(ctx)
+	if len(f.notices()) != sendsBefore+1 {
+		t.Fatalf("duplicate return emitted extra supervisor wake: %d", len(f.notices()))
+	}
+
+	// P2-1: Microsecond truncation safety: ReopenedAt must be strictly after review.At and ask.AskedAt
+	// even after PostgreSQL TIMESTAMPTZ microsecond truncation.
+	if got.ReopenedAt == nil || got.ReopenedAt.Truncate(time.Microsecond) != *got.ReopenedAt {
+		t.Fatalf("ReopenedAt not microsecond-aligned: %v", got.ReopenedAt)
+	}
+}
+
+func TestCriterionReturnDeadWorkerWithoutSupervisorPreservesUserCheckCard(t *testing.T) {
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, s *Service, task Todo)
+	}{
+		{
+			name: "auto_supervision_off",
+			setup: func(t *testing.T, s *Service, _ Todo) {
+				setSettings(t, s, func(v *Settings) { v.AutoSupervisionMode = supervisionModeOff })
+			},
+		},
+		{
+			name: "reporter_stopped",
+			setup: func(t *testing.T, s *Service, task Todo) {
+				s.reporters.mu.Lock()
+				s.reporters.loaded = true
+				if s.reporters.m == nil {
+					s.reporters.m = map[string]reporter{}
+				}
+				now := time.Now().UTC()
+				s.reporters.m[task.Origin] = reporter{MachineID: "server", At: now, StoppedAt: &now, StoppedBy: "app"}
+				s.reporters.mu.Unlock()
+			},
+		},
+		{
+			name: "no_supervisor_configured",
+			setup: func(t *testing.T, s *Service, task Todo) {
+				setSettings(t, s, func(v *Settings) { v.Main = "" })
+				s.todos.mu.Lock()
+				s.todos.todos[task.ID].Origin = ""
+				s.todos.todos[task.ID].Supervision.Supervisor = ""
+				s.todos.mu.Unlock()
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, task := acceptedForUserCheck(t)
+			s.stopSuperviseTimers()
+			s.supervise.mu.Lock()
+			clear(s.supervise.pending)
+			s.supervise.mu.Unlock()
+
+			worker := task.Agents[0]
+			f.setSessions(worker.MachineID, proto.Session{
+				SessionID: worker.SessionID, MachineID: worker.MachineID,
+				Cwd: "/code/space-test", Agent: "claude", Status: proto.StatusOffline,
+			})
+			tc.setup(t, s, todoNow(s, task.ID))
+
+			view := formatTodo(todoNow(s, task.ID))
+			entry := view.Supervision.Criteria[0]
+			w := criterionActionRequest(s, task.ID, entry.Criterion, entry.Review.Revision, "return", "Please re-verify", roleFull)
+			if w.Code != http.StatusOK {
+				t.Fatalf("return (%s) = %d %s, want 200", tc.name, w.Code, w.Body.String())
+			}
+			var resp struct {
+				Todo               Todo   `json:"todo"`
+				Delivery           string `json:"delivery"`
+				SupervisorNotified bool   `json:"supervisor_notified"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if resp.Delivery != "failed" || resp.SupervisorNotified {
+				t.Fatalf("unexpected response (%s): delivery=%q supervisor_notified=%v", tc.name, resp.Delivery, resp.SupervisorNotified)
+			}
+			got := todoNow(s, task.ID)
+			if got.Supervision.state(got) != reviewUserCheck {
+				t.Fatalf("user_check was cleared without a supervisor (%s): state=%q", tc.name, got.Supervision.state(got))
+			}
+			if askOf(s, task.ID) == nil || waitingForOwner(s) != 1 {
+				t.Fatalf("Needs you card was orphaned without a supervisor (%s): waiting=%d ask=%+v", tc.name, waitingForOwner(s), askOf(s, task.ID))
+			}
+			if !got.Supervision.Criteria[0].ReturnPending || got.Supervision.Criteria[0].State != "not_met" {
+				t.Fatalf("return state was not recorded (%s): %+v", tc.name, got.Supervision.Criteria[0])
+			}
+			s.supervise.mu.Lock()
+			_, hasSig := s.supervise.pending[task.ID+"|"+sigIdle]
+			s.supervise.mu.Unlock()
+			if hasSig {
+				t.Fatalf("unexpected supervisor signal queued when handoff disabled (%s)", tc.name)
+			}
+			_ = ctx
+		})
+	}
+}

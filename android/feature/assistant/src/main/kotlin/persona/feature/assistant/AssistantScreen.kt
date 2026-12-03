@@ -1982,6 +1982,9 @@ internal fun AssistantDrawer(
     frontSpace: String? = null,
     /** Synced sidebar page order, visibility (More) and groups (`/api/v1/navigation`). */
     sidebarPrefs: persona.core.contracts.api.SidebarPrefs = persona.core.contracts.api.SidebarPrefs.Empty,
+    onOverview: (() -> Unit)? = null,
+    overviewCount: Int = 0,
+    overviewDot: Boolean = false,
 ) {
     // iOS UnifiedSidebar.atRoot (UnifiedSidebar.swift:39–41): a place root shades its row, not a conversation.
     val shadeConversations = shadedPlace == null || shadedPlace == AssistantSidebarShade.Conversation
@@ -2074,6 +2077,7 @@ internal fun AssistantDrawer(
             onInfo = onInfo, pages = pages, onPage = onPage, shadedPlace = shadedPlace, onSettings = onSettings,
             settingsCount = if (narrowDrawer) settingsCount else 0,
             settingsDot = narrowDrawer && (settingsDot || settingsBadge != null),
+            onOverview = onOverview, overviewCount = overviewCount, overviewDot = overviewDot,
         )
         val pageRows: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
             if (narrowDrawer) {

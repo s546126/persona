@@ -19,6 +19,7 @@ function ruleOf(view: TodoSummary, section: TriageSection): TriageRule {
   const same = SAME_RULE.get(view.reason);
   if (same) return same;
   if (view.reason === "owner_decides" || view.reason === "can_wait") return "owner_decides";
+  if (section === "check") return "seen";
   if (section === "just_done" || section === "done") {
     if (view.phase === "done") return "closed";
     const settled = SAME_RULE.get(view.line?.key ?? "");

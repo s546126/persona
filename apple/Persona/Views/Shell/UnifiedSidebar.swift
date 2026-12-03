@@ -169,7 +169,7 @@ nonisolated extension ShellPage {
         switch self {
         case .inbox, .todos, .routines, .knowledge, .machines, .health, .recordings, .extensionPage, .messages, .space, .newSpace: true
         #if os(iOS)
-        case .starred: true
+        case .starred, .notifications: true
         #endif
         case .newConversation, .profile, .conversation: false
         }
@@ -267,6 +267,7 @@ struct UnifiedSidebarColumn<Agents: View>: View {
                          openRecordingsPage: { show(.recordings) },
                          openMessages: MessagesPreference.shared.shows ? { show(.messages) } : nil,
                          openStarred: { show(.starred) },
+                         openNotifications: { show(.notifications) },
                          part: part, shared: state.ui, shownPlace: state.shownPlace,
                          foldColumn: inDrawer ? nil : showList?.hide)
     }

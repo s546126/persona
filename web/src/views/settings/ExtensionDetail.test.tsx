@@ -17,6 +17,8 @@ vi.mock("../../lib/channels", async (original) => ({
   ...(await original<typeof import("../../lib/channels")>()),
   useChannels: (): Channel[] => [{ id: "wechat", name: "微信", kind: "im", source: "plugin", installed: true, enabled: true, state: "ready" } as unknown as Channel],
 }));
+const adminHere = vi.hoisted(() => ({ value: true as boolean | undefined }));
+vi.mock("../../lib/admin-reach", () => ({ useAdminReachable: () => adminHere.value }));
 vi.mock("../../lib/store", async (original) => {
   const real = await original<typeof import("../../lib/store")>();
   return { ...real, useStore: <T,>(select: (s: ReturnType<typeof real.getState>) => T): T => select({ ...real.getState(), features: ["channels"] }) };
@@ -70,6 +72,29 @@ describe("运行隔离", () => {
     act(() => host.querySelector<HTMLButtonElement>("[data-sandbox-blocked] button")!.click());
     expect(open).toHaveBeenCalledWith("/admin/extensions?extension=rsshub&assistant=work#network", "_blank", "noopener");
     open.mockRestore();
+  });
+  it("says where to open the admin page instead of linking to a page this browser cannot reach (#21792)", () => {
+    adminHere.value = false;
+    try {
+      act(() => root.render(<SandboxGroup s={blocked} id="rsshub" name="RSSHub" />));
+      expect(host.querySelector("[data-sandbox-blocked] button")).toBeNull();
+      const elsewhere = host.querySelector("[data-sandbox-admin-elsewhere]");
+      expect(elsewhere?.textContent).toContain("hub 所在的电脑");
+      expect(elsewhere?.textContent).toContain("扩展 › RSSHub › 网络与隔离");
+      expect(host.textContent).toContain("rss.example.org:443");
+    } finally {
+      adminHere.value = true;
+    }
+  });
+  it("keeps the link while the hub has not answered yet", () => {
+    adminHere.value = undefined;
+    try {
+      act(() => root.render(<SandboxGroup s={blocked} id="rsshub" name="RSSHub" />));
+      expect(host.querySelector("[data-sandbox-blocked] button")?.textContent).toContain("前往管理界面放行");
+      expect(host.querySelector("[data-sandbox-admin-elsewhere]")).toBeNull();
+    } finally {
+      adminHere.value = true;
+    }
   });
   it("has no notice when nothing was blocked", () => {
     const html = renderToStaticMarkup(<SandboxGroup s={{ enabled: true, active: true, egress: { allowed: 12, denied: 0 } }} id="rsshub" name="RSSHub" />);

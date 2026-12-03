@@ -59,6 +59,9 @@ func (st *usageWindowsState) setAccounts(accounts map[string]proto.UsageNodeAcco
 		return reflect.DeepEqual(a, b)
 	})
 	st.accounts, st.at = accounts, at
+	if st.builtinAgyInferred && !hasBuiltinAgyNamedOrKeyedEntry(accounts) {
+		st.builtinAgyInferred = false
+	}
 }
 
 func (st *usageWindowsState) copyAccounts() map[string]proto.UsageNodeAccount {

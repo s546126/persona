@@ -1,0 +1,594 @@
+schema_version: 1
+items:
+  - id: tasks-kernel
+    title: Core Tasks, personal to-dos, and task workspace split
+    priority: P1
+    kind: api-migration
+    client_changes:
+      - Gate Core Tasks (`/tasks`) and Personal To-dos (`/todos`) capability discovery on manager roster flags (`tasks_contracts_v1`, `tasks_write_routes_v1`) and the assistant-scoped `tasks_kernel` flag.
+      - Render separate Core Tasks list/detail and Personal To-dos views when `tasks_kernel` is enabled while preserving legacy `/todos` workflows when disabled.
+      - Support modular task workspace configuration and read/write contracts without coupling to legacy single-bucket to-do assumptions.
+    impact: Without cross-client adoption, users enabling the Task Kernel experiment on Web cannot inspect or act on Core Tasks and split Personal To-dos consistently from mobile clients, stalling migration off the monolithic to-dos surface.
+    rollout: Assistant-scoped Labs switch `tasks_kernel` (default off) with optimistic locking; older hubs omitting `tasks_kernel` remain on the standard `/todos` flow with lossless rollback.
+    clients:
+      server:
+        status: experiment
+        note: Core Tasks contracts, Personal To-dos, and modular task workspace routes are gated behind assistant-scoped `tasks_kernel` (default off) and roster capability flags. Task Workspace returns Core summaries for immediate relatives and offers an opt-in board read for the direction tree.
+      web:
+        status: experiment
+        note: Labs toggle `tasks_kernel` (default off) activates `/tasks` (`TasksBasicPage`) and split Personal To-dos views via `tasks_contracts_v1` capability discovery.
+      ios:
+        status: gap
+        note: No Core Tasks `/tasks` view or `tasks_kernel` Labs capability handling; remains on the existing To-dos surface.
+      android:
+        status: gap
+        note: No Core Tasks `/tasks` view or `tasks_kernel` capability routing; remains on the existing To-dos surface.
+      harmony:
+        status: gap
+        note: No Core Tasks `/tasks` split or `tasks_kernel` capability handling; remains on the existing To-dos workspace.
+    exit_bar: All mobile clients support `tasks_kernel` capability discovery and Core Tasks vs Personal To-dos routes matching Server contracts, enabling Stage 2 graduation evaluation.
+    evidence:
+      issues: [19908]
+      paths:
+        - server/internal/assistant/profile.go
+        - server/internal/assistant/modules_task_workspace.go
+        - server/internal/hub/task_contracts.go
+        - server/internal/hub/task_reads.go
+        - web/src/lib/labs-tasks-kernel.ts
+        - web/src/features/tasks/api.ts
+        - web/src/views/tasks/TasksBasicPage.tsx
+        - docs/assistant/todos.md
+
+  - id: todos-v2
+    title: Unified To-dos list projection (`todo_view` / `todos_v2`)
+    priority: P1
+    kind: api-migration
+    client_changes:
+      - Consume authoritative server `todo_view` projections on `GET /api/v1/todos` when the hub advertises `todo_view`, falling back to legacy client triage only for older hubs or missing view payloads.
+      - Respect assistant-scoped `todos_v2` with `expected_todos_v2` optimistic locking so opt-out remains consistent across devices.
+      - Enable release-mode consumption on iOS (`TodosV1.released`) and complete authoritative projection rendering on Harmony.
+    impact: Clients computing local to-do buckets and ranks independently show mismatched open counts, triage order, and section grouping compared with Web and Server, blocking retirement of legacy client triage logic.
+    rollout: Server and Web ship `todos_v2` default-on with lossless Labs opt-out (`expected_todos_v2`); older hubs without `todo_view` fall back cleanly to legacy triage.
+    clients:
+      server:
+        status: shipped
+        note: Computes authoritative `todo_view` projections and persists assistant-scoped `todos_v2` (default on) with optimistic locking.
+      web:
+        status: shipped
+        note: Consumes server `todo_view` by default under the Stage 2 `todos_v2` Labs switch with lossless opt-out.
+      ios:
+        status: gap
+        note: Wire types and feature plumbing exist, but `TodosV1.released` remains `false`, keeping Release builds off the unified projection.
+      android:
+        status: shipped
+        note: Consumes server-authoritative `todo_view` via `TodoViewProjection` when advertised, with legacy fallback for older hubs.
+      harmony:
+        status: gap
+        note: Wire helpers (`TodoViewWire`) exist, but full unified `todo_view` and `todos_v2` list projection parity is incomplete.
+    exit_bar: iOS ships `todo_view` in Release builds (`TodosV1.released = true`) and Harmony consumes authoritative `todo_view` projections matching shared `spec/fixtures/todo-view/` fixtures.
+    evidence:
+      issues: [14538, 18023]
+      paths:
+        - server/internal/assistant/todos.go
+        - server/internal/assistant/todo_view_routes.go
+        - web/src/lib/labs-todos-v2.ts
+        - web/src/lib/todo-view-wire.ts
+        - apple/Persona/Features/Todos/Data/TodoFeatures.swift
+        - android/core/domain/src/main/kotlin/persona/core/domain/tasks/TodoViewProjection.kt
+        - harmony/entry/src/main/ets/models/TodoViewWire.ets
+        - harmony/entry/src/main/ets/components/TodoWorkspacePage.ets
+
+  - id: integrations-v2
+    title: Per-assistant isolated integration config and revision-checked writes
+    priority: P1
+    kind: api-migration
+    client_changes:
+      - Scope integration reads and writes to the named assistant/manager rather than assuming the default hub assistant, consuming `integrations_projection_v1` where advertised.
+      - Send `expected_revision` optimistic-locking tokens on channel and extension configuration writes and preserve drafts on `settings_moved` conflicts.
+      - Unify Channels, Connectors, Inbox Sources, and Extensions navigation under the `integrations_v2` model while honoring explicit opt-out.
+    impact: Mobile clients editing integrations without per-assistant targeting or `expected_revision` checks can overwrite concurrent Web edits or target the wrong manager in multi-assistant setups, blocking legacy 4-tab retirement.
+    rollout: Server and Web ship `integrations_v2` default-on with Labs opt-out (`expected_integrations_v2`); hubs without `integrations_projection_v1` fall back to legacy catalog endpoints.
+    clients:
+      server:
+        status: shipped
+        note: Exposes per-assistant `integrations_projection_v1` reads, `integrations_v2` preference storage, and `expected_revision` optimistic locking on config writes.
+      web:
+        status: shipped
+        note: Ships unified Integrations & Extensions default-on with per-assistant isolation, `integrations_projection_v1` consumption, and `expected_revision` writes.
+      ios:
+        status: gap
+        note: Retains separate legacy Channels, Connectors, and Extensions settings pages without unified `integrations_projection_v1` or full `expected_revision` conflict handling.
+      android:
+        status: gap
+        note: Implements unified list scaffolding and `integrations_v2` toggle state, but extension/channel config writes lack full `expected_revision` optimistic locking and projection parity.
+      harmony:
+        status: gap
+        note: Lacks per-assistant isolated unified Integrations projection and `expected_revision`-checked configuration writes.
+    exit_bar: iOS, Android, and Harmony perform assistant-scoped integration reads/writes with `expected_revision` conflict preservation and parity with Server's `integrations_projection_v1` contract.
+    evidence:
+      issues: [14802, 18024]
+      paths:
+        - server/internal/extmgr/extension_routes.go
+        - server/internal/assistant/channels_revision_test.go
+        - web/src/lib/labs-integrations-v2.ts
+        - web/src/lib/integrations-projection.ts
+        - web/src/lib/extensions.ts
+        - web/src/lib/channels.ts
+        - apple/Persona/Views/Settings/ChannelsModel.swift
+        - android/feature/settings/src/main/kotlin/persona/feature/settings/IntegrationsState.kt
+        - harmony/entry/src/main/ets/components/SettingsPage.ets
+
+  - id: counts-view
+    title: Authoritative server `counts_view` consumption across primary navigation
+    priority: P1
+    kind: api-migration
+    client_changes:
+      - Advertise `counts_view` in client capabilities and consume relayed per-manager `counts` WebSocket snapshots across primary tabs, sidebar badges, and summary counters.
+      - Retain local count fallbacks only for older hubs or managers that omit `counts_view`, keeping one count definition per `docs/protocol/counts.md`.
+      - Wire decoded `CountsWire` values into iOS primary navigation surfaces and add full `counts_view` ingestion on Harmony.
+    impact: Clients computing badges locally disagree with Web and Android on Needs you, Inbox, and To-dos counts and block retiring legacy client-side count derivation code.
+    rollout: Additive capability `counts_view` advertised by hub and managers; clients without `counts_view` support continue falling back to legacy local derivation without wire breakage.
+    clients:
+      server:
+        status: shipped
+        note: Managers publish authoritative `counts_view` snapshots and the hub relays per-manager `counts` frames ahead of list payloads.
+      web:
+        status: shipped
+        note: Advertises `counts_view` in `CLIENT_FEATURES` and drives sidebar and tab counts from server `counts_view` snapshots.
+      ios:
+        status: gap
+        note: "`PersonaWire` defines `CountsWire` decoders and tests, but app navigation surfaces do not yet consume `counts_view` snapshots in production."
+      android:
+        status: shipped
+        note: "`CountsViewRepository` and `ShellCounts` consume server `counts_view` snapshots across primary navigation surfaces with old-hub fallback."
+      harmony:
+        status: gap
+        note: Does not ingest or render server `counts_view` snapshots; relies on local client-side count derivation.
+    exit_bar: iOS and Harmony consume authoritative `counts_view` snapshots for every surface listed in `docs/protocol/counts.md`, verified against shared count fixtures with fallback limited to old hubs.
+    evidence:
+      issues: [15397, 18022]
+      paths:
+        - server/internal/hub/counts_view.go
+        - web/src/lib/counts-view.ts
+        - apple/Packages/PersonaWire/Sources/PersonaWire/CountsWire.swift
+        - android/core/data/src/main/kotlin/persona/core/data/CountsViewRepository.kt
+        - android/app/src/main/java/persona/android/ui/ShellCounts.kt
+        - docs/protocol/counts.md
+
+  - id: question-reads-sync
+    title: Per-question read sync between mobile clients and Web
+    priority: P1
+    kind: sync-fix
+    client_changes:
+      - Read and advance per-question read receipts through the server `question-reads` API alongside existing session `/seen` updates.
+      - Reconcile live `question_reads` updates so viewing a question on mobile clears unread question markers on Web and vice versa.
+    impact: Opening a conversation on iOS, Android, or Harmony posts session `/seen` without advancing per-question read state, leaving stale unread question badges on Web and other devices.
+    rollout: Additive manager `question-reads` endpoints and persistence; older hubs omitting the route degrade safely to session-level `/seen`.
+    clients:
+      server:
+        status: shipped
+        note: Persists per-question read state and exposes manager `question-reads` HTTP/wire routes.
+      web:
+        status: shipped
+        note: Tracks and syncs per-question read receipts via `web/src/lib/question-reads.ts` and `useQuestionMarks`.
+      ios:
+        status: gap
+        note: Posts session `/seen` on view but does not read or update the `question-reads` API.
+      android:
+        status: gap
+        note: Posts session and to-do `/seen` endpoints but does not integrate per-question `question-reads` sync.
+      harmony:
+        status: gap
+        note: Lacks `question-reads` API reads and writes; unread question state does not sync with Web.
+    exit_bar: Viewing a question on iOS, Android, or Harmony updates `question-reads` on the hub and clears the matching unread marker on Web (and the reverse) across reconnects.
+    evidence:
+      issues: [18592]
+      paths:
+        - server/internal/assistant/question_reads.go
+        - server/internal/assistantwire/question_reads.go
+        - web/src/lib/question-reads.ts
+        - web/src/views/chat/useQuestionMarks.ts
+        - apple/Persona/App/AppModel.swift
+        - android/core/contracts/src/main/kotlin/persona/core/contracts/api/TasksApi.kt
+
+  - id: archived-agent-deeplink-search
+    title: Cold-start deep links, archive origin metadata, and `include_archived=1` search
+    priority: P1
+    kind: sync-fix
+    client_changes:
+      - Query exact archived sessions with `include_archived=1` on cold-start deep links (falling back to `/info` on older hubs) instead of failing when the session is absent from the active list.
+      - Surface archive origin metadata on archived Agent rows and details.
+      - Pass `include_archived=1` in unified Agent search so archived sessions are discoverable alongside active ones.
+    impact: Opening a link to an archived Agent from a cold start fails or lands on a missing-session state on mobile clients, and users cannot find archived Agents through unified search.
+    rollout: Gated by hub capability `agent_session_archives` with additive `include_archived=1` query parameter; older hubs ignore or omit archive lookup and fall back cleanly.
+    clients:
+      server:
+        status: shipped
+        note: Supports `agent_session_archives`, archive origin metadata, and `include_archived=1` on exact session lookup and ranked search.
+      web:
+        status: shipped
+        note: Resolves cold-start archived deep links via `include_archived=1` (`runtime-session.ts`), renders archive views (`AgentArchives.tsx`), and includes archived rows in unified search (`runtime-search.ts`).
+      ios:
+        status: gap
+        note: Renders `ArchivedAgentsView` for archive browsing, but lacks cold-start `include_archived=1` deep-link resolution and unified archived search parity.
+      android:
+        status: gap
+        note: Provides `AgentArchivesScreen` browsing, but lacks `include_archived=1` cold-start deep-link resolution and unified archived search parity.
+      harmony:
+        status: gap
+        note: Checks `agent_session_archives` in `AgentWorkspace`, but lacks `include_archived=1` deep-link lookup, origin metadata display, and unified archived search.
+    exit_bar: Cold-start deep links to archived Agents open directly with origin metadata, and unified search returns archived matches via `include_archived=1` on iOS, Android, and Harmony.
+    evidence:
+      issues: [19902]
+      paths:
+        - server/internal/hub/sessions_archived.go
+        - server/internal/sessionlist/index.go
+        - server/internal/sessionlist/params.go
+        - web/src/lib/runtime-session.ts
+        - web/src/lib/runtime-search.ts
+        - web/src/views/agents/AgentArchives.tsx
+        - apple/Persona/Views/Chats/ArchivedAgentsView.swift
+        - android/feature/agents/src/main/kotlin/persona/feature/agents/AgentArchivesScreen.kt
+        - harmony/entry/src/main/ets/models/AgentWorkspace.ets
+
+  - id: remote-file-conflict-edit-zip
+    title: Conflict-safe remote text editing and multi-item/directory ZIP download
+    priority: P1
+    kind: feature
+    client_changes:
+      - Require `expected_mtime` and `expected_sha256` optimistic-lock tokens when saving remote text edits via `/files/write`, surfacing conflict diff/reload recovery on 409 responses.
+      - Call `POST /api/v1/machines/{mid}/files/zip` for multi-item and directory archive downloads with operation cancellation support.
+    impact: Android and Harmony users cannot safely edit remote text files without risking silent overwrites and cannot download directories or multi-file selections as ZIP archives.
+    rollout: Additive machine file endpoints (`/files/write` with required `expected_mtime` + `expected_sha256`, and `/files/zip`); no feature switch required.
+    clients:
+      server:
+        status: shipped
+        note: Enforces `expected_mtime` and `expected_sha256` on `/files/write` and serves cancellable multi-item/directory `/files/zip` archives.
+      web:
+        status: shipped
+        note: "`FileBrowserPanel` and `file-ops.ts` support CAS-checked remote text edits (with conflict handling) and multi-item/directory ZIP downloads."
+      ios:
+        status: shipped
+        note: "`DevModels.swift`, `FolderEdits.swift`, and `FolderTransfers.swift` implement `/files/write` conflict-safe editing and `/files/zip` downloads."
+      android:
+        status: gap
+        note: Supports single-file preview, compare, and download (`FileDownload.kt`, `FileEdits.kt`), but lacks CAS-checked remote text save (`expected_sha256`) and `/files/zip` multi-item/directory download.
+      harmony:
+        status: gap
+        note: Lacks version-checked remote text editing (`/files/write`) and multi-item/directory `/files/zip` archive download.
+    exit_bar: Android and Harmony support `expected_mtime`/`expected_sha256`-verified remote text editing with conflict recovery and `/files/zip` directory/multi-item downloads.
+    evidence:
+      issues: [5947]
+      paths:
+        - server/internal/hub/machine_files.go
+        - server/internal/devices/fileoperation.go
+        - web/src/lib/file-ops.ts
+        - web/src/views/machines/FileBrowserPanel.tsx
+        - apple/Shared/DevModels.swift
+        - apple/Persona/Views/Session/FolderEdits.swift
+        - apple/Persona/Views/Session/FolderTransfers.swift
+        - android/feature/files/src/main/kotlin/persona/feature/files/FileDownload.kt
+        - android/feature/files/src/main/kotlin/persona/feature/files/FileEdits.kt
+
+  - id: agent-engine-switch
+    title: Running terminal Agent switch between Claude Code and Codex
+    priority: P1
+    kind: feature
+    client_changes:
+      - "Expose engine-switch controls on eligible terminal Agents and send `apply_switch: true` on the handoff message while a switch is pending."
+      - Stitch and lazy-load prior session legs from `Session.engine_history` with unavailable/retry states, and resolve deep links pointing at earlier leg IDs to the active session.
+    impact: iOS and Harmony users cannot switch a running terminal Agent between Claude Code and Codex or read earlier transcript legs after a switch started on Web or Android.
+    rollout: Additive session fields (`engine_history`) and `session.send` `apply_switch` parameter; older clients ignore `engine_history` and see only the latest leg.
+    clients:
+      server:
+        status: shipped
+        note: "`agent_switch.go` orchestrates Claude Code ↔ Codex transitions via `apply_switch` and emits `Session.engine_history` metadata."
+      web:
+        status: shipped
+        note: Supports pending switch handoff (`apply_switch`), `engine_history` transcript stitching, and earlier-leg route redirection (`engine-switch.ts`).
+      ios:
+        status: gap
+        note: Lacks `apply_switch` send plumbing and `engine_history` earlier-leg transcript stitching.
+      android:
+        status: shipped
+        note: Persists `apply_switch` in the outbox (`HttpMessageTransport.kt`) and stitches prior legs in `EarlierEngineHistory.kt`.
+      harmony:
+        status: gap
+        note: Lacks engine-switch controls, `apply_switch` handoff, and `engine_history` transcript stitching.
+    exit_bar: iOS and Harmony can trigger Claude Code ↔ Codex switches with `apply_switch` and render/redirect `Session.engine_history` legs matching Web and Android.
+    evidence:
+      issues: [5302]
+      paths:
+        - server/internal/assistant/agent_switch.go
+        - web/src/lib/engine-switch.ts
+        - android/core/hub/src/main/kotlin/persona/core/hub/HttpMessageTransport.kt
+        - android/feature/chat/src/main/kotlin/persona/feature/chat/EarlierEngineHistory.kt
+        - docs/integrations/claude-integration.md
+
+  - id: scheduled-cron-editor
+    title: Visual and custom Cron schedule editing preserving complex expressions
+    priority: P1
+    kind: feature
+    client_changes:
+      - Add visual preset and custom 5-field Cron expression editing with validation and plain-language schedule preview.
+      - Preserve existing complex Cron expressions round-trip when editing non-schedule fields instead of truncating them to `once`/`daily`/`interval`.
+    impact: iOS users cannot edit Cron schedules at all, and Harmony's `once`/`daily`/`interval` model cannot author or safely edit complex Cron routines created on Web or Android.
+    rollout: Server already accepts and validates standard Cron expressions on scheduled task routes; client changes are additive and backward-compatible.
+    clients:
+      server:
+        status: shipped
+        note: "`schedule_cron.go` parses, validates, and executes full Cron expressions alongside interval and one-off schedules."
+      web:
+        status: shipped
+        note: "`cron-schedule.ts` and `CronScheduleFields.tsx` provide visual presets, custom Cron editing, validation, and lossless preservation."
+      ios:
+        status: gap
+        note: "`AssistantRoutinesModel.swift` and `AssistantProactiveViews.swift` display schedules read-only for Cron expressions without a visual or custom Cron editor."
+      android:
+        status: shipped
+        note: "`CronSchedule.kt` and `CronScheduleSection.kt` ship visual and custom Cron editing with validation and complex-expression preservation."
+      harmony:
+        status: gap
+        note: "`ScheduleTemplates.ts` and routine editors are limited to `once`/`daily`/`interval` presets and lack custom Cron editing."
+    exit_bar: iOS and Harmony provide visual and custom Cron editors with client-side validation and lossless round-trip preservation of arbitrary server-valid Cron expressions.
+    evidence:
+      issues: [18026]
+      paths:
+        - server/internal/assistant/schedule_cron.go
+        - web/src/views/assistant/cron-schedule.ts
+        - web/src/views/assistant/CronScheduleFields.tsx
+        - apple/Persona/Views/Settings/AssistantRoutinesModel.swift
+        - apple/Persona/Views/Settings/AssistantProactiveViews.swift
+        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/proactive/CronSchedule.kt
+        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/proactive/CronScheduleSection.kt
+        - harmony/entry/src/main/ets/core/ScheduleTemplates.ts
+
+  - id: sidebar-navigation-sync
+    title: Cross-device bidirectional `/api/v1/navigation` sidebar arrangement sync
+    priority: P1
+    kind: feature
+    client_changes:
+      - Read full sidebar page order, visibility, and placement from `GET /api/v1/navigation` and subscribe to live `navigation` WebSocket updates.
+      - Persist user arrangement edits via `PUT /api/v1/navigation` while keeping Settings as the fixed recovery entry and preserving unknown fields (`start`, `overview`).
+    impact: Sidebar customizations made on Web or Android do not sync bidirectionally with iOS or Harmony, and iOS only honors three hidden page flags instead of the full arrangement.
+    rollout: Additive `/api/v1/navigation` endpoint and `navigation` WebSocket broadcast; older hubs returning 404/405 fall back cleanly to local defaults.
+    clients:
+      server:
+        status: shipped
+        note: "`navigation.go` validates, stores, and broadcasts cross-device `/api/v1/navigation` sidebar preferences."
+      web:
+        status: shipped
+        note: "`sidebar-api.ts` reads, edits, and live-syncs full sidebar page order and visibility through `/api/v1/navigation`."
+      ios:
+        status: gap
+        note: "`HubPageVisibility.swift` reads only hidden flags for `inbox`, `todos`, and `routines` without full ordering or bidirectional `PUT /api/v1/navigation` writes."
+      android:
+        status: shipped
+        note: "`SidebarNavigationRepository.kt` and `SidebarPagesSettingsPage.kt` implement bidirectional `/api/v1/navigation` sync and live updates."
+      harmony:
+        status: gap
+        note: "`ClientModel.ets` reads `/api/v1/navigation` read-only without sidebar arrangement editing or `PUT` persistence."
+    exit_bar: iOS and Harmony support full bidirectional `GET`/`PUT /api/v1/navigation` sync with live WebSocket updates, matching Web and Android canonical page keys.
+    evidence:
+      issues: [18026]
+      paths:
+        - server/internal/assistant/navigation.go
+        - web/src/lib/sidebar-api.ts
+        - apple/Persona/App/HubPageVisibility.swift
+        - android/core/data/src/main/kotlin/persona/core/data/SidebarNavigationRepository.kt
+        - android/feature/settings/src/main/kotlin/persona/feature/settings/SidebarPagesSettingsPage.kt
+        - harmony/entry/src/main/ets/models/ClientModel.ets
+
+  - id: inbox-folders
+    title: Inbox folder browsing, filtering, moving, and manual-classification precedence
+    priority: P1
+    kind: feature
+    client_changes:
+      - Fetch and display server-defined Inbox folders with folder filter controls and item-to-folder move actions.
+      - Honor manual-classification precedence when items are moved across folders so subsequent triage rounds do not revert user placement.
+    impact: Mobile users see a flat Inbox without folder organization or move controls, losing folder curation performed on Web.
+    rollout: Additive Inbox folder endpoints and folder fields on Inbox items; clients unaware of folders continue showing the flat feed without breaking triage.
+    clients:
+      server:
+        status: shipped
+        note: "`inbox_folders.go` implements folder definitions, item folder assignment, filtering, and manual-classification precedence."
+      web:
+        status: shipped
+        note: "`inbox-folders.ts` and `inbox-folder-filter.ts` provide folder browsing, filtering, move actions, and folder settings management."
+      ios:
+        status: gap
+        note: "`InboxView.swift` lacks folder browsing, folder filter controls, and move-to-folder actions."
+      android:
+        status: gap
+        note: "`InboxEntries.kt` lacks Inbox folder browsing, filtering, and move-to-folder controls."
+      harmony:
+        status: gap
+        note: "`InboxWorkspacePage.ets` lacks Inbox folder browsing, filtering, and move-to-folder support."
+    exit_bar: iOS, Android, and Harmony support listing Inbox folders, filtering by folder, moving items between folders, and reflecting manual-classification precedence.
+    evidence:
+      issues: [18027]
+      paths:
+        - server/internal/assistant/inbox_folders.go
+        - web/src/lib/inbox-folders.ts
+        - web/src/lib/inbox-folder-filter.ts
+        - apple/Persona/Views/Inbox/InboxView.swift
+        - android/feature/inbox/src/main/kotlin/persona/feature/inbox/InboxEntries.kt
+        - harmony/entry/src/main/ets/components/InboxWorkspacePage.ets
+        - docs/assistant/inbox.md
+
+  - id: rust-core-continuity
+    title: Production continuity and session recovery driven by `native/app-core` Rust Core
+    priority: P2
+    kind: arch-migration
+    client_changes:
+      - Promote `native/app-core` Rust continuity and session-recovery adapters from DEBUG shadow/opt-in paths to production Release builds on iOS, Android, and Harmony.
+      - Keep shared `spec/fixtures/continuity/` parity passing before switching each platform's Release adapter default and retiring duplicated native continuity state machines.
+    impact: Continuity bugs and recovery edge cases must be fixed separately across Swift, Kotlin, and ArkTS until Release builds share one Rust Core implementation.
+    rollout: Staged platform cutover gated by shadow-comparison telemetry and shared continuity fixtures; each platform switches independently with zero wire format changes.
+    clients:
+      server:
+        status: "n/a"
+        note: Server owns HTTP/WebSocket event streams and replay contracts; `native/app-core` is a shared client-side Rust core library for mobile platforms.
+      web:
+        status: "n/a"
+        note: Web runs TypeScript in the browser/Electron renderer and does not embed the native mobile `native/app-core` FFI library.
+      ios:
+        status: gap
+        note: "`ProductionContinuityShadow.swift` links `PersonaCore` in `#if DEBUG && os(iOS)` shadow mode only; Release builds remain on Swift continuity code."
+      android:
+        status: gap
+        note: "`RustContinuityAdapter.kt` exists and runs in DEBUG/tests, but Release `ContinuityAdapters.kt` hardcodes `KotlinContinuityAdapter`."
+      harmony:
+        status: gap
+        note: "`PersonaCore.ts` bridges the ArkTS codec and host tests, but production session continuity still runs on native ArkTS state management."
+    exit_bar: iOS, Android, and Harmony Release builds drive production chat continuity and recovery through `native/app-core` with zero shadow parity regressions.
+    evidence:
+      issues: [6793]
+      paths:
+        - native/app-core/Cargo.toml
+        - apple/Persona/App/ProductionContinuityShadow.swift
+        - apple/Packages/PersonaCore/Sources/PersonaCore/CoreContinuityShadow.swift
+        - android/core/data/src/release/kotlin/persona/core/data/ContinuityAdapters.kt
+        - android/core/data/src/main/kotlin/persona/core/data/RustContinuityAdapter.kt
+        - harmony/entry/src/main/ets/core/PersonaCore.ts
+        - docs/plans/plan-rust-core.md
+
+  - id: extension-compose-handoff
+    title: "`persona://compose` extension action handoff into scoped editable drafts"
+    priority: P2
+    kind: feature
+    client_changes:
+      - Parse `persona://compose?prompt=<id>&text=<encoded>` results from extension actions with strict query validation and length bounds.
+      - Route the handoff into the owning assistant's composer as an editable draft (creating no conversation and never auto-sending).
+    impact: Extension quick-prompt actions returning `persona://compose` links fail or drop drafts on iOS and Harmony instead of prefilling the assistant composer as on Web and Android.
+    rollout: Additive declarative extension `open_url` action target validated by Server (`compose_link.go`); unsupported clients ignore unknown URLs without side effects.
+    clients:
+      server:
+        status: shipped
+        note: "`compose_link.go` validates `persona://compose?prompt=<id>&text=<text>` links emitted by extension actions."
+      web:
+        status: shipped
+        note: "`extension-ui-app-stream.ts` and `extension-prompts.ts` prefill the scoped assistant composer draft without auto-sending."
+      ios:
+        status: gap
+        note: Does not handle `persona://compose` extension action URLs into scoped editable composer drafts.
+      android:
+        status: shipped
+        note: "`ExtensionCompose.kt` routes `persona://compose` links into the owning assistant's composer draft without auto-sending."
+      harmony:
+        status: gap
+        note: Does not parse or route `persona://compose` extension action URLs into editable composer drafts.
+    exit_bar: iOS and Harmony validate `persona://compose` action URLs, populate the owning assistant's editable composer draft, and prove zero automatic send in unit tests.
+    evidence:
+      issues: [16714]
+      paths:
+        - server/internal/extmgr/compose_link.go
+        - web/src/lib/extension-ui-app-stream.ts
+        - web/src/lib/extension-prompts.ts
+        - android/app/src/main/java/persona/android/ui/ExtensionCompose.kt
+        - docs/extensions/extensions.md
+
+  - id: new-agent-pin-default-model
+    title: Explicitly pinning the current default model on New Agent creation
+    priority: P2
+    kind: sync-fix
+    client_changes:
+      - Keep the current default model selectable as a concrete model ID in New Agent model pickers rather than filtering it out or clearing it back to empty/follow-default.
+      - Preserve an explicit concrete `model` value in the `session.start` payload when the user pins the current default so later default-model changes do not drift the selection.
+    impact: Mobile users cannot explicitly pin the model that happens to be the current default when starting a New Agent or saving a setup, causing starts to drift silently when defaults change.
+    rollout: Client-side picker and start-payload fix using existing `AgentModel.default` / `model` fields; Server already accepts explicit model IDs matching the current default.
+    clients:
+      server:
+        status: shipped
+        note: "`session.start` honors any explicit `model` ID unchanged even when it matches the launcher's current default model."
+      web:
+        status: shipped
+        note: "`launcher-models.ts` and `NewAgent.tsx` keep the current default's concrete ID selectable alongside follow-default so pinned starts do not drift."
+      ios:
+        status: gap
+        note: "`LauncherModelPicker.swift` filters out `isDefault` entries from `choices` and clears selected default IDs back to `nil`."
+      android:
+        status: gap
+        note: "`NewAgentViewModel.kt` strips `entry.isDefault` selections back to empty string instead of pinning the concrete model ID."
+      harmony:
+        status: gap
+        note: '`AgentLaunchChoices.ets` filters out `default`/`is_default` rows and returns `""` when the default model ID is selected.'
+    exit_bar: iOS, Android, and Harmony distinguish follow-default from explicitly pinning the current default model ID and send the concrete `model` ID on `session.start`.
+    evidence:
+      issues: [18912]
+      paths:
+        - web/src/lib/launcher-models.ts
+        - web/src/views/NewAgent.tsx
+        - apple/Persona/Views/NewChat/LauncherModelPicker.swift
+        - android/feature/agents/src/main/kotlin/persona/feature/agents/NewAgentViewModel.kt
+        - harmony/entry/src/main/ets/models/AgentLaunchChoices.ets
+
+  - id: reply-language-translate-button
+    title: No Translate button under a reply already in the interface language
+    priority: P2
+    kind: feature
+    client_changes:
+      - Read the optional `text_lang` on assistant text items ("zh", "ja" or "en"; set by the node, forwarded by the hub; absent when it cannot tell and from older nodes).
+      - Hide the reply's Translate button when `text_lang` is in the interface language's family (zh-Hans and zh-Hant are both zh); offer Translate in the reply's long-press / overflow menu instead, and bring the button back while a translation runs or shows.
+      - Replay `spec/fixtures/reply-language/cases.json` for the button decision in every interface language.
+    impact: Without it, a client keeps a Translate button under replies already in the reader's language, which only answers "already in your language".
+    rollout: Additive optional item field; an older hub or a client that ignores it keeps today's button under every finished reply.
+    clients:
+      server:
+        status: shipped
+        note: "`server/internal/textlang` reads a reply's language off its words; the node sets `text_lang` on assistant text items on every path to the hub, which forwards it (`node/text_lang.go`)."
+      web:
+        status: shipped
+        note: "`offersTranslation` in `lib/reply-translation.ts`; Translate moves into the reply's ⋯ / context menu (`views/chat/MessageActions.tsx`)."
+      ios:
+        status: shipped
+        note: "`ReplyLanguage.offersTranslation` and `ReplyTranslations.menuAction` in `Views/Chat/ReplyUsage.swift`; Translate in the long-press bar."
+      android:
+        status: gap
+        note: "Shows Translate under every finished reply; follow-up #21713."
+      harmony:
+        status: gap
+        note: Does not read `text_lang`.
+    exit_bar: Android and Harmony hide the button for a reply in the interface language, keep Translate in the reply's menu, and pass the shared fixture.
+    evidence:
+      issues: [21695, 21713]
+      paths:
+        - server/internal/textlang/textlang.go
+        - server/internal/node/text_lang.go
+        - web/src/lib/reply-translation.ts
+        - apple/Persona/Views/Chat/ReplyUsage.swift
+        - spec/fixtures/reply-language/cases.json
+
+  - id: main-accept-all-verifications
+    title: Accept all for verification-only tasks in the main conversation
+    priority: P2
+    kind: feature
+    client_changes:
+      - Show "Accept all N" beside All in the main conversation's verification tray when two or more tasks wait only on the owner's optional check (`user_check`).
+      - Confirm once with the count, then call `POST /api/v1/todos/accept-verifications` with the rounds the tray showed and report accepted and left-over items.
+    impact: Owners with many finished tasks to verify must press Accept on each one; clients without the button keep that one-by-one flow.
+    rollout: No setting. The hub refuses other conversations and re-checks every item, so a client only offers the button; older hubs without the route answer 404 and the single Accept still works.
+    clients:
+      server:
+        status: shipped
+        note: '`POST /api/v1/todos/accept-verifications` accepts only plain verification rounds in the main conversation and reports each item.'
+      web:
+        status: shipped
+        note: Accept all button in the main conversation's To verify tray.
+      ios:
+        status: gap
+        note: Implementation drafted for the Needs You tray in a separate PR; it still needs an Xcode build and simulator screenshots.
+      android:
+        status: gap
+        note: Tray has no Accept all; owners verify one by one.
+      harmony:
+        status: gap
+        note: Tray has no Accept all; owners verify one by one.
+    exit_bar: iOS, Android and HarmonyOS offer Accept all in the main conversation's verification tray against the same hub route.
+    evidence:
+      issues: [21863]
+      paths:
+        - server/internal/assistant/todo_accept_verifications.go
+        - web/src/lib/accept-verifications.ts
+        - web/src/views/assistant/AssistantTrayContents.tsx
+        - docs/assistant/todos.md

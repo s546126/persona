@@ -841,6 +841,23 @@ func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto
 	if err := n.switchingRefusal(id); err != nil { // a launcher switch, maybe on the last connection's Node
 		return err
 	}
+	a, live := n.agent(id)
+	st, mine := n.state.get(id)
+	if host.ParsePane(st.Pane).Kind == host.Orca {
+		if h := n.hosts.Get(host.Orca); h != nil {
+			// An Agent that just quit can still be in the poll cache. Do not
+			// send interrupts to its shell or close it as a live Agent.
+			if err := n.refreshHosts(ctx, h); err != nil {
+				return err
+			}
+			a, live = n.agent(id)
+			st, mine = n.state.get(id)
+		}
+	}
+	if route, routed := sessionRouteFrom(ctx); routed && route.Kind == proto.SessionRouteTerminal &&
+		(!live || a.PaneID == "" || a.AgentStatus == proto.StatusOffline || terminalRouteID(a.PaneID) != route.ID) {
+		return routeUnavailable(route)
+	}
 	paneGone := false
 	if cause == proto.StopUser {
 		if err := n.saveStopCause(ctx, id, proto.StopUser); err != nil {
@@ -855,20 +872,7 @@ func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto
 			}
 		}()
 	}
-	a, ok := n.agent(id)
-	st, mine := n.state.get(id)
-	if host.ParsePane(st.Pane).Kind == host.Orca {
-		if h := n.hosts.Get(host.Orca); h != nil {
-			// An Agent that just quit can still be in the poll cache. Do not
-			// send interrupts to its shell or close it as a live Agent.
-			if err := n.refreshHosts(ctx, h); err != nil {
-				return err
-			}
-			a, ok = n.agent(id)
-			st, mine = n.state.get(id)
-		}
-	}
-	if !ok {
+	if !live {
 		if mine {
 			_, err := n.closeAfterExit(ctx, id, st, before)
 			return err

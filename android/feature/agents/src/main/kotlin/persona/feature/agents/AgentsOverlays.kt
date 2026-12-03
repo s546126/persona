@@ -281,11 +281,13 @@ internal fun AgentsOverlaysHost(
     requestDetail?.let { selected ->
         // Every group's requests: a notification's card may belong to a group the list is not showing (#4808).
         val current = everyRequest.firstOrNull { it.id == selected.id && it.sessionKey == selected.sessionKey }
-        val request = current ?: selected
+        val request = current ?: selected.copy(answerDelivery = null)
         // Answered here: the sheet goes once the answer is delivered, and the page's notice says what was answered.
         val openedWith = remember(selected.id, selected.sessionKey) { delivery[selected.id] }
-        LaunchedEffect(openedWith, delivery[selected.id]) {
-            if (RequestDeliveries.closesSheet(openedWith, delivery[selected.id])) requestDetail = null
+        val openedPending = remember(selected.id, selected.sessionKey) { current != null }
+        val queueableClosed = openedPending && selected.canQueueAnswer == true && current == null
+        LaunchedEffect(openedWith, delivery[selected.id], queueableClosed) {
+            if (queueableClosed || RequestDeliveries.closesSheet(openedWith, delivery[selected.id])) requestDetail = null
         }
         val (session, machine) = cardContext(request, page.sessions, page.machines, everySession, everyMachine)
         RequestDetail(request, metadata, now, reachable(request), delivery[request.id],

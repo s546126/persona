@@ -444,14 +444,14 @@ func (c *Client) messages(ctx context.Context, hc *http.Client, key string, r Re
 			return reply, false, fmt.Errorf("ai: %w", err)
 		}
 		if resp.StatusCode != http.StatusOK {
-			raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+			raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 			resp.Body.Close()
 			_, hasThinking := bodyMap["thinking"]
 			_, hasOutputConfig := bodyMap["output_config"]
 			// Compatible gateways translating Messages to other backends can reject thinking or output_config with 400.
 			// Strip the rejected fields and retry once, remembering the rejection for later calls. Recognized machine
 			// codes, policy ceilings, and unrelated 400s (such as prompt-too-long) are never retried.
-			if !droppedEffort && (hasThinking || hasOutputConfig) && resp.StatusCode == http.StatusBadRequest && !HasRecognizedErrorCode(raw) {
+			if readErr == nil && !droppedEffort && (hasThinking || hasOutputConfig) && resp.StatusCode == http.StatusBadRequest && !HasRecognizedErrorCode(raw) {
 				if rejected, fieldOnly := MessagesRejectsEffort(raw); rejected {
 					RememberMessagesEffortRejection(c.cfg.BaseURL, key, c.cfg.Model, c.cfg.ViaMachine, effort, fieldOnly)
 					droppedEffort = true
@@ -746,21 +746,22 @@ func DisabledThinking() map[string]any { return map[string]any{"type": "disabled
 // ApplyReasoningEffort keeps connection probes and runtime calls on the same wire format.
 // False means this protocol cannot express the requested effort; Chat and Responses validate model-specific levels upstream.
 func ApplyReasoningEffort(body map[string]any, api, model, effort string) bool {
-	if effort == "" {
+	trimmed := strings.TrimSpace(effort)
+	if trimmed == "" {
 		return true
 	}
-	normalized := strings.ToLower(strings.TrimSpace(effort))
+	normalized := strings.ToLower(trimmed)
 	switch api {
 	case "chat":
 		if normalized == "off" || normalized == "none" || normalized == "disabled" {
-			effort = "none"
+			trimmed = "none"
 		}
-		body["reasoning_effort"] = effort
+		body["reasoning_effort"] = trimmed
 	case "responses":
 		if normalized == "off" || normalized == "none" || normalized == "disabled" {
-			effort = "none"
+			trimmed = "none"
 		}
-		body["reasoning"] = map[string]any{"effort": effort}
+		body["reasoning"] = map[string]any{"effort": trimmed}
 	default:
 		switch normalized {
 		case "off", "none", "disabled":
@@ -770,15 +771,11 @@ func ApplyReasoningEffort(body map[string]any, api, model, effort string) bool {
 				body["output_config"] = map[string]any{"effort": "low"}
 			case messagesThinkingDisabledUnsupported(model):
 				body["output_config"] = map[string]any{"effort": "low"}
-			case MessagesClaudeModel(model):
-				body["thinking"] = DisabledThinking()
 			default:
-				// Non-Claude models behind an Anthropic-compatible gateway often reject thinking.disabled
-				// (e.g. translating it to reasoning_effort="none" on models that only allow low..max).
-				// Omit thinking/output_config unless the caller resolved a model-supported lowest level.
+				body["thinking"] = DisabledThinking()
 			}
 		case "low", "medium", "high", "xhigh", "max":
-			body["output_config"] = map[string]any{"effort": effort}
+			body["output_config"] = map[string]any{"effort": normalized}
 		default:
 			return false
 		}

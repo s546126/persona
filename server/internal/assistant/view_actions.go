@@ -13,15 +13,19 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 type viewActionStore interface {
@@ -453,6 +457,137 @@ func (s *Service) viewActionChanged(ctx context.Context, a db.AssistantViewActio
 	s.event(ctx, event)
 }
 
+// viewActionTick is how often pending view actions are retried without an idle/compaction wakeup.
+var viewActionTick = 20 * time.Second
+
+// viewActionGiveUp is how long a pending view action retries transient refusals before settling as failed.
+var viewActionGiveUp = 24 * time.Hour
+
+type viewActionWakeBook struct {
+	mu      sync.Mutex
+	waiting map[string]map[string]struct{}
+	seen    map[string]string
+	wake    chan struct{}
+}
+
+func (s *Service) viewActionWakeChan() chan struct{} {
+	b := &s.viewActions
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.wake == nil {
+		b.wake = make(chan struct{}, 1)
+	}
+	return b.wake
+}
+
+func (s *Service) wakeViewActions() {
+	ch := s.viewActionWakeChan()
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Service) noteViewActionWaiting(conversation, key string) {
+	b := &s.viewActions
+	b.mu.Lock()
+	if b.waiting == nil {
+		b.waiting = map[string]map[string]struct{}{}
+	}
+	if b.waiting[conversation] == nil {
+		b.waiting[conversation] = map[string]struct{}{}
+	}
+	b.waiting[conversation][key] = struct{}{}
+	b.mu.Unlock()
+}
+
+func (s *Service) clearViewActionWaiting(conversation, key string) {
+	b := &s.viewActions
+	b.mu.Lock()
+	if keys := b.waiting[conversation]; keys != nil {
+		delete(keys, key)
+		if len(keys) == 0 {
+			delete(b.waiting, conversation)
+		}
+	}
+	b.mu.Unlock()
+}
+
+// viewActionsSeen wakes viewActionLoop when a conversation with a pending card action settles (leaves working or
+// compacting), avoiding a 20s poll wait while not re-waking on steady-state heartbeats.
+func (s *Service) viewActionsSeen(d DeviceSessions) {
+	b := &s.viewActions
+	b.mu.Lock()
+	if len(b.waiting) == 0 {
+		clear(b.seen)
+		b.mu.Unlock()
+		return
+	}
+	if b.seen == nil {
+		b.seen = map[string]string{}
+	}
+	for key := range b.seen {
+		if _, sid, _ := strings.Cut(key, "\x00"); len(b.waiting[sid]) == 0 {
+			delete(b.seen, key)
+		}
+	}
+	woke := false
+	for _, row := range d.Sessions {
+		if len(b.waiting[row.SessionID]) == 0 {
+			continue
+		}
+		key := d.MachineID + "\x00" + row.SessionID
+		compacting := row.Compaction != nil && row.Compaction.State == proto.CompactionRunning
+		state := row.Status
+		if compacting {
+			state += "\x00compacting"
+		}
+		was, known := b.seen[key]
+		b.seen[key] = state
+		if known && was == state {
+			continue
+		}
+		if row.Status == proto.StatusOffline || row.Status == "" || row.Status == proto.StatusWorking || compacting {
+			continue
+		}
+		woke = true
+	}
+	b.mu.Unlock()
+	if woke {
+		s.wakeViewActions()
+	}
+}
+
+// viewActionRetryable reports whether a failed view-action send was refused before anything was typed and should stay
+// pending for retry, together with the localized waiting reason shown on the card.
+func viewActionRetryable(lang i18n.Lang, err error) (bool, string) {
+	if err == nil {
+		return false, ""
+	}
+	if errors.Is(err, apierr.ErrOffline) || errors.Is(err, ErrNoDevice) {
+		return true, i18n.T(lang, "assistant-view_actions.waiting_machine")
+	}
+	code, coded := relayErrCode(err)
+	if !coded {
+		return false, ""
+	}
+	switch code {
+	case assistantwire.CodeConversationBusy, "adapter_busy":
+		if keptErrReason(err) == logicalSwitchingReason {
+			return true, i18n.T(lang, "assistant-undelivered.switch_pending")
+		}
+		return true, i18n.T(lang, "assistant-undelivered.busy")
+	case assistantwire.CodeConversationCompacting:
+		return true, i18n.T(lang, "assistant-undelivered.compacting")
+	case assistantwire.CodeUndeliveredAhead:
+		return true, i18n.T(lang, "assistant-undelivered.behind")
+	case CodeMachineOffline, assistantwire.CodeNoDevice, devicewire.CodeNodeReconnecting, "node_restarting", "runtime_away", "handover":
+		return true, i18n.T(lang, "assistant-view_actions.waiting_machine")
+	default:
+		return false, ""
+	}
+}
+
 func (s *Service) deliverViewAction(parent context.Context, conversation, key string) {
 	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
 	defer cancel()
@@ -464,9 +599,15 @@ func (s *Service) deliverViewAction(parent context.Context, conversation, key st
 	if err != nil || a == nil {
 		return
 	}
+	expired := !a.At.IsZero() && viewActionGiveUp > 0 && time.Since(a.At) > viewActionGiveUp
 	status, reason := "sent", ""
 	if session, known := s.session(ctx, a.MachineID, a.Conversation); !known || !session.Assistant {
-		status, reason = "pending", i18n.T(s.lang(ctx), "assistant-view_actions.waiting_machine")
+		reason = i18n.T(s.lang(ctx), "assistant-view_actions.waiting_machine")
+		if expired {
+			status = "failed"
+		} else {
+			status = "pending"
+		}
 	} else {
 		var params map[string]any
 		if params, err = s.viewActionParams(ctx, *a); err == nil {
@@ -474,8 +615,8 @@ func (s *Service) deliverViewAction(parent context.Context, conversation, key st
 		}
 		if err != nil {
 			status, reason = "failed", err.Error()
-			if errors.Is(err, apierr.ErrOffline) || errors.Is(err, ErrNoDevice) {
-				status = "pending"
+			if retryable, waitReason := viewActionRetryable(s.lang(ctx), err); retryable && !expired {
+				status, reason = "pending", waitReason
 			}
 		}
 	}
@@ -484,6 +625,11 @@ func (s *Service) deliverViewAction(parent context.Context, conversation, key st
 	if err := st.SettleAssistantViewDelivery(finish, conversation, key, a.LeaseUntil, status, reason); err != nil {
 		s.logf("view action settle failed: %v", err)
 		return
+	}
+	if status == "pending" {
+		s.noteViewActionWaiting(conversation, key)
+	} else {
+		s.clearViewActionWaiting(conversation, key)
 	}
 	updated, err := st.AssistantViewAction(finish, conversation, key)
 	if err == nil && updated != nil {
@@ -505,7 +651,8 @@ func (s *Service) viewActionParams(ctx context.Context, a db.AssistantViewAction
 }
 
 func (s *Service) viewActionLoop(ctx context.Context) {
-	ticker := time.NewTicker(20 * time.Second)
+	wake := s.viewActionWakeChan()
+	ticker := time.NewTicker(viewActionTick)
 	defer ticker.Stop()
 	for {
 		if !s.hello(ctx).Assistant.Standby {
@@ -522,6 +669,7 @@ func (s *Service) viewActionLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case <-wake:
 		}
 	}
 }

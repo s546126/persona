@@ -60,6 +60,7 @@ func (n *Node) transcriptNavigation(ctx context.Context, id, method string, raw 
 		n.toolViews.attach(id, page.Items, false, nil)
 		n.ttft.annotate(id, page.Items, false)
 		page.Items = n.echoes.tag(id, echoInTranscript, page.Items)
+		markTextLang(page.Items)
 		return page, nil
 	}
 	return out, err

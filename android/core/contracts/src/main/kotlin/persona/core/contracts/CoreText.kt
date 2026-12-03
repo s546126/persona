@@ -377,6 +377,8 @@ data class CoreText(val key: Key, val args: List<Any> = emptyList()) {
         ChannelsUnsupported("This hub doesn’t support channels yet. Update the hub first"),
         ChannelNotFound("This channel is no longer on this hub"),
         InteractionGone("The request was already handled elsewhere"),
+        CodexAnswerUnconfirmed("Codex did not confirm the answer. Check the conversation or terminal before trying again."),
+        CodexAnswerGone("The answer could not be delivered because the Agent ended or the question is no longer open."),
         InteractionExpired("This request expired, so the answer wasn't delivered"),
         InteractionCancelled("The computer withdrew this request, so the answer wasn't delivered"),
         InteractionDismissed("This request was handed back to the computer, so the answer wasn't delivered"),

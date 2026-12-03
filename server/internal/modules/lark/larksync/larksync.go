@@ -124,13 +124,40 @@ func (r *run) read(ctx context.Context) error {
 		}
 		return nil
 	}
-	steps := []func(context.Context) error{r.readIM, r.readSearch, r.readDrive, r.readWiki, r.readDocSearch, r.readMinuteSearch, r.readLinkedDocs, r.readMinutes}
-	for _, step := range steps {
-		if r.overBudget() {
+	// In full mode, IM, search and Drive share the run's full deadline; wiki, doc search and minutes search each
+	// take at most half of the remaining budget when they start so a large personal wiki tree (or a deep first-pass
+	// search backfill) cannot starve downstream search, minutes, and linked-document readers.
+	type fullStep struct {
+		fn       func(context.Context) error
+		capShare bool // cap this step to half of the remaining budget so later readers always run
+	}
+	steps := []fullStep{
+		{r.readIM, false},
+		{r.readSearch, false},
+		{r.readDrive, false},
+		{r.readWiki, true},
+		{r.readDocSearch, true},
+		{r.readMinuteSearch, true},
+		{r.readLinkedDocs, false},
+		{r.readMinutes, false},
+	}
+	for _, st := range steps {
+		now := r.s.now()
+		if !now.Before(r.deadline) {
 			r.partial = true
 			return nil
 		}
-		if err := step(ctx); err != nil {
+		if st.capShare {
+			if rem := r.deadline.Sub(now); rem > 2*time.Second {
+				dl := now.Add(rem / 2)
+				r.stepDeadline = dl
+				r.sess.deadline = dl
+			}
+		}
+		err := st.fn(ctx)
+		r.stepDeadline = time.Time{}
+		r.sess.deadline = r.deadline
+		if err != nil {
 			return err
 		}
 	}

@@ -718,6 +718,12 @@ from colliding with its buttons.
 - **MarkdownUI draws every font at a whole point.** It sizes a run as `round(size × scale)`, so inline code at 0.88 em of 17 is 15, not
   14.96, and the first heading at 1.3 em is 22. A text view laid out to match it at the unrounded size ended a line of code most of a
   point short. Size em values with `ReplyMetrics.points`.
+- **A `Markdown` inside another's block loses the em around it and in its theme's `text`.** Its root reads the size its text style
+  arrives at, scales that with the text size, and sets it in points (scale back to 1), after its theme's `text`. A reply's
+  translation under each block (#20951) set `FontSize(.em(0.94))` in `text` and drew at the reply's full size, a table cell's
+  0.88 em around it too, and past the default text size the reply's already scaled size was scaled again. Give the inner theme's
+  `text` the unscaled base in points, as `persona` does, and put the em on its blocks (`markdownTextStyle` around the paragraph's
+  label and its line spacing). Found when Select Text's overlay, laid out at 0.94 em, missed the chat's lines (#21598).
 - **Laid out in Chinese, TextKit 1 handles a CJK closing bracket at a line's end differently from SwiftUI.** In a zh-Hans app both compress
   CJK punctuation, and TextKit 2 matches SwiftUI glyph for glyph. TextKit 1 draws a line-ending 」 or ） about 3 pt narrower and starts the next
   line half an em in (a little in, before an opening bracket). Lines ending in ，。、”： match. `LiftUITextView.wrappedStart` measures how

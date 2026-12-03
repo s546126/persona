@@ -25,6 +25,9 @@ const (
 	MethodKBExtensionDay        = "kb.extension_day"
 	MethodKBProviderCheckpoint  = "kb.provider_import_checkpoint"
 	MethodKBProviderSentMarkers = "kb.provider_sent_markers"
+	// MethodKBBodylessItems lists stored knowledge-base items that have a URL but no body content yet (internal
+	// manager-to-assistant read used to backfill link-only stubs; not on the extensions' allowlist).
+	MethodKBBodylessItems = "kb.bodyless_items"
 	// CodeKBConflict: an extension's kb.update touches fields the user or another extension holds; data is
 	// KBConflict.
 	CodeKBConflict = "conflict"
@@ -64,6 +67,7 @@ var (
 
 	KBProviderCheckpointMethod  = buswire.Method[KBProviderRequest, wire.KBImportCheckpointResult]{Name: MethodKBProviderCheckpoint}
 	KBProviderSentMarkersMethod = buswire.Method[KBProviderRequest, wire.KBSentMarkersResult]{Name: MethodKBProviderSentMarkers}
+	KBBodylessItemsMethod       = buswire.Method[KBBodylessItemsParams, KBBodylessItemsResult]{Name: MethodKBBodylessItems}
 )
 
 // KBProviderRequest is the manager's authenticated installation and its bounded query.
@@ -184,4 +188,25 @@ type KBUpdateResult struct {
 	Before map[string]json.RawMessage `json:"before,omitempty"`
 	// Ignored: fields the update carried that its kind does not use, not applied, each with why.
 	Ignored []kbwire.IgnoredField `json:"ignored,omitempty"`
+}
+
+// KBBodylessItemsParams asks for stored items carrying a URL without body content.
+type KBBodylessItemsParams struct {
+	Kinds         []KBEntityKind `json:"kinds,omitempty"`          // default: docs, meetings
+	ExcludeSource string         `json:"exclude_source,omitempty"` // optional connector/source id to skip
+	Limit         int            `json:"limit,omitempty"`          // default 500, at most 2000
+}
+
+// KBBodylessItem is one link-only knowledge-base item returned by kb.bodyless_items.
+type KBBodylessItem struct {
+	Kind   KBEntityKind `json:"kind"`
+	ID     KBEntityID   `json:"id"`
+	Source string       `json:"source,omitempty"`
+	URL    string       `json:"url"`
+	At     string       `json:"at,omitempty"` // RFC 3339 UTC when known
+}
+
+// KBBodylessItemsResult is kb.bodyless_items' answer.
+type KBBodylessItemsResult struct {
+	Items []KBBodylessItem `json:"items"`
 }

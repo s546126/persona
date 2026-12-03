@@ -492,6 +492,8 @@ type TodoEdit struct {
 	// CloseGuard reads the caller's current in-memory close protections while the edit can still be rolled back.
 	// It must not access the database.
 	CloseGuard func() error
+	// PersonalFields saves the personal checklist details in the same transaction as the to-do edit.
+	PersonalFields *PersonalTodoFieldsEdit
 	// RestartWorkAt starts a new work round at this time when Done is false, even if the task was already open.
 	RestartWorkAt *time.Time
 	SetDue        bool
@@ -698,6 +700,11 @@ func EditTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, updatedAt
 	}
 	if cur.DoneAt != nil && e.Done != nil && *e.Done && e.CloseGuard != nil {
 		if err := e.CloseGuard(); err != nil {
+			return nil, err
+		}
+	}
+	if e.PersonalFields != nil {
+		if err := upsertPersonalTodoFieldsTx(ctx, tx, id, *e.PersonalFields); err != nil {
 			return nil, err
 		}
 	}

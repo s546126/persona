@@ -514,10 +514,15 @@ func (h *Manager) personaSettings(ctx context.Context, machineID, sessionID stri
 		CreatedAt:     time.Now().UTC(), ExpiresAt: time.Now().Add(15 * time.Minute).UTC()}
 	proposal := change.summary
 	expectedDigest := change.effectiveDigest(s.key, a.Action, proposal)
+	replacement := machineID + "\x00" + sessionID + "\x00setting\x00" + s.key
+	deniedText := "The user declined the change: nothing changed."
+	unansweredText := prompts.RenderSettingUnanswered()
+	durable := buildSettingDurable(machineID, sessionID, a.Action, s.key, a.ID, a.Value, proposal, expectedDigest, sensitive, ix, replacement, deniedText, unansweredText)
 	outcome, err := h.waitPrepared(ctx, ix, approval.Operation{
-		Replacement: machineID + "\x00" + sessionID + "\x00setting\x00" + s.key,
-		Denied:      "The user declined the change: nothing changed.",
-		Unanswered:  prompts.RenderSettingUnanswered(),
+		Replacement: replacement,
+		Denied:      deniedText,
+		Unanswered:  unansweredText,
+		Durable:     durable,
 		Apply: func(ctx context.Context, r proto.Resolution) (string, error) {
 			// Before clarification the original caller still owns this apply. If it
 			// stopped waiting while the answer arrived, preserve the old no-caller/

@@ -481,3 +481,142 @@ func TestDirectionClearPreservesSupervisionReport(t *testing.T) {
 		t.Fatalf("report or clear changed task ownership: %+v", stored)
 	}
 }
+
+func TestDirectionClearIdleAndBusyStates(t *testing.T) {
+	t.Run("at-rest node statuses succeed even with stale hub row or legacy unverified reason", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			rowStatus string
+			turnState map[string]any
+		}{
+			{
+				name:      "done node with unknown hub row and legacy reason",
+				rowStatus: proto.StatusUnknown,
+				turnState: map[string]any{"status": proto.StatusDone, "reason": "segment_turn_unverified"},
+			},
+			{
+				name:      "done node with stale working hub row and legacy reason",
+				rowStatus: proto.StatusWorking,
+				turnState: map[string]any{"status": proto.StatusDone, "reason": "segment_turn_unverified"},
+			},
+			{
+				name:      "interrupted node with unknown hub row",
+				rowStatus: proto.StatusUnknown,
+				turnState: map[string]any{"status": proto.StatusInterrupted},
+			},
+			{
+				name:      "offline node with unknown hub row",
+				rowStatus: proto.StatusUnknown,
+				turnState: map[string]any{"status": proto.StatusOffline},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				s, d, devices := clearTestFixture(t, tc.rowStatus, true)
+				clearTestWrapNode(devices, func(previous func(string, json.RawMessage) (any, error), method string, raw json.RawMessage) (any, error) {
+					if method == "assistant.segment.turn" {
+						return tc.turnState, nil
+					}
+					return previous(method, raw)
+				})
+				status, out := clearTestPost(t, s, "lead-chat", "")
+				if status != http.StatusOK || out["phase"] != "accepted" {
+					t.Fatalf("expected idle clear 200 accepted, got HTTP %d: %v", status, out)
+				}
+				c, err := d.LogicalConversation(t.Context(), "server", "lead-chat")
+				if err != nil || c == nil || c.Epoch != 2 {
+					t.Fatalf("expected activated cleared segment, got %+v %v", c, err)
+				}
+			})
+		}
+	})
+
+	t.Run("running turn without turn ID still refuses without interrupting", func(t *testing.T) {
+		s, _, devices := clearTestFixture(t, proto.StatusWorking, true)
+		clearTestWrapNode(devices, func(previous func(string, json.RawMessage) (any, error), method string, raw json.RawMessage) (any, error) {
+			if method == "assistant.segment.turn" {
+				return map[string]any{"status": proto.StatusWorking, "reason": "segment_turn_unverified"}, nil
+			}
+			return previous(method, raw)
+		})
+		status, out := clearTestPost(t, s, "lead-chat", "")
+		if status != http.StatusConflict || out["code"] != "segment_turn_unverified" {
+			t.Fatalf("expected 409 segment_turn_unverified for working unverified turn, got HTTP %d: %v", status, out)
+		}
+		if calls := devices.callsTo("server", "assistant.segment.interrupt"); len(calls) != 0 {
+			t.Fatalf("must not interrupt unverified running turn: %s", calls)
+		}
+		if calls := devices.callsTo("server", "session.interrupt"); len(calls) != 0 {
+			t.Fatalf("must not send session.interrupt: %s", calls)
+		}
+		if calls := devices.callsTo("server", "assistant.segment.prepare"); len(calls) != 0 {
+			t.Fatalf("must not prepare new segment for running turn: %s", calls)
+		}
+	})
+
+	t.Run("unknown node status fails closed even when cached hub row is idle", func(t *testing.T) {
+		s, _, devices := clearTestFixture(t, proto.StatusIdle, true)
+		clearTestWrapNode(devices, func(previous func(string, json.RawMessage) (any, error), method string, raw json.RawMessage) (any, error) {
+			if method == "assistant.segment.turn" {
+				return map[string]any{"status": proto.StatusUnknown, "reason": "segment_turn_unverified"}, nil
+			}
+			return previous(method, raw)
+		})
+		status, out := clearTestPost(t, s, "lead-chat", "")
+		if status != http.StatusConflict || out["code"] != "segment_turn_unverified" {
+			t.Fatalf("expected fail-closed 409 segment_turn_unverified, got HTTP %d: %v", status, out)
+		}
+		if calls := devices.callsTo("server", "assistant.segment.prepare"); len(calls) != 0 {
+			t.Fatalf("must not prepare new segment when node status is unknown: %s", calls)
+		}
+	})
+
+	t.Run("background work and non-turn busy states report specific refusal codes", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			mutate func(*proto.Session)
+			want   string
+		}{
+			{
+				name:   "background task running",
+				mutate: func(row *proto.Session) { row.Background = []proto.BackgroundTask{{ID: "bg-1", Kind: "monitor"}} },
+				want:   "segment_background_work",
+			},
+			{
+				name:   "queued input waiting",
+				mutate: func(row *proto.Session) { row.Queued = []string{"next message"} },
+				want:   "busy",
+			},
+			{
+				name:   "compaction running",
+				mutate: func(row *proto.Session) { row.Compaction = &proto.Compaction{State: proto.CompactionRunning} },
+				want:   "busy",
+			},
+			{
+				name:   "session starting",
+				mutate: func(row *proto.Session) { row.Starting = true },
+				want:   "busy",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				s, _, devices := clearTestFixture(t, proto.StatusDone, true)
+				rows, _ := devices.Sessions("server")
+				for i := range rows {
+					if rows[i].SessionID == "lead-chat" {
+						tc.mutate(&rows[i])
+					}
+				}
+				devices.setSessions("server", rows)
+				clearTestWrapNode(devices, func(previous func(string, json.RawMessage) (any, error), method string, raw json.RawMessage) (any, error) {
+					if method == "assistant.segment.turn" {
+						return map[string]any{"status": proto.StatusDone, "reason": "segment_turn_unverified"}, nil
+					}
+					return previous(method, raw)
+				})
+				status, out := clearTestPost(t, s, "lead-chat", "")
+				if status != http.StatusConflict || out["code"] != tc.want {
+					t.Fatalf("expected 409 %s, got HTTP %d: %v", tc.want, status, out)
+				}
+			})
+		}
+	})
+}

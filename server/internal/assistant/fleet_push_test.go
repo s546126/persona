@@ -6,6 +6,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -648,4 +649,80 @@ func TestDoneAlertBodyStartsWithTheReport(t *testing.T) {
 	if !strings.HasPrefix(text, "今天的进展") || !strings.HasSuffix(text, "已经发给它了。") {
 		t.Fatalf("body %q", text)
 	}
+}
+
+func waitInputPush(t *testing.T, ft *fleetTest, before int) Notification {
+	t.Helper()
+	got := ft.pushesOf(assistantwire.NotifyInput, before+1, time.Second)
+	if len(got) != before+1 {
+		t.Fatalf("NotifyInput pushes = %d, want %d", len(got), before+1)
+	}
+	return got[before]
+}
+
+// notifyInteractionAt fills levels only when the caller did not explicitly name one, so escalation levels survive.
+func TestNotifyInteractionAtDerivesAndPreservesLevel(t *testing.T) {
+	ft := newFleetTestNoStore(t)
+	internalAsk := proto.Interaction{ID: "ix_internal", MachineID: "mac", SessionID: "s1", Kind: proto.IxQuestion,
+		ToolName: cardAskUser, ToolInput: json.RawMessage(`{"decision_scope":"internal"}`)}
+	cases := []struct {
+		name  string
+		ix    proto.Interaction
+		level string
+		want  string
+	}{
+		{"internal ask_user derives P1", internalAsk, "", assistantwire.LevelP1},
+		{"agent permission derives P1", proto.Interaction{ID: "ix_perm", MachineID: "mac", SessionID: "s1", Kind: proto.IxPermission, ToolName: "Bash"}, "", assistantwire.LevelP1},
+		{"a secret form derives P0", proto.Interaction{ID: "ix_secret", MachineID: "mac", SessionID: "s1", Kind: proto.IxQuestion, Secret: true}, "", assistantwire.LevelP0},
+		{"an explicit escalation P1 is preserved", proto.Interaction{ID: "ix_escalation", MachineID: "mac", SessionID: "s1", Kind: proto.IxPermission, ToolName: "Bash"}, escalateLevel(whyPriority, false), assistantwire.LevelP1},
+		{"an explicit escalation P0 is preserved", proto.Interaction{ID: "ix_escalation_p0", MachineID: "mac", SessionID: "s1", Kind: proto.IxPermission, ToolName: "Bash"}, escalateLevel(whyIrreversible, false), assistantwire.LevelP0},
+		{"an explicit P2 is preserved", proto.Interaction{ID: "ix_p2", MachineID: "mac", SessionID: "s1", Kind: proto.IxQuestion}, assistantwire.LevelP2, assistantwire.LevelP2},
+	}
+	for i, tc := range cases {
+		ft.s.notifyInteractionAt(tc.ix, "Mac", false, tc.level, "", "")
+		if got := waitInputPush(t, ft, i); got.Level != tc.want {
+			t.Fatalf("%s: level = %q, want %q", tc.name, got.Level, tc.want)
+		}
+	}
+
+	// The owner-turn ledger source is Service-owned runtime state; it must stay an owner P0 even though a static
+	// question interaction would classify as a non-owner card.
+	ownerTurn := proto.Interaction{ID: "ix_owner_turn", MachineID: "mac", SessionID: "s1", Kind: proto.IxQuestion, ToolName: "work_card"}
+	ft.s.cardAsks.Store(ownerTurn.ID, cardOwnerTurnQuestion)
+	t.Cleanup(func() { ft.s.cardAsks.Delete(ownerTurn.ID) })
+	ft.s.notifyInteractionAt(ownerTurn, "Mac", false, "", "", "")
+	if got := waitInputPush(t, ft, len(cases)); got.Level != assistantwire.LevelP0 {
+		t.Fatalf("owner-turn level = %q, want P0", got.Level)
+	}
+}
+
+// The 30-minute reminder goes through the same level derivation, so a P1 non-owner card cannot become P0 on its second push.
+func TestPendingReminderKeepsDerivedCardPushLevel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ft := newFleetTestNoStore(t)
+		ix := proto.Interaction{
+			ID:        "ix_remind_p1",
+			MachineID: "mac",
+			SessionID: "s1",
+			Kind:      proto.IxQuestion,
+			ToolName:  cardAskUser,
+			ToolInput: json.RawMessage(`{"decision_scope":"internal"}`),
+			ExpiresAt: time.Now().Add(2 * time.Hour).UTC(),
+		}
+		ft.s.fleet.mu.Lock()
+		ft.s.ixMapLocked()[ix.ID] = &pending{ix: ix, told: true}
+		ft.s.fleet.mu.Unlock()
+		ft.s.notifyInteraction(ix, "Mac", false)
+		ft.s.armPendingReminder(ix)
+
+		first := waitInputPush(t, ft, 0)
+		if first.Level != assistantwire.LevelP1 {
+			t.Fatalf("initial level = %q, want P1", first.Level)
+		}
+		elapse(pendingReminderDelay + time.Second)
+		second := waitInputPush(t, ft, 1)
+		if second.Level != assistantwire.LevelP1 {
+			t.Fatalf("reminder level = %q, want P1", second.Level)
+		}
+	})
 }

@@ -189,13 +189,33 @@ internal fun InboxSameMatterSheet(
 
 /** The event page's More menu. It opens the picker lazily, including when this item has no visible line. */
 @Composable
-internal fun InboxSameMatterMenu(repository: InboxRepository, record: InboxRecord, onLinked: () -> Unit) {
+internal fun InboxSameMatterMenu(
+    repository: InboxRepository,
+    record: InboxRecord,
+    onLinked: () -> Unit,
+    externalSources: persona.core.contracts.api.ExternalSourcesApi? = null,
+) {
     var menu by remember(record.item.id) { mutableStateOf(false) }
     var showSame by remember(record.item.id) { mutableStateOf(false) }
+    var showConnectSource by remember(record.item.id) { mutableStateOf(false) }
+    val snapshot by repository.snapshot.collectAsStateWithLifecycle()
+    val externalRef = record.event.externalPath.firstOrNull()
+    val extApi = rememberInboxExternalSourcesApi(externalSources, record.manager)
     JIconButton(PersonaIcons.more, stringResource(R.string.inbox_more), onClick = { menu = true })
-    if (menu) JActionSheet(title = record.item.title, onDismiss = { menu = false }, actions = listOf(
-        JAction(stringResource(R.string.inbox_line_same), PersonaIcons.link, onClick = { showSame = true }),
-    ))
+    if (menu) JActionSheet(title = record.item.title, onDismiss = { menu = false }, actions = buildList {
+        add(JAction(stringResource(R.string.inbox_line_same), PersonaIcons.link, onClick = { showSame = true }))
+        if (externalRef != null && extApi != null) {
+            add(JAction(stringResource(R.string.inbox_ext_src_connect), PersonaIcons.goal, onClick = { showConnectSource = true }))
+        }
+    })
     if (showSame) InboxSameMatterSheet(repository, record, initialTree = null,
         onDismiss = { showSame = false }, onLinked = { onLinked() })
+    if (showConnectSource && externalRef != null && extApi != null) {
+        InboxExternalSourceBindingSheet(
+            api = extApi,
+            record = record,
+            allRecords = snapshot.records,
+            onClose = { showConnectSource = false },
+        )
+    }
 }

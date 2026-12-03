@@ -421,7 +421,11 @@ running Agent to another provider".
   and herdr reports the agent blocked. A launcher switch about to be carried out (a message with `apply_switch` or
   `switch_now`, or `session.switch`) answers it with the first choice when that one is selected, waits up to 10 s for the
   question to go and the agent to be idle, and goes on; it never picks the credits or the wait in the terminal. Any other
-  dialog, or the question with another choice selected, still makes the switch wait (`switch_busy`).
+  dialog, or the question with another choice selected, still makes the switch wait (`switch_busy`). The assistant
+  makes a screen card of the question; its approval guard on `agent_switch` and `agents_switch` (queued switches
+  included) lets the switch through to the node only when that card, with stop and wait selected, is all the agent
+  waits on, and it is then switched with `agents/limit_continue` (#21797). Any other card, alone or beside it, still
+  refuses the switch. Node and assistant read the screen with the same matcher (`screen.LimitQuestionStopSelected`).
 - **Many at once** (`agents_switch`, #6008): when the user asks, the assistant moves a list of agents, or every running
   Claude Code agent on a computer and/or launcher, with one confirmation. One a usage limit stopped is switched with the
   continuation (`switch_now`); an idle one is switched with no message (node `session.switch`, capability
@@ -1595,3 +1599,18 @@ Claude Code has Allow All (`bypassPermissions`) in its Shift+Tab cycle only when
   (herdr), on a launcher Persona can tell, in a folder it can tell. Runtimes, Antigravity, Codex and sessions outside
   Persona's terminals keep the refusal. The restart is kept in the node's memory (shared by a resident node's Nodes), so
   a node restart forgets it rather than restarting the agent later without the user knowing.
+
+## Follow-ups inside a running terminal turn (#19397)
+
+Persona reuses Claude Code's native Send now for a message just submitted to a working terminal Agent. It presses
+only a verified native binding (`ctrl+enter` or `ctrl+x ctrl+s`) that the current screen advertises, and only when the transcript queue contains exactly that one message. A fresh colored screen must show that message and an empty input box; drafts and dialogs refuse automatic keys.
+It never uses the peer inbox's `priority: now`, Escape, a new prompt or a custom hook injection to force delivery.
+
+Success requires the exact message's `queue-operation remove` with `reason: "absorbed_mid_turn"`, not just a missing
+screen hint. Unknown hints, another queued message or missing identity keep the normal queue; an uncertain key/write
+is never replayed. Native AskUserQuestion cards still answer the original waiting PermissionRequest hook directly.
+
+Measured on Claude Code2.1.332 in an isolated terminal: ctrl+enter absorbed the follow-up mid-turn while the original
+60-second foreground command continued in the background and completed normally. Model consumption is separate from
+queue acceptance and is verified with an explicit marker before that original command finishes. The peer inbox's
+`next` can also be absorbed at a later tool boundary; its `now` cuts the current turn and is not equivalent to TUI Send now.

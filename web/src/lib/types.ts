@@ -848,6 +848,10 @@ export interface Item {
   /** The model that wrote this assistant item, as its transcript records it (proto.Item.Model, #5034); absent when the
    *  transcript does not say and from older nodes. Drawn only as a divider where the replies' model changes. */
   model?: string;
+  /** The language an assistant reply is written in, "zh", "ja" or "en" (proto.Item.TextLang, #21695): set by the hub,
+   *  absent when it can't tell and from older hubs. A reply already in the interface language gets no Translate button
+   *  (lib/reply-translation.ts offersTranslation). */
+  text_lang?: string;
   /** The tokens of the model requests this item stands for, one entry per model and speed (proto.Item.Usage, #5426):
    *  a Claude Code request's on its first item, a Codex turn's total on its turn_duration item, a finished subagent's on
    *  its result or notice. Absent from older nodes. lib/turn-usage.ts sums an exchange's into its usage. */
@@ -1137,6 +1141,9 @@ export interface Interaction {
   id: string;
   can_queue_answer?: boolean;
   answer_delivery?: "queued" | "unconfirmed" | "input_draft" | "dialog_open";
+  answer_queued_at?: string;
+  answer_wait_reason?: string;
+  can_interrupt_answer?: boolean;
   /** Authoritative interaction for a display-only copy; aggregates count only cards without this field. */
   mirror_of?: string;
   /** The manager it belongs to (docs/protocol/protocol.md "Per-manager routing"); none: the default one. */
@@ -1451,6 +1458,9 @@ export interface UndeliveredMessage {
   error?: string;
   /** A failed message that can only be deleted. */
   delete_only?: boolean;
+  /** True when a waiting kept message is queued behind active conversation work (busy, compacting, or earlier queued
+   *  messages) rather than delayed by an offline computer or startup failure. */
+  queued?: boolean;
   /** Held for an Agent while its computer was away (#10661): that computer's name. `error` is then the whole line to
    *  show under the bubble, and Retry / Delete go to the session's held routes (lib/undelivered-actions.ts). */
   computer?: string;

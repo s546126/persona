@@ -112,6 +112,11 @@ func TestTaskWorkspaceOrchestrationToolsPostgres(t *testing.T) {
 		t.Fatalf("workspace_hierarchy_set: %+v", set)
 	}
 	call("workspace_hierarchy_set", fmt.Sprintf(`{"task_id":%q,"part_of":%q}`, child, source.ID))
+	childTree := pureCoreJSON[assistantwire.WorkspaceHierarchy](t,
+		call("workspace_hierarchy_get", fmt.Sprintf(`{"task_id":%q}`, child)))
+	if childTree.Parent == nil || childTree.Parent.ID.String() != source.ID || childTree.Parent.Title != assistantwire.TaskTitle(source.Title) {
+		t.Fatalf("tool parent summary = %+v", childTree.Parent)
+	}
 	merge := pureCoreJSON[assistantwire.WorkspaceMergeResult](t,
 		call("workspace_merge", fmt.Sprintf(`{"target_id":%q,"source_id":%q}`, target.ID, source.ID)))
 	if !slices.Equal(merge.ReparentedChildren, []assistantwire.TaskID{child}) {
@@ -121,6 +126,10 @@ func TestTaskWorkspaceOrchestrationToolsPostgres(t *testing.T) {
 	toolTree := call("workspace_hierarchy_get", fmt.Sprintf(`{"task_id":%q}`, target.ID))
 	if string(toolTree) != strings.TrimSpace(httpTree) {
 		t.Fatalf("tool hierarchy differs from HTTP: %s, HTTP %s", toolTree, httpTree)
+	}
+	if got := pureCoreJSON[assistantwire.WorkspaceHierarchy](t, toolTree); len(got.ChildItems) != 1 ||
+		got.ChildItems[0].ID != child || got.ChildItems[0].Title != "Prepare the release" {
+		t.Fatalf("tool child summary = %+v", got.ChildItems)
 	}
 }
 

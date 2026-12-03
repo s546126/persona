@@ -47,8 +47,8 @@ func (s *Service) ledgerCardDecisions(ctx context.Context, ix proto.Interaction,
 				}
 			}
 		}
-		e := proto.AssistantEntry{ID: entrySourceID("card", ix.MachineID, ix.ID, q.Question), Type: "decision", Text: q.Question + ": " + answer, Quote: answer,
-			OriginSpace: s.entriesSourceSpace(ctx, ix.MachineID, ix.SessionID), Source: proto.AssistantEntrySource{Machine: ix.MachineID, Session: ix.SessionID, Card: ix.ID}, Scope: proto.AssistantEntryScope{Executor: "system", Machine: []string{ix.MachineID}, Personal: true},
+		e := proto.AssistantEntry{ID: proto.AssistantEntryID(entrySourceID("card", ix.MachineID, ix.ID, q.Question)), Type: "decision", Text: q.Question + ": " + answer, Quote: answer,
+			OriginSpace: s.entriesSourceSpace(ctx, ix.MachineID, ix.SessionID), Source: proto.AssistantEntrySource{Machine: ix.MachineID, Session: ix.SessionID, Card: proto.AssistantEntryCardID(ix.ID)}, Scope: proto.AssistantEntryScope{Executor: "system", Machine: []string{ix.MachineID}, Personal: true},
 			Trust: "user_verbatim", By: "user", Status: "active", Decision: &proto.AssistantEntryDecision{Options: options, Selected: selected, Rejected: rejected, Reason: r.Reason, Reversible: ix.Reversible}}
 		if _, err := st.AppendAssistantEntry(ctx, e); err != nil {
 			return err
@@ -109,17 +109,36 @@ func (s *Service) toolEntries(ctx context.Context, machine, session, name string
 		return string(b), err
 	}
 	var in struct {
-		Entry      proto.AssistantEntry   `json:"entry"`
-		UserQuotes []proto.AssistantEntry `json:"user_quotes"`
+		Entry      json.RawMessage   `json:"entry"`
+		UserQuotes []json.RawMessage `json:"user_quotes"`
 	}
 	if err := strictParams(name, args, &in); err != nil {
 		return "", err
+	}
+	// The outer decoder's DisallowUnknownFields stops at AssistantEntry's
+	// custom UnmarshalJSON, so the envelope keeps the raw entry bytes and each
+	// one is decoded strictly here: a misspelt field inside entry or a nested
+	// user quote must fail the call, never be silently dropped. The ledger's
+	// storage read path still uses the lenient decoder.
+	var entry proto.AssistantEntry
+	if len(in.Entry) > 0 {
+		if err := entry.UnmarshalJSONStrict(in.Entry); err != nil {
+			return "", conversationsInvalid(name, err.Error())
+		}
+	}
+	quotes := make([]proto.AssistantEntry, 0, len(in.UserQuotes))
+	for _, raw := range in.UserQuotes {
+		var q proto.AssistantEntry
+		if err := q.UnmarshalJSONStrict(raw); err != nil {
+			return "", conversationsInvalid(name, err.Error())
+		}
+		quotes = append(quotes, q)
 	}
 	st := s.entriesDB()
 	if st == nil {
 		return "", errors.New("entries require the manager database")
 	}
-	e := in.Entry
+	e := entry
 	e.ID = "entry_pending"
 	e.Type = "decision"
 	e.By = "agent"
@@ -144,12 +163,12 @@ func (s *Service) toolEntries(ctx context.Context, machine, session, name string
 	}
 	// Validate every quote before making any writes. user_quotes is a bounded
 	// source inlet; it cannot publish verified user trust or invoke I6.
-	if len(in.UserQuotes) > 20 {
+	if len(quotes) > 20 {
 		return "", errors.New("at most 20 user_quotes")
 	}
-	for i := range in.UserQuotes {
-		q := &in.UserQuotes[i]
-		q.ID = entrySourceID("quote", q.Source.Machine, q.Source.Session, q.Source.Message, q.Quote)
+	for i := range quotes {
+		q := &quotes[i]
+		q.ID = proto.AssistantEntryID(entrySourceID("quote", q.Source.Machine, q.Source.Session, q.Source.Message, q.Quote))
 		q.By = "user"
 		q.Trust = "inferred"
 		q.Status = "active"
@@ -188,12 +207,12 @@ func (s *Service) toolEntries(ctx context.Context, machine, session, name string
 	// Bind replays to the complete normalized request, before the server assigns at.
 	db.NormalizeAssistantEntry(&e)
 	rawEntry, _ := json.Marshal(e)
-	e.ID = entrySourceID("decision", machine, session, string(rawEntry))
+	e.ID = proto.AssistantEntryID(entrySourceID("decision", machine, session, string(rawEntry)))
 	e, err = st.AppendAssistantEntry(ctx, e)
 	if err != nil {
 		return "", err
 	}
-	for _, q := range in.UserQuotes {
+	for _, q := range quotes {
 		if _, err := st.AppendAssistantEntry(ctx, q); err != nil {
 			return "", err
 		}

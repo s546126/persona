@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,8 +22,11 @@ const assistantHome = "/home/u/.persona/assistant"
 // the main conversation conv1 supervises it and no leader is configured), its agents s1 and s2 on mac.
 type routeEnv struct {
 	*fleetTest
-	todo   Todo
-	agents []proto.Session // mac's sessions
+	todo        Todo
+	agents      []proto.Session // mac's sessions
+	raiseCtx    context.Context
+	raiseCancel context.CancelFunc
+	raiseWG     sync.WaitGroup
 }
 
 func newRouteEnv(t *testing.T, st Store, leaders bool) *routeEnv {
@@ -44,6 +48,7 @@ func newRouteEnvWith(t *testing.T, st Store, leaders bool, server func(convs []p
 	}
 	s, f := ft.s, ft.f
 	shortSupervise(t, s)
+	stopHolds(t, s)
 	noDirectionsTimers(s)
 	askHoldFor = time.Hour // tests move cards up by hand (askTick)
 	ctx := context.Background()
@@ -82,7 +87,22 @@ func newRouteEnvWith(t *testing.T, st Store, leaders bool, server func(convs []p
 			t.Fatal(err)
 		}
 	}
-	return &routeEnv{fleetTest: ft, todo: todoNow(s, todo.ID), agents: agents}
+	raiseCtx, raiseCancel := context.WithCancel(context.Background())
+	env := &routeEnv{fleetTest: ft, todo: todoNow(s, todo.ID), agents: agents, raiseCtx: raiseCtx, raiseCancel: raiseCancel}
+	t.Cleanup(func() {
+		env.raiseCancel()
+		env.raiseWG.Wait()
+		s.fleet.mu.Lock()
+		for _, p := range s.fleet.interactions {
+			if p.orphaned != nil {
+				p.orphaned.Stop()
+				p.orphaned = nil
+			}
+		}
+		s.fleet.mu.Unlock()
+		waitAnsweredCardHooks(t, s)
+	})
+	return env
 }
 
 func askQuestion(id, session string) proto.Interaction {
@@ -96,14 +116,30 @@ func askPermission(id, session string) proto.Interaction {
 		ToolInput: []byte(`{"command":"git push origin feat/x"}`), CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(time.Hour).UTC()}
 }
 
-// raise asks ix as a hook would; the channel has its answer once it has one.
+// raise asks ix as a hook would; the channel has its answer once it has one. It waits for registration and
+// announcement to finish (or an early return) so callers see the settled initial route before asserting or exiting.
 func (e *routeEnv) raise(ix proto.Interaction) <-chan proto.Resolution {
+	e.t.Helper()
 	out := make(chan proto.Resolution, 1)
+	ready := make(chan struct{})
+	done := make(chan struct{})
+	ctx := e.raiseCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	e.raiseWG.Add(1)
 	go func() {
-		res, _ := e.s.waitInteraction(context.Background(), ix)
+		defer e.raiseWG.Done()
+		defer close(done)
+		res, _ := e.s.waitInteractionReady(ctx, ix, nil, ready)
 		out <- res
 	}()
-	e.waitPendingID(ix.ID)
+	select {
+	case <-ready:
+	case <-done:
+	case <-time.After(5 * time.Second):
+		e.t.Fatalf("timed out waiting for card %s", ix.ID)
+	}
 	return out
 }
 
@@ -1148,6 +1184,97 @@ func TestAskWithoutLeadersRoutesSupervisedAsksToMain(t *testing.T) {
 	}
 }
 
+func unroutedAgentPlan(id, session string) proto.Interaction {
+	now := time.Now().UTC()
+	return proto.Interaction{
+		ID: id, MachineID: "mac", SessionID: session, Kind: proto.IxPlan,
+		ToolName: "ExitPlanMode", Plan: "Run the routine checks and report the result.",
+		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}
+}
+
+// A task that itself waits for the user cannot put an unrouted non-six-class Agent plan back through an owner push.
+// The card stays visible in the app and records that no internal route could hold it.
+func TestNeedsUserTaskKeepsUnroutedAgentPlanInApp(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	ctx := context.Background()
+	if _, _, err := e.s.updateSupervision(ctx, e.todo.ID, func(v *Supervision) bool {
+		v.State = reviewNeedsUser
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ix := unroutedAgentPlan("ix_needs_user_plan", "worker-1")
+	if _, _, _, ok := e.s.askLadder(ctx, ix); ok {
+		t.Fatal("askLadder routed a plan on a task waiting for the user")
+	}
+	done := e.raise(ix)
+	waitFor(t, "route-unavailable work event", func() bool {
+		return len(workEventsOf(e.s, "ask_internal_unavailable")) == 1
+	})
+	if e.pushesOf(ix.ID) != 0 {
+		t.Fatal("an unrouted Agent plan pushed to the owner")
+	}
+	if got := e.lastShown(ix.ID); got.Delegating {
+		t.Fatal("the unrouted plan still looks held by a supervisor")
+	}
+	if _, pending := e.s.pendingIx(ix.ID); !pending {
+		t.Fatal("the unrouted plan disappeared from the app")
+	}
+	if err := e.s.resolve(ix.ID, proto.Resolution{Dismiss: true}); err != nil {
+		t.Fatal(err)
+	}
+	answerOf(t, done)
+}
+
+// An Agent-supervised worker has no screen-card supervisor ladder for other card kinds. Its non-six-class plan also
+// must not reach the owner when the ladder is unavailable.
+func TestAgentSupervisedPlanStaysInAppWithoutOwnerPush(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	ctx := context.Background()
+	leaderTodo, err := e.s.createTodo(ctx, "Leader task", "", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.superviseTodo(ctx, leaderTodo.ID, "conv1", nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.linkTodoAgentWithSource(ctx, leaderTodo.ID, "mac", "task-leader-1", "Leader", "/code/app", "claude", "", sourceLeader, ""); err != nil {
+		t.Fatal(err)
+	}
+	workerTodo, err := e.s.createTodo(ctx, "Worker task", "", leaderRef("mac", "task-leader-1"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.superviseTodo(ctx, workerTodo.ID, leaderRef("mac", "task-leader-1"), nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.linkTodoAgent(ctx, workerTodo.ID, "mac", "sub-worker-1", "Worker", "/code/app", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	ix := unroutedAgentPlan("ix_agent_supervised_plan", "sub-worker-1")
+	if _, _, _, ok := e.s.askLadder(ctx, ix); ok {
+		t.Fatal("askLadder routed a non-screen card for an Agent-supervised worker")
+	}
+	done := e.raise(ix)
+	waitFor(t, "route-unavailable work event", func() bool {
+		return len(workEventsOf(e.s, "ask_internal_unavailable")) == 1
+	})
+	if e.pushesOf(ix.ID) != 0 {
+		t.Fatal("an Agent-supervised worker's unrouted plan pushed to the owner")
+	}
+	if got := e.lastShown(ix.ID); got.Delegating {
+		t.Fatal("the unrouted plan still looks held by a supervisor")
+	}
+	if _, pending := e.s.pendingIx(ix.ID); !pending {
+		t.Fatal("the unrouted plan disappeared from the app")
+	}
+	if err := e.s.resolve(ix.ID, proto.Resolution{Dismiss: true}); err != nil {
+		t.Fatal(err)
+	}
+	answerOf(t, done)
+}
+
 // What a leader reads of the cards handed to it, and what the main conversation reads of the leader's escalation.
 func TestGoldenSuperviseAsk(t *testing.T) {
 	got := prompts.RenderSupervise(prompts.Supervise{Leader: true, Asked: true, AskMinutes: 5,
@@ -1685,4 +1812,18 @@ func TestAskSideConversationFallbacksAndEdgeCases(t *testing.T) {
 			t.Fatalf("main did not receive handed-over ask after side archive:\n%s", mn)
 		}
 	})
+}
+
+// ask_escalate names the task as the model wrote it when no open supervised task has that id: the id is looked up
+// trimmed, and the error keeps its spaces (the same words as before the arguments were parsed on their own).
+func TestAskEscalateUnknownTaskEchoesTheRawID(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	_, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"todo_id": " missing ", "reason": "x"})
+	if err == nil || err.Error() != "no open supervised task  missing " {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"todo_id": "a", "interaction_id": "b", "reason": "x"}); err == nil ||
+		err.Error() != "provide exactly one of todo_id and interaction_id" {
+		t.Fatalf("got %v", err)
+	}
 }

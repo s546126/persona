@@ -1257,6 +1257,8 @@ func escalateLevel(why string, p0 bool) string {
 
 // askEscalateArgs is what ask_escalate is called with, checked and trimmed (parseAskEscalateArgs).
 type askEscalateArgs struct {
+	// RawTodoID is todo_id as the model wrote it: the unknown-task error names it so, with its spaces.
+	RawTodoID             string
 	TodoID, InteractionID string
 	Reason, Recommend     string
 	WhyOwner              string
@@ -1290,7 +1292,7 @@ func parseAskEscalateArgs(args json.RawMessage) (askEscalateArgs, error) {
 	if reason == "" {
 		return askEscalateArgs{}, errors.New("reason is required: in a sentence, what the user is to decide")
 	}
-	return askEscalateArgs{TodoID: todoID, InteractionID: interactionID, Reason: reason, Recommend: recommend, WhyOwner: a.WhyOwner, P0: a.P0}, nil
+	return askEscalateArgs{RawTodoID: a.TodoID, TodoID: todoID, InteractionID: interactionID, Reason: reason, Recommend: recommend, WhyOwner: a.WhyOwner, P0: a.P0}, nil
 }
 
 // toolAskEscalate hands the user a task's waiting cards or one taskless card held by the caller.
@@ -1312,7 +1314,7 @@ func (s *Service) toolAskEscalate(ctx context.Context, self string, args json.Ra
 	}
 	t, ok := s.todoNow(todoID)
 	if !ok || t.DoneAt != nil || t.Supervision == nil {
-		return "", fmt.Errorf("no open supervised task %s", a.TodoID)
+		return "", fmt.Errorf("no open supervised task %s", a.RawTodoID)
 	}
 	terminalOnly := false
 	main := s.isMain(ctx, self)
@@ -1362,7 +1364,7 @@ func (s *Service) toolAskEscalate(ctx context.Context, self string, args json.Ra
 func (s *Service) escalateStandaloneAsk(ctx context.Context, self, id string, d proto.Delegate, esc escalation) (string, error) {
 	s.fleet.mu.Lock()
 	p := s.fleet.interactions[id]
-	if self == "" || p == nil || p.claimed || p.told || p.answerDelivery != "" || p.route == nil || !time.Now().Before(p.ix.ExpiresAt) ||
+	if self == "" || p == nil || p.claimed || p.told || !p.answerDelivery.IsOpen() || p.route == nil || !time.Now().Before(p.ix.ExpiresAt) ||
 		p.ix.SessionID == self || p.route.at() != self {
 		s.fleet.mu.Unlock()
 		return "", fmt.Errorf("interaction %s is not a pending card held by you", id)

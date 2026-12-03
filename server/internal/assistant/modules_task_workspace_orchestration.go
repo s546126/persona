@@ -1,9 +1,11 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -37,19 +39,58 @@ func (p workspaceOrchestrationPort) WriteError(w http.ResponseWriter, err error)
 }
 
 func (p workspaceOrchestrationPort) Hierarchy(ctx context.Context, task modapi.WorkspaceTaskID) (modapi.WorkspaceHierarchy, error) {
-	if _, err := p.s.loadTodoInventory(ctx); err != nil {
+	s := p.s
+	if _, err := s.loadTodoInventory(ctx); err != nil {
 		return modapi.WorkspaceHierarchy{}, p.readError(err)
 	}
 	id := strings.TrimSpace(task.String())
-	tree := p.s.todoHierarchy()
-	parent, ok := tree.Parent(id)
-	if !ok {
+	parent, rows, ids := s.todos.workspaceHierarchyRows(id)
+	if ids == nil {
 		return modapi.WorkspaceHierarchy{}, db.ErrTodoNotFound
 	}
-	return modapi.WorkspaceHierarchy{
+	out := modapi.WorkspaceHierarchy{
 		WorkspaceHierarchyLink: workspaceHierarchyLink(id, parent),
-		Children:               workspaceIDs[modapi.WorkspaceTaskID](tree.Children(id)),
-	}, nil
+		Children:               make([]modapi.WorkspaceTaskID, 0, len(rows)-1),
+	}
+	if len(rows) == 1 {
+		return out, nil
+	}
+	cfg, _ := s.settingsLastGood(ctx)
+	rows, err := s.hydrateTodoReadRows(ctx, rows, false, false, ids, zoneOf(cfg.Timezone))
+	if err != nil {
+		return modapi.WorkspaceHierarchy{}, p.readError(err)
+	}
+	// VisitReadRows clears Steps in visitOwn, so projecting the neighborhood gives projected.tasks
+	// the same per-task Core summaries as GET /api/v1/tasks.
+	projected := s.projectTodoReads(ctx, rows, s.todoViewNow(), s.todoSupersededFor(rows), cfg, true, false)
+	if projected.err != nil {
+		return modapi.WorkspaceHierarchy{}, p.readError(projected.err)
+	}
+	for i, row := range rows {
+		summary := &projected.tasks[i].summary
+		if row.ID == parent && row.ID != id {
+			out.Parent = summary
+		}
+		if row.PartOf == id && row.ID != id {
+			out.ChildItems = append(out.ChildItems, *summary)
+		}
+	}
+	slices.SortFunc(out.ChildItems, func(a, b assistantwire.TaskSummary) int { return cmp.Compare(a.ID, b.ID) })
+	for _, child := range out.ChildItems {
+		out.Children = append(out.Children, child.ID)
+	}
+	return out, nil
+}
+
+func (b *todoBook) workspaceHierarchyRows(id string) (string, []listedTodo, map[string]bool) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	task := b.todos[id]
+	if task == nil {
+		return "", nil, nil
+	}
+	ids := b.todoNeighborIDsLocked(task)
+	return task.PartOf, b.copyTodoReadRowsLocked(ids), ids
 }
 
 func (p workspaceOrchestrationPort) SetParent(ctx context.Context, task, parent modapi.WorkspaceTaskID) (modapi.WorkspaceHierarchyLink, error) {

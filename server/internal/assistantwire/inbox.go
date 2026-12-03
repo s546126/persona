@@ -25,6 +25,7 @@ var InboxRoutes = []string{
 	"GET /api/v1/inbox",
 	"GET /api/v1/inbox/done",
 	"GET /api/v1/inbox/done/days",
+	"GET /api/v1/inbox/scopes",
 	"GET /api/v1/inbox/{id}",
 	"GET /api/v1/inbox/{id}/senders",
 	"POST /api/v1/inbox/{id}/done",
@@ -284,6 +285,10 @@ const (
 	// CodeInboxUnavailable: the inbox could not read what it keeps (the database did not answer): it takes nothing
 	// and writes nothing until it can (its routes answer 503 with this code).
 	CodeInboxUnavailable = "inbox_unavailable"
+	// CodeInboxScopeUnavailable: the extension that offers an Inbox scope could not be asked what it covers (off,
+	// restarting, too slow): GET /api/v1/inbox?scope answers 503 with this code and no list, and the apps keep what
+	// they show.
+	CodeInboxScopeUnavailable = "scope_unavailable"
 	// CodeAssistantInDoubt: the hub's link to the manager dropped while a request was with it: it may have been done
 	// (a reply may have gone out). The apps get it with delivered "unknown"; sending the same reply again is safe.
 	CodeAssistantInDoubt = "assistant_in_doubt"

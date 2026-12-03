@@ -18,6 +18,61 @@ const TERMINAL_COLS_MAX: number = 240;
 const TERMINAL_ROWS_MIN: number = 4;
 const TERMINAL_ROWS_MAX: number = 100;
 
+function decodeBase64ToBytes(raw: string): Uint8Array {
+  const clean = raw.replace(/[\r\n\s]+/g, '');
+  if (!clean) return new Uint8Array(0);
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const lookup = new Int16Array(128).fill(-1);
+  for (let i = 0; i < alphabet.length; i++) lookup[alphabet.charCodeAt(i)] = i;
+  let padding = 0;
+  if (clean.endsWith('==')) padding = 2;
+  else if (clean.endsWith('=')) padding = 1;
+  const outLen = Math.max(0, Math.floor((clean.length * 3) / 4) - padding);
+  const out = new Uint8Array(outLen);
+  let pos = 0;
+  for (let i = 0; i + 3 < clean.length; i += 4) {
+    const c0 = clean.charCodeAt(i);
+    const c1 = clean.charCodeAt(i + 1);
+    const c2 = clean.charCodeAt(i + 2);
+    const c3 = clean.charCodeAt(i + 3);
+    const v0 = c0 < 128 ? lookup[c0] : -1;
+    const v1 = c1 < 128 ? lookup[c1] : -1;
+    const v2 = c2 === 61 ? 0 : c2 < 128 ? lookup[c2] : -1;
+    const v3 = c3 === 61 ? 0 : c3 < 128 ? lookup[c3] : -1;
+    if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) return new Uint8Array(0);
+    const triplet = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
+    if (pos < outLen) out[pos++] = (triplet >> 16) & 0xff;
+    if (pos < outLen) out[pos++] = (triplet >> 8) & 0xff;
+    if (pos < outLen) out[pos++] = triplet & 0xff;
+  }
+  return out;
+}
+
+function encodeUtf8String(text: string): Uint8Array {
+  const bytes: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    let cp = text.charCodeAt(i);
+    if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        cp = 0x10000 + ((cp - 0xd800) << 10) + (next - 0xdc00);
+        i++;
+      }
+    }
+    if (cp < 0x80) bytes.push(cp);
+    else if (cp < 0x800) { bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f)); }
+    else if (cp < 0x10000) { bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f)); }
+    else { bytes.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f)); }
+  }
+  return new Uint8Array(bytes);
+}
+
+function needsBinaryPreviewBytes(name: string, mime: string): boolean {
+  const lowerMime = mime.split(';')[0].trim().toLowerCase();
+  if (lowerMime.startsWith('audio/') || (lowerMime.startsWith('image/') && lowerMime !== 'image/svg+xml')) return true;
+  return /\.(mp3|m4a|aac|wav|flac|aif|aiff|caf|m4b|oga|ogg|opus|png|jpe?g|gif|webp|bmp)$/i.test(name);
+}
+
 export class WorkspaceEntry {
   name: string = '';
   path: string = '';
@@ -169,6 +224,9 @@ export class SessionWorkspace {
   @Trace selectedFileMime: string = '';
   @Trace selectedFileText: string = '';
   @Trace selectedFileIsText: boolean = false;
+  @Trace selectedFileBase64: string = '';
+  @Trace selectedFileBytes: ArrayBuffer | undefined = undefined;
+  @Trace selectedFileBytesBusy: boolean = false;
   @Trace fileOffset: number = 0;
   @Trace fileNext: number = 0;
   @Trace fileHasMore: boolean = false;
@@ -777,6 +835,7 @@ export class SessionWorkspace {
     this.selectedFileName = name;
     this.selectedFileSize = 0; this.selectedFileMime = '';
     this.selectedFileText = ''; this.selectedFileIsText = false;
+    this.selectedFileBase64 = ''; this.selectedFileBytes = undefined; this.selectedFileBytesBusy = false;
     this.fileOffset = 0; this.fileNext = 0; this.fileHasMore = false;
     this.fileSheetOpen = true;
     await this.readFilePage(selected, 0, revision, false);
@@ -800,12 +859,77 @@ export class SessionWorkspace {
       this.fileNext = Wire.number(result, 'next');
       this.fileHasMore = this.fileNext > 0 && Wire.bool(result, 'truncated', true);
       this.fileTruncated = Wire.bool(result, 'truncated');
+      const dataValue = result['data'];
+      if (!this.selectedFileIsText && typeof dataValue === 'string' && dataValue.length > 0) {
+        this.selectedFileBase64 = dataValue as string;
+        const decoded = decodeBase64ToBytes(this.selectedFileBase64);
+        if (decoded.byteLength > 0) {
+          this.selectedFileBytes = decoded.buffer.slice(decoded.byteOffset, decoded.byteOffset + decoded.byteLength) as ArrayBuffer;
+        }
+      }
       if (!this.selectedFileIsText && !Wire.has(result, 'stream') && Wire.has(result, 'data')) this.selectedFileIsText = false;
+      if (!this.selectedFileIsText && !this.selectedFileBytes && needsBinaryPreviewBytes(this.selectedFileName, this.selectedFileMime)) {
+        void this.loadSelectedFileBytes(path, epoch, revision);
+      }
     } catch (error) {
       if (epoch === this.fileReadEpoch && revision === this.revision && this.current() && this.fileSheetOpen) this.fileError = this.message(error as Error);
     } finally {
       if (epoch === this.fileReadEpoch && revision === this.revision) this.fileReadBusy = false;
     }
+  }
+
+  private async loadSelectedFileBytes(path: string, epoch: number, revision: number): Promise<void> {
+    this.selectedFileBytesBusy = true;
+    try {
+      const bytes = await this.fetchFileBytesForPath(path);
+      if (epoch !== this.fileReadEpoch || revision !== this.revision || !this.current() || !this.fileSheetOpen || this.selectedFile !== path) return;
+      if (bytes && bytes.byteLength > 0) {
+        this.selectedFileBytes = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      }
+    } catch (_) {
+      // Leave bytes undefined so binary fallback or error state displays cleanly.
+    } finally {
+      if (epoch === this.fileReadEpoch && revision === this.revision) this.selectedFileBytesBusy = false;
+    }
+  }
+
+  async fetchFileBytesForPath(path: string): Promise<Uint8Array | undefined> {
+    if (!this.current() || !path) return undefined;
+    const target = this.ownerTarget, generation = this.ownerGeneration, model = this.model;
+    if (!model) return undefined;
+    if (model.demo) {
+      const result = await this.request(this.requestPath('/file?' + query([
+        'path=' + segment(path), 'cwd=' + segment(this.cwd)
+      ])));
+      if (!this.sameOwner(target, generation)) return undefined;
+      if (typeof result['data'] === 'string' && (result['data'] as string).length > 0) {
+        const decoded = decodeBase64ToBytes(result['data'] as string);
+        return decoded.byteLength > 0 ? decoded : undefined;
+      }
+      if (typeof result['text'] === 'string') {
+        return encodeUtf8String(result['text'] as string);
+      }
+      return undefined;
+    }
+    if (this.feature('file_download')) {
+      const response = await model.repo().transport.requestBytes(this.requestPath('/file/download?' + query([
+        'path=' + segment(path), 'cwd=' + segment(this.cwd)
+      ])), 'GET');
+      if (!this.sameOwner(target, generation) || response.data.byteLength > TRANSFER_LIMIT) return undefined;
+      return new Uint8Array(response.data);
+    }
+    const result = await this.request(this.requestPath('/file?' + query([
+      'path=' + segment(path), 'cwd=' + segment(this.cwd)
+    ])));
+    if (!this.sameOwner(target, generation)) return undefined;
+    if (typeof result['data'] === 'string' && (result['data'] as string).length > 0) {
+      const decoded = decodeBase64ToBytes(result['data'] as string);
+      return decoded.byteLength > 0 ? decoded : undefined;
+    }
+    if (typeof result['text'] === 'string') {
+      return encodeUtf8String(result['text'] as string);
+    }
+    return undefined;
   }
 
   loadMoreText(): void {
@@ -815,7 +939,10 @@ export class SessionWorkspace {
     this.readFilePage(path, offset, revision, true);
   }
 
-  closeFile(): void { this.fileSheetOpen = false; this.fileReadEpoch++; this.fileReadBusy = false; }
+  closeFile(): void {
+    this.fileSheetOpen = false; this.fileReadEpoch++; this.fileReadBusy = false;
+    this.selectedFileBase64 = ''; this.selectedFileBytes = undefined; this.selectedFileBytesBusy = false;
+  }
 
   async uploadFile(name: string, bytes: ArrayBuffer): Promise<void> {
     if (!this.canUploadFiles()) throw new Error('write_unavailable');

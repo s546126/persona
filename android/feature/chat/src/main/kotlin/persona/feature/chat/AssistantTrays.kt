@@ -773,7 +773,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.runningTrayItems(
             leadingIcon = PhIcons.Clock,
         )
     }
-    if (entries.runningCount == 0 && !hasBackgroundEntry &&
+    if (entries.running.isEmpty() && !hasBackgroundEntry &&
         !(shelvedLine && entries.shelved.isNotEmpty())) item(key = "running:empty") {
         JEmptyState(stringResource(R.string.chat_tray_no_progress), "", icon = PhIcons.ListChecks)
     }

@@ -135,8 +135,8 @@ func TestAssistantPrepareRealInstructionGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(raw) < 20000 {
-		t.Fatalf("real instruction fixture is only %d bytes; it no longer exercises splitting", len(raw))
+	if len(raw) <= assistantInstructionChunkBytes {
+		t.Fatalf("real instruction fixture is only %d bytes (chunk limit %d); it no longer exercises splitting", len(raw), assistantInstructionChunkBytes)
 	}
 	n := newInstructionNode(t)
 	cwd := prepareInstructionText(t, n, ".persona/assistant", string(raw))

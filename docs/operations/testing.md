@@ -818,16 +818,20 @@ the controlled candidate's split-table fixture. Each run starts fresh PostgreSQL
 a Hub with its built-in Manager, an independent Manager and a resident Node. Bubblewrap gives runtime processes a
 private filesystem, network and process tree. The checkout's Go caches are reused during compilation.
 
-The four scenarios verify ordinary upgrade and rollback without controlled backups, controlled cutover and redacted
-`hub_update` events, automatic rollback on a snapshot failure, and recovery after a failed migration assertion beyond
-`may_commit`. The last scenario exercises the Hub and standalone Manager fences and executes the parked-database and
-`pg_restore` commands from their manifests. The drill requires exact seeded rows, expected migration receipts and
-healthy handshakes after each applicable switch or recovery. A migration PR should adapt the fixture's seed,
+The scenarios verify ordinary upgrade and rollback without controlled backups, empty-database startup using the
+same target schema as a `1→2` cutover, controlled cutover and redacted `hub_update` events, automatic rollback
+on a snapshot failure, and recovery after a failed migration assertion beyond `may_commit`. The controlled case
+also installs a same-generation release that replaces `.prev`, then recovers the old programs and databases from
+the retained snapshots. The plain-package case checks that a failed online preflight leaves the old Manager serving,
+then verifies the Manager follows the indexed package with zero HTTP requests to its dedicated release origin.
+The recovery cases execute the parked-database and `pg_restore` commands from their manifests. The drill requires
+exact seeded rows, expected migration receipts, and healthy handshakes after each applicable switch or recovery. A migration PR should adapt the fixture's seed,
 declaration, transform and assertions to cover its own data transition.
 
-Use `--scenario` to run `normal`, `controlled`, `pre-commit-rollback` or `post-commit-restore` on its own.
+Use `--scenario` to run one case at a time, including `fresh-install`, `controlled`, or `plain-packages`.
 `--from-bin` and `--to-bin` take trusted local full-edition release builds with an embedded commit, from outside any
-live Persona home. A supplied controlled candidate must include the drill fixture and declaration. With `--scenario all`,
+live Persona home. A supplied controlled candidate must include the drill fixture and declaration, including the
+standalone Manager origin routing used by `plain-packages`. With `--scenario all`,
 the supplied candidate is used for the controlled scenarios and the normal candidate is built from the checkout.
 
 Record the JSON phase timings, assertions and final `PASS` in the PR's Verification section. `FAIL` exits with a
@@ -1023,6 +1027,7 @@ xcrun simctl launch --terminate-running-process $SIM <bundle id> \
 - Permission mode change lines (#10297, `docs/protocol/protocol.md` "Session mode changes"): `GET …/mode-changes` returns what the mock's `/modes` took (from, to, applied `now` or `restart`, by "Phone") and what became of a restart into Full access. `MOCK_MODE_CHANGES=1` starts the widget agent (`macbook/a1f3c2d4-0000-4000-8000-000000000001`) with three: iPhone's pick of Auto-Edit before its exchange, MacBook's pick of Full access by a restart after it, and that restart called off because the session runs in another process now.
 - A file tool's change on its permission card (#4621, `PermissionDiff` in `apple/Persona/Views/Interactions/PermissionDiff.swift`): `MOCK_PERMISSION_DIFF=1` adds two MacBook chats that wait on a Claude Code permission card, as a hub sends it: "Keep the last export batch" (`macbook/a1f3c2d4-0000-4000-8000-0000000c4621`), an Edit whose diff is longer than the card shows (Show All 15 Lines), and "Test the last export batch" (`…c4622`), a Write of a short test file. `-openSession macbook/<id>` shows the card under the chat.
 - A run with nothing to report (#20495, `docs/assistant/assistant.md` "Nothing to report (#20495)"): `MOCK_QUIET_RUN=1` (`scripts/mock/quiet_run_mock.py`) marks the second-latest 项目巡检 run quiet with a summary; the task's run history shows "Nothing to report · <summary>".
+- Inbox channels and scopes (#21259, `docs/assistant/inbox.md` "Channels and scopes"): `MOCK_INBOX_SCOPES=1` (`scripts/mock/inbox_scopes_mock.py`) adds a made-up connector, Example chat, whose items come from a group (Release room), a second group, a direct chat, a webhook without a name and no channel at all, and a second one, Other chat, that reuses Release room's id and name; and an extension's scopes from two providers, Agents (Reviewer, which stands for a made-up Agent session, and Release bot) and Projects (all of Example chat). `=one` lists Agents only, `=empty` no scopes (no switcher), `=channels` the items without scopes (By channel only), `=old` a hub from before scopes (404 on `/api/v1/inbox/scopes`, `?scope=` ignored). `GET /mock/inbox_scopes?state=down|gone|ok&scope=<id>` takes a scope's provider down (every one without `scope`: its scopes answer 503 `scope_unavailable`, and `/api/v1/inbox/scopes` leaves them out and names it under `unavailable`), or makes a scope answer 404 and leave the list, or puts it back, then pushes `inbox`. Web: the switcher beside the Inbox title, a scope's notice and its dimmed pick in the menu (`state=down`) and its empty state; `/inbox?session=macbook/example-reviewer` picks Reviewer. Mock tests: `scripts/mock/test_inbox_scopes_mock.py`.
 - Cron scheduled tasks (#4399, `docs/assistant/assistant.md` "Scheduled tasks"): `MOCK_CRON=1` adds the `task_cron` feature and a cron task (every 30 minutes in work hours on weekdays, `rt_cron`), and answers `GET /api/v1/assistant/tasks/cron` for the web editor's examples (anything else gets the hub's kind of refusal). iOS: `-tab assistant -openAssistantPage routines` shows it in the list, `-openAssistantPage cronTask` opens it. Web: `node web/e2e/task-cron.mjs` (`docs/web/web.md`).
 - Notification settings that can't load (#1860): `MOCK_PREFS_FAIL=1` makes `GET /api/v1/devices/<id>/prefs` answer 503; `-openNotificationSettings YES` shows "Couldn't load: …" with Retry while the system-settings buttons stay enabled. `GET /mock/prefs_fail?on=0` lets the next read through (Retry, or switching back to the app).
 - herdr stopped (#1916): `MOCK_HERDR_STOPPED=macbook` stops classic herdr for mock MacBook; Agents shows "MacBook's herdr isn't running" and "Start" at the top.
@@ -1287,7 +1292,9 @@ finished tasks (`scripts/mock/project_lessons_mock.py`, #12295; `MOCK_PROJECT_LE
 Link scenarios live in `scripts/mock/link_switch_mock.py` (#10671): `MOCK_LINK_SWITCH=1` makes `server` an eligible Linux SSH
 computer, and `GET /mock/link_switch?state=available|checking|installing|connecting|rolling_back|succeeded|failed|unconfirmed|unavailable|refused|forbidden|uncertain|hold|old`
 changes the fixture and pushes the machine list. `hold` keeps the POST answer out until `?release=1`; the no-query response reports
-the state and start-attempt count. With the switch off, existing mock screens do not change.
+the state and start-attempt count. With the switch off, existing mock screens do not change. Connector items with channels
+and an extension's Inbox scopes (#21259) are `scripts/mock/inbox_scopes_mock.py` (`MOCK_INBOX_SCOPES=1|one|empty|old|channels`,
+`GET /mock/inbox_scopes`; "Mock-data screenshots" above lists what each shows).
 `scripts/mock/test_mock_domains.py` checks every hook against a running mock. A block that moves out of `mock_hub.py` lists
 the names it took in that test's `MOVED`: a branch from before the move that kept the old block when it resolved its conflict
 then fails there, with the module to edit instead

@@ -45,6 +45,8 @@ func (Module) Register(h modapi.Host) error {
 		{"DELETE " + items + "/{id}/someday", s.clearSomeday},
 		{"PUT " + items + "/{id}/restored", s.restore},
 		{"POST " + items + "/{id}/delegate", s.delegate},
+		{"GET " + items + "/{id}/handoff", s.handoffOffers},
+		{"POST " + items + "/{id}/handoff", s.handoff},
 		{"GET " + modapi.PersonalTodosPath + "/calendar", s.calendar},
 		{"POST " + modapi.PersonalTodosPath + "/import/reminders", s.importReminders},
 	}

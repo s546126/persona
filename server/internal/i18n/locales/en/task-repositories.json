@@ -9,6 +9,7 @@
   "duplicate_repo": "Choose each repository once.",
   "duplicate_alias": "Choose a different directory name for each repository.",
   "duplicate_link": "This issue or pull request is already linked.",
+  "link_role": "Repository links use delivery or reference. Choose one of those roles.",
   "link_repository_mismatch": "Use an issue or pull request link from this repository.",
   "no_provider": "{provider} isn't installed. Saved links are kept; install it in Settings › Extensions to add new ones.",
   "provider_off": "{provider} is off or not running. Saved links are kept; turn it on in Settings › Extensions to add new ones.",

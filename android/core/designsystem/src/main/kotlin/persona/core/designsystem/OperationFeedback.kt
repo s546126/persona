@@ -37,6 +37,10 @@ data class OperationFeedback(val text: UiText, val action: FailureAction, val of
 }
 
 fun operationFeedback(error: Throwable): OperationFeedback {
+    if (error is persona.core.contracts.api.CodexAnswerGoneException)
+        return OperationFeedback(UiText.Res(R.string.designsystem_core_codex_answer_gone), FailureAction.None)
+    if (error is persona.core.contracts.api.CodexAnswerUnconfirmedException)
+        return OperationFeedback(UiText.Res(R.string.designsystem_core_codex_answer_unconfirmed), FailureAction.None)
     if (error is persona.core.contracts.api.InteractionGoneException)
         return operationFeedback(mapOperationFailure("already_handled", "none", false))
     if (error is persona.core.contracts.api.InteractionPromptChangedException)

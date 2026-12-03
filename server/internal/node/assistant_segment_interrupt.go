@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -70,6 +71,19 @@ func (n *Node) segmentHasInteraction(id string) bool {
 	return n.hasPendingInteraction(id) || n.activeAsks.active(id)
 }
 
+func segmentStatusAtRest(status string) bool {
+	switch status {
+	case proto.StatusIdle, proto.StatusDone, proto.StatusInterrupted, proto.StatusOffline:
+		return true
+	default:
+		return false
+	}
+}
+
+func runtimeRowSubagentRunning(row proto.Session) bool {
+	return slices.ContainsFunc(row.Subagents, func(s proto.Subagent) bool { return s.Running })
+}
+
 func (n *Node) segmentTurn(id string) (*codexConn, segmentTurnState) {
 	state := segmentTurnState{Status: proto.StatusUnknown, Reason: segmentTurnUnverified()}
 	n.mu.Lock()
@@ -97,21 +111,72 @@ func (n *Node) segmentTurn(id string) (*codexConn, segmentTurnState) {
 				case state.TurnID != "" && p.busy:
 					state.Reason = segmentNoRefusal()
 				case state.Status == proto.StatusIdle:
-					state.Reason = segmentTurnChanged()
+					state.Reason = segmentNoRefusal()
 				}
 			}
 			c.mu.Unlock()
+		} else {
+			switch {
+			case state.Status == proto.StatusWorking:
+				state.Reason = segmentTurnUnverified()
+			case p.compacting || p.manual || slices.ContainsFunc(p.written, p.holdsLocked):
+				state.Reason = segmentBusy()
+			default:
+				state.Reason = segmentNoRefusal()
+			}
 		}
 		p.mu.Unlock()
+		if state.Status != proto.StatusBlocked && !state.Reason.refused() && !n.typing.inputIdle(id, 0) {
+			state.Reason = segmentBusy()
+		}
 	default:
 		if runtime, _, _ := n.runtimes.belongs(id); runtime != nil {
-			state.Status = n.runtimeStatus(runtime, id)
+			row, listed := runtime.row(id)
+			switch {
+			case row.Status == proto.StatusBlocked:
+				state.Status, state.Reason = proto.StatusBlocked, segmentInteraction()
+			case row.Status == proto.StatusWorking || recovering || n.runtimes.agyTurnActive(runtime, id):
+				state.Status, state.Reason = proto.StatusWorking, segmentTurnUnverified()
+			case row.Starting || len(row.Queued) > 0 || n.runtimes.activeCompaction(id) != nil || !n.typing.inputIdle(id, 0):
+				state.Status, state.Reason = cmp.Or(row.Status, proto.StatusUnknown), segmentBusy()
+			case len(row.Background) > 0 || runtimeRowSubagentRunning(row):
+				state.Status, state.Reason = cmp.Or(row.Status, proto.StatusIdle), segmentBackground()
+			case listed && segmentStatusAtRest(row.Status):
+				if runtime.agent() == agyAgent {
+					if _, _, held := n.agyOpenIn(id); held {
+						break
+					}
+				}
+				state.Status, state.Reason = row.Status, segmentNoRefusal()
+			case listed && runtime.agent() == agyAgent && row.Status == proto.StatusUnknown:
+				// The Antigravity companion always marks live companion turns as working, and leaves finished turns
+				// unknown when summary metadata is behind or an idle ACP worker was reaped. With no active companion
+				// work and no external terminal holding the conversation, the session is at rest.
+				if _, _, held := n.agyOpenIn(id); !held {
+					state.Status, state.Reason = proto.StatusIdle, segmentNoRefusal()
+				}
+			}
+		} else {
+			switch {
+			case p != nil:
+				// A local process still registered in n.procs but not attributable (e.g. exiting) fails closed.
+			case recovering:
+				state.Status, state.Reason = proto.StatusWorking, segmentTurnUnverified()
+			case !n.typing.inputIdle(id, 0):
+				state.Status, state.Reason = proto.StatusWorking, segmentBusy()
+			default:
+				if !runtimeSessionID(id) {
+					if _, ok := n.state.get(id); ok {
+						state.Status, state.Reason = proto.StatusIdle, segmentNoRefusal()
+					}
+				}
+			}
 		}
 	}
 	if state.Status == proto.StatusBlocked || n.segmentHasInteraction(id) {
 		state.Status, state.Reason = proto.StatusBlocked, segmentInteraction()
 	}
-	if !state.Reason.refused() {
+	if state.Status == proto.StatusWorking && state.TurnID != "" && !state.Reason.refused() {
 		expires := time.Now().UTC().Add(segmentConfirmationTTL)
 		state.ExpiresAt = &expires
 	}
@@ -184,7 +249,9 @@ func (n *Node) assistantSegmentTurn(ctx context.Context, method string, raw json
 			return state.refusal(ctx, state.Reason)
 		case !n.typing.inputIdle(id, 0):
 			return state.refusal(ctx, segmentBusy())
-		case conn == nil || state.Status != proto.StatusWorking || state.TurnID != req.ExpectedTurnID:
+		case conn == nil:
+			return state.refusal(ctx, segmentTurnUnverified())
+		case state.Status != proto.StatusWorking || state.TurnID != req.ExpectedTurnID:
 			return state.refusal(ctx, segmentTurnChanged())
 		}
 		return ctx.Err()

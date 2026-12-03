@@ -182,11 +182,12 @@ func saveRoutineCheckForUpdateTest(t *testing.T, raw string) *Service {
 	if w := scheduleRequest(s, "PUT", "tasks/daily", body); w.Code != http.StatusOK {
 		t.Fatalf("save run_if: %d %s", w.Code, w.Body)
 	}
+	attestScheduleOwner(t, s, "server", "conv1")
 	return s
 }
 
 func routineUpdateArgs(raw string) json.RawMessage {
-	return json.RawMessage(`{"id":"daily","run_if":` + raw + `}`)
+	return json.RawMessage(`{"id":"daily","run_if":` + raw + `,"user_requested":true}`)
 }
 
 func TestRoutineCheckUpdateUnchangedDoesNotAskAgain(t *testing.T) {

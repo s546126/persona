@@ -30,6 +30,15 @@ The `task_plan` receipt can suggest an idle Agent in the chosen directory or wor
 closed. It gives the machine and full session ID for an explicit `agent_send` with `text`, plus `task` for new
 supervised work. The caller checks whether the context and permissions fit. Normal dispatch and Start rules still apply.
 
+A host directory is no shared working directory (`assistant/host_dirs.go`): the machine's home (`~`, also through its
+link), `/`, `/home`, `/Users`, `/root`, `/tmp`, `/var/tmp`, a home under `/home` or `/Users`, a Windows drive's or
+share's root, `C:\Users` and a home under it. Unrelated work starts there, so it is not the project of every folder
+below it. Two tasks in one get no same-directory duplicate hint (with its lower title threshold), no active or idle
+reuse hint, and, with the same title, a suspected overlap for the owner instead of a confirmed one that dismisses the
+plan; a repository rooted at one (a home kept in Git) counts the same. A shared issue or PR number, a very similar
+title and the dispatch check's refusal of a repeated title still apply there. The active-Agent reuse hint also requires
+the task's machine: the same path on another computer is another directory.
+
 ## Permission of a planned task
 
 A writable task that `task_plan` leaves without a `permission` gets one on the hub before the plan is saved, so the
@@ -286,10 +295,19 @@ Core reads report saved execution gates even when `todos_v2` is disabled.
 | `GET /api/v1/tasks/{id}/timeline` | Retained lifecycle facts in chronological order. An event can carry a `cause_ref` when its source is recorded. |
 | `GET /api/v1/tasks/{id}/images/{image}` | Private image bytes for full and answer devices. |
 
+The list, detail, and revision use each task's own phase and wait. A child
+appears on its own row with its own status. Completion (`done_at` set with no
+`start_error`) is terminal even when the owner has yet to open the delivery.
+It reads as `done` or `cancelled`, with no wait. An open task under automatic
+supervisor review (`supervision.state = pending_review`) reads as `working`.
+Core `pending_review` is reserved for an explicit owner verification request
+(`supervision.state = user_check`). A finished external run with no active
+execution or owner request leaves its open task `idle`.
+
 Use the optional `filter` to select which tasks can appear on a page.
 
 - `active` includes all nonterminal tasks.
-- `needs_you` includes tasks whose Core phase is `needs_you`.
+- `needs_you` includes tasks whose Core phase is `needs_you` or `pending_review`.
 - `closed` includes tasks whose Core phase is `done` or `cancelled`.
 
 Omit `filter` or leave it empty to page through all visible tasks together.
@@ -299,8 +317,8 @@ Keep the same filter when following a cursor. An unsupported value returns
 Every page includes totals across the full visible list. `open` counts the
 active tasks and `closed` counts done and cancelled tasks. The flat Core list
 uses `TaskListCounts.needs_you` for the `needs_you` filter total. It counts
-every task in that phase, including decisions that can wait and quiet tasks
-when they have that phase. Navigation badges and `/api/v1/todos` use
+every task matching the filter, including decisions that can wait and quiet
+tasks in either phase. Navigation badges and `/api/v1/todos` use
 `TodoCounts.needs_you` (`todos_needs_you`) for immediate attention, excluding
 quiet tasks and decisions that can wait.
 
@@ -357,12 +375,25 @@ carry their round and outcome information.
 | `GET` or `POST /api/v1/tasks/{id}/handoffs` | Read saved handoffs or use the legacy handoff body to continue on another launcher. |
 | `GET` or `POST /api/v1/tasks/{id}/gates` | Read `{"gates":[...]}` or bind a gate using `kind` and `target`. Kinds are `todo_done`, `pr_merged` and `manual_wait`. |
 | `POST /api/v1/tasks/{id}/gates/{gid}/satisfy`, `DELETE /api/v1/tasks/{id}/gates/{gid}` | Satisfy a manual gate or remove a gate. Prerequisites on tasks or PRs are settled by their existing observers. A deleted prerequisite leaves the dependent blocked until the gate is explicitly removed. |
-| `GET`, `POST`, `PUT` or `DELETE /api/v1/tasks/{id}/links` | List `{"links":[...]}`. POST uses `kind` and `external_ref` to create one link. PUT uses the link's `id` in its body and replaces its attributes. DELETE takes `?id=<link id>`. POST and PUT return `{"link": {...}}`. |
+| `GET`, `POST`, `PATCH`, `PUT` or `DELETE /api/v1/tasks/{id}/links` | List `{"links":[...]}`. POST accepts an issue or PR URL for a registered repository, or `kind` and `external_ref` for a generic link. PATCH and PUT take the link's `id` in the body. DELETE takes `?id=<link id>`. Add and update return `{"link": {...}}`. |
 | `PUT` or `DELETE /api/v1/tasks/{id}/external-run` | Bind, update or remove the run using the typed Core Task external-run fields. The reply includes the committed task and `changed`. |
 
-Generic links default to `reference`. Only links with role `delivery` can carry
-`delivery_state`. Reference and context links leave delivery review alone. The delegation
-command owns the `personal_todo` association it uses to replay a delegation.
+Core task detail, the link list, and the `task_get` and `task_links` tools give owner reads
+the same links. They present saved repository issues, pull requests and merge requests
+first, with stable `repo_link:` IDs and canonical URLs. A generic link to the same normalized
+URL is suppressed while the repository association exists.
+
+During the transition, adds for repositories registered with this Assistant Manager use the
+same repository bindings as the legacy to-do API, PR polling and delivery checks. An edit
+to a repository link can change its label or switch between `reference` and `delivery`.
+Removing its last link drops a repository that was attached through a link. An explicitly
+attached repository keeps its binding. Generic links, including URLs for unregistered
+repositories, use the task link store and updates replace their mutable attributes. The
+delegation command owns the `personal_todo` association it uses to replay a delegation.
+
+New links default to `reference`. Only `delivery` links can carry `delivery_state`, which
+for repository links reflects a known PR or MR observation. Reference and context links
+leave delivery review alone.
 
 Extension tokens with `todos.read` can read visible decisions. Those with `todos.write` can
 create a task, edit visible tasks, record outcomes, and change Agent or external-run bindings
@@ -391,6 +422,7 @@ write envelopes.
 | PATCH | `/api/v1/todos/{id}` | Edit `{"title"?, "notes"?, "done"?, "due_at"? \| "due_date"?, "remind_at"?, "priority"?, "project"?, "part_of"?, "after"?, "responsible"?}` → `{"todo": Todo}`; only supplied fields change; `responsible` sets `{"kind": "session" \| "person", "name", "machine_id"?, "session_id"?}` or clears with `null` (#12712; invalid payload 400); `part_of` / `after` as "Requests in pieces" says (`""` / `null` / `[]` clear them, a link the manager refuses 400); `null` (or `""`) clears a due date or reminder, `""` takes it out of its project; either due field replaces the other; a new `remind_at` is pushed again; user completion-state changes clear `done_by` / `done_reason`, and reopening records `reopened_at`; `"done": true` on a to-do whose Agent never started (recorded with `start_error`) is the owner closing it: `start_error` cleared, `done_at` now (#3713); `"done": true` on an open concern 409 (only its report closes it, "Concerns"); missing 404; read-only role 403 |
 | POST | `/api/v1/todos/retitle` | Give short titles to task to-dos previously named from the prompt's first line ("To-do titles") → `{"dry_run", "todos": [{"id", "old_title", "new_title"}]}`; `?dry_run=1` lists without changes; read-only role 403 |
 | POST | `/api/v1/todos/import/reminders` | Import reminders from the phone `{"items": [{"external_id", "title", "notes"?, "due_at"? \| "due_date"?}]}` → `{"created", "updated", "unchanged", "skipped"}` ("Imported from Reminders"); at most 1000 items; a missing `external_id`, an unreadable or doubled due date 400 (nothing of the batch taken); read-only role 403 |
+| POST | `/api/v1/todos/accept-verifications` | Accept all in the main conversation's To verify tray (#21863): `{"conversation","items":[{"todo_id","asked_at"?}]}`, 1 to 50 tasks; accepts only plain verifications in the round named and reports each item `accepted`, `handled`, `skipped` (with why) or `failed` ("Waiting for the owner"; `docs/protocol/protocol.md`); not the main conversation 403; read-only role 403 |
 | POST | `/api/v1/todos/{id}/accept` | Verify a to-do from a briefing's Accept button `{"asked_at"}` (the `brief` feed item's `accept[].asked_at`, `docs/protocol/protocol.md`) → `{"ok":true}`; when no Agent can receive a recorded decision (none live, its computer offline or its Agents not listed, or a send that failed before anything was typed, such as the node's "Authentication required", #17431), the same 200 carries `delivered:"none"` and `reason` (why, one line in the request's language) and the supervisor receives the choice; no `asked_at` 400; not the round that waits now (the to-do was reopened or asked again since), already verified or never asked 409; another delivery failure answers 502 with code `accept_not_taken`, in the request's language with the reason (nothing taken or recorded, `delivered:"none"`, the button works again); a send whose answer never came or that the node isn't sure of 502 `send_in_doubt` (`delivered:"unknown"`, or `"yes"` when it reached the Agent and what followed failed), which says the recommendation may be with the Agent already and to look before taking it again (#10465; the round still waits); the Agent's node refused it with a code of its own 423 with that code (`delivered:"none"`, #7343; not the 409 other node calls answer, `apierr.Call`: the installed iOS and Android apps, and web pages before #7343, take any 409 on this route for "already handled" and lock the button, while 423 reads as a failure to all of them, which shows the hub's sentence and keeps the button): `dialog_open` (a dialog has its terminal) also carries `machine_id` / `session_id` of that Agent and `dialog`, the dialog's first line (read off its screen when the node did not say it: a Codex picker such as "Approaching rate limits"), and the web's decision row says so on the row with an **Open terminal** button, rather than taking it for a round already answered; the stored asks could not be read or the acceptance could not be saved 503 (nothing verified, the button works again); the ask may have no Lark card (the bot is not set up, or its task reports are off); read-only role 403 |
 | POST | `/api/v1/todos/{id}/done-check` | Run an "Automatic completion" judgment → `{"verdict", "reason", "would_close", "skip", "replies", "signals"}`, no database write ("Automatic completion"); `{"apply": true}` (Re-check) writes it and adds `applied`, `stage` (#4867); missing 404; read-only role 403 |
 | DELETE | `/api/v1/todos/{id}` | Delete to-do and associations → `{"ok": true}`; Agent sessions untouched; missing 404; read-only role 403 |
@@ -837,7 +869,7 @@ completion mode and saved delivery evidence.
 - **Orchestration policy (`assistant.orchestration_policy`)**: defaults to `guided` (unchanged prompts and ceremony checks). Opting into `model_led` keeps all hard guardrails (`owner_step`, `scopeRisk`, `ConfirmOutbound`, single-supervisor ownership, `ownerOnlyStop`, explicit `delivery_gate`, `maxTotalReworkRounds = 10`, admission limits, and phone confirmation for setting changes) while relaxing non-safety ceremony refusals (`done_when` 1:1 repetition, missing `done_when`/`goal`/`continues_why`, default `role: "worker"` for non-task-leaders, 2-round stalled `rework_kind` cap, repository-link duplicate refusals, `deferred_scope` without `follow_up_todo_id`, optional decision/resume copy, `otherWork` title mismatch, and low re-park/scope thresholds) into advisories, appending ready unstarted backlog and active capacity on `task_review(accepted/cancelled)` and `todo_complete`, and injecting a bounded (<=800-rune) read-only `<persona-work-queue>` block into scheduled rounds.
 - **Owner instructions after dispatch** (#15406, #18464). The hub keeps the latest authenticated owner instruction and assignment per linked Agent session. `todo_get` shows eligible supervisors the `unconfirmed_owner_instructions` count for the open task. Accepted reviews record that count for audit. A later assignment covers the instruction, and the supervisor checks any revised criteria. The supervisor can accept with incomplete evidence or request the owner's explicit verification with `user_check`.
 - A supervisor can change the estimate without reopening the scope. With `expect_minutes` and no `done_when`, the change and reason belong to the scheduling history. They grant no authority to do additional work. The review clock moves and a pending continuation keeps its Start action. For a change to the work as well, supply the effective criteria. Read `scope_revision` with `todo_get` before explicitly binding a continuation to a revision.
-- **Follow-up requirements reuse the original Agent.** For overlapping work, an available original Agent keeps the conversation and code context. An explicit `distinct_from` task reference or an exact title match with an available original Agent is checked before semantic overlap judgment; a settled Agent reporting `done` is reusable, including after a scope expansion has left `user_check`. A `distinct_from` explanation must identify a concrete different functional scope or independent validation; already deployed, awaiting personal verification, or a new requirement alone is insufficient. Expand the whole `done_when` list with `task_scope`, then use `agent_send` (`resume` and `resume_why` if stopped). A changed scope restarts `user_check` as ongoing work and invalidates the old Pass card. Archived, unreachable, or full non-compactable sessions retain the replacement route.
+- **Follow-up requirements reuse the original Agent.** For overlapping work, an available original Agent keeps the conversation and code context. An exact title match with an available original Agent is checked before semantic overlap judgment. A `distinct_from` reference explains a separation once other evidence identifies a match. A settled Agent reporting `done` is reusable, including after a scope expansion has left `user_check`. A `distinct_from` explanation must identify a concrete different functional scope or independent validation; already deployed, awaiting personal verification, or a new requirement alone is insufficient. Expand the whole `done_when` list with `task_scope`, then use `agent_send` (`resume` and `resume_why` if stopped). A changed scope restarts `user_check` as ongoing work and invalidates the old Pass card. Archived, unreachable, or full non-compactable sessions retain the replacement route.
 
 - **`task_scope` cannot extend a card-less review wait** (#12648, `assistant/task_scope_guard.go`): when a finished task has sat in `pending_review` past the settle window with no card the owner can answer — no open acceptance/conclusion ask, no pending worker interaction and no worker still working — an estimate extension or any other scope change is refused before the brief is written. The hub cannot tell an owner wait from a review the supervisor is merely late on, so the refusal states only that (minutes waited, no owner card) and names the whole review vocabulary: `accepted`/`rework`/`cancelled` when no owner input is needed, `needs_user` or `accepted`+`user_check` when the owner truly must act. It only fires after the same ten-minute settle the watch uses, so a card on its way is not mistaken for a silent wait; a going-on task, one inside the settle window, and a parked task (its own owner-action admission) are unaffected.
 - **To-do shows the blocker.** The `delivery` fields (`state`, `gate`, `unblock`, `at`) live alongside the stage strip in `assistant.todo_stages`. A delivery write updates the delivery record. Explicit runtime reports, verified provider observations, and recorded reviews can update the stage independently.
@@ -980,6 +1012,11 @@ node rejects these (`not_retirable`), assistant records them and does not ask ag
 Agents linked to no task (user-created, `agent_start`, inspection sessions such as herdr-leader) are not managed by the finished-task rule; the idle rule below covers the ones Persona started.
 
 **Idle Agents stop too** (`assistant/tasks_idle.go`, #2784): in the same minute loop, an Agent Persona started (including a stopped one a message resumed, `agent_send` or the chat) that has been still for `idle_close_hours` (assistant setting, default 12, `0` turns it off, `GET`/`PUT /api/v1/assistant`) is stopped like a finished task's, by the same checks and the same guarded `session.stop_if_idle` call with cause `idle`. With `close_ended_terminals` on, that call can close its terminal tab too (`close_terminal`); with it off the tab stays. The idle time counts from the later of its last activity and when the hub first saw it running, so a freshly resumed Agent is not stopped at once. The hub keeps that clock in memory: its first list of a computer after it starts counts from each running Agent's own last activity, so a hub restart does not start the clock again; only an Agent that starts running after that counts from when it is seen. Besides the "Do not stop" list above, it is left running when its work state is blocked (on the user, another Agent, CI or a deploy) or has a wake due, and when it belongs to an open task, unless that task itself has had no update for three times the idle time (stalled or never accepted). Transcripts and launch state stay (the terminal too unless `close_ended_terminals` closed it); it is read-only from then on, and the user's Resume, or the assistant's explicit resume, brings it back.
+
+Closed tasks keep their prepared backend workspace for seven days after completion. The manager then checks
+hourly for idle, clean workspaces. It keeps the task branch and its commits. A dirty worktree, extra files in a
+container, a live session, an unavailable node, or an uncertain launch receipt keeps the checkout for a later pass.
+Reopening a task before cleanup starts cancels its eligibility.
 
 **`/exit` from the assistant**: `agent_send` with only `/exit` or `/quit` stops a running Agent as `session.stop` does (its tab stays, holding the shell) instead of typing it in; to an Agent that is not running it does nothing, so a stopped Agent is not resumed in a new tab only to quit there.
 
@@ -1196,6 +1233,14 @@ notification settings allow it.
 Completed-task retirement does not select this Agent, and personal verification also protects it from the
 ordinary stalled-task idle limit. This does not change the closure policy for tasks that really have completed.
 
+**Accept all** (#21863): with two or more plain verifications in the main conversation's To verify tray, an
+**Accept all N** button sits beside **All** (Web; iOS in its Needs you tray). One confirmation names the count; then
+`POST /api/v1/todos/accept-verifications` accepts each task that is still a plain verification in the round the tray
+showed, exactly as its own Pass would. The hub, not the app, holds the boundary: decisions (`needs_user`,
+`outcome: "decide"`), questions, "cannot be done" conclusions, deliveries that wait on the owner's approval, tasks an
+Agent still works on (their single Accept asks a confirmation first) and dismissed rounds are skipped and stay in the
+tray, and any conversation other than the main one is refused. A repeated press takes nothing twice.
+
 On the web, opening a personal verification shows the task goal, supervisor summary, checked criteria and available
 deliverable link. **View raw Agent session** opens the linked worker, including a released worker whose transcript
 is still available. **Follow up in chat** opens the originating conversation with a removable quote containing the
@@ -1410,6 +1455,13 @@ A ready bound PR with no submitted review of its current head raises `park_pr_re
 readiness on that head. A new head or observed draft restarts the clock. A successful, recent source read must confirm
 the PR is still ready and unreviewed before the supervisor is told, once per park and head.
 
+**Muted Inbox events for explicit waits (#19415).** With Inbox task forwarding enabled, a notification that
+matches a task's exact current waiting URL can notify its supervisor even when the ordinary Inbox item was
+automatically filed by a mute. The item stays muted. Ordinary task associations, bare object numbers, stale events,
+background chat history, manually filed items and ambiguous task matches do not bypass a mute. Visibility exclusions,
+self-authored filtering and forwarding receipts still apply. The notification is untrusted evidence for the supervisor
+to verify, never proof of approval or permission to restart the worker.
+
 **Serving version wait (#18954).** An `external_event` can supply `evidence.deploy_contains` instead of a URL.
 Its fields are `environment: "local_hub"`, `repository: "nwverse/persona"` and `commit` (a full 40-digit hex SHA).
 The existing deployment pass takes the serving hub's build commit, then verifies equality or Git ancestry. For
@@ -1453,8 +1505,47 @@ This changes neither acceptance nor deployment, and needs no new feature switch.
 Missing or conflicting evidence, owner decisions, working/queued/errored Agents, interactions,
 independent reviews, multi-Agent ambiguity and existing scheduled wakes retain ordinary supervision.
 
+- A final blocked/not-done closeout can recover a wait hidden by an earlier runtime progress state. The primary
+  Agent must be uniquely identified and every current worker reachable and settled; active, missing, queued or
+  interactive helpers prevent task-wide parking. A stopped helper alone does not block the primary's wait.
+  A short deployment head expands only against fresh, unique task-bound Persona PR facts for the supported local
+  deployment. Batch names alone, stale/ambiguous heads, other repositories and remote scopes never supply proof.
+  The existing serving-build observer verifies the full resolved commit; it also handles a deployment already live.
+- A stopped blocked closeout that cannot be bound sends the scheduling reminder and retains a one-hour runtime
+  blocker recheck anchored to the original stop, including late recovery. Replaying the same stop does not extend
+  that deadline. Retrospective start repair preserves this blocker as well as typed waits; real new work clears it.
+- A stopped turn whose start hook was missed can already have reported a wait and entered automatic parking.
+  Recovering that start is retrospective: preserve a wait recorded after this turn's prompt, rather than treating
+  recovery as a real new Agent turn. Older transcripts without timestamps must reaffirm the same wait in the
+  current closeout. A real new turn still ends the previous parking. `todo_get` exposes `phase`, `wait_state`,
+  `supervision.state` and the current `supervision.parked` receipt for direct supervisor readback.
+- Recovering an already accepted runtime date wait preserves its deadline even when settlement arrives less than
+  a minute before it or after it. The minimum lead time for a new manual park does not discard overdue recovery;
+  the saved deadline can immediately produce `parked_due`.
+- A stopped runtime `waiting_on=user` without a recorded owner handoff or an answerable card is handed to the
+  supervisor after the cardless settle interval, even when no stopped-turn judgment arrives. It reuses the
+  existing durable owner handoff and subsequent `cardless_wait` backstop; it never creates consent or an approval
+  question from free text. Existing external-event parks retain their own deadline and do not become owner asks.
+- Terminal Agent reports (`blocked` or `done`) can declare a deadline in their wait text without a
+  separate `wait_state`. Structured waits remain preferred. A supervisor handoff with an explicit `until`
+  becomes a date wait: the supervisor's required action is retained as the reason, and the stopped current
+  Agent enters the existing automatic parking path. An untimed handoff still wakes the supervisor immediately.
+  A report without a parseable wait explicitly asks its supervisor to record a park or reminder.
+- A single `HH:MM` in explicit wait language means today in the hub's time zone, only if still at least one
+  minute away. Past clocks, multiple times and durations are not guessed. Use RFC 3339 to specify another day.
+  A dated future action may name the supervisor or owner as the next actor; an immediate owner approval or
+  decision still belongs in `needs_user`.
+- After the existing three hourly `parked_due` resends and one further hour without handling, the server's
+  shared To-dos projection puts the task in Needs you without inventing an owner question or changing its
+  park ledger. A new review or resumed work clears this follow-up placement.
 - A dated wait may name an RFC 3339 timestamp, or an ISO calendar date in the hub's time zone
   (midnight at that date). The existing one-minute to 30-day deadline bounds apply.
+- A report or closeout can also name a wait for a `local_hub` / local hub / local deployment of
+  `nwverse/persona` to contain one full 40-character commit SHA. This infers the existing
+  `deploy_contains` binding and observes the actual serving build; a candidate manifest alone does not wake it.
+  For example: `Wait for local_hub deployment of nwverse/persona to contain commit <full SHA>`.
+  Other repositories/environments, short or multiple commits, multiple repositories and own unfinished deployment
+  work are not inferred. They need explicit supported evidence or supervisor follow-up.
 - A deployment/release/natural-event wait may name its exact HTTP(S) source in `waiting`, or name
   the object's final path component and supply that URL as a `build` or `url` artifact.
   An unrelated artifact or a PR link alone is insufficient for a deployment object.
@@ -1878,28 +1969,53 @@ Routes under `/api/v1/modules/personal-todos`:
 | Request | Input and response |
 | --- | --- |
 | `GET /items` | Personal checklist items in newest-first order, as `{"items": [...]}`. |
-| `POST /items` | Title, optional notes, and the legacy `due_at`, `due_date`, `remind_at` and `priority` fields. Returns 201 with `{"item": ...}`. |
+| `POST /items` | Title, optional notes, section and checklist, plus the legacy `due_at`, `due_date`, `remind_at` and `priority` fields. Returns 201 with `{"item": ...}`. |
 | `GET /items/{id}` | One item by its original to-do ID. |
 | `PATCH /items/{id}` | Edit supported fields, including `done`. Omitted fields keep their values. To clear a due date or reminder, send null. |
 | `DELETE /items/{id}` | Delete the item. Returns 204. |
 | `PUT /items/{id}/someday`, `DELETE /items/{id}/someday`, `PUT /items/{id}/restored` | Set or clear the same owner marks the legacy API uses. |
-| `POST /items/{id}/delegate` | Hand the item off to AI. Takes the item ID from the path and returns 200 with `{"task_id": "todo_…"}` for the task on that manager. |
+| `GET /items/{id}/handoff` | Main, eligible conversations and Agents, and localized quick asks. `handoff_conversations=all` includes every eligible conversation. |
+| `POST /items/{id}/handoff` | Deliver the item to Main or record a delivery from the app. Returns `{"item": ..., "session": ..., "reused": ...}`. |
+| `POST /items/{id}/delegate` | Legacy delegation for clients already using it. Returns 200 with `{"task_id": "todo_…"}` for the task on that manager. |
 | `GET /calendar?from=YYYY-MM-DD&to=YYYY-MM-DD` | Due entries on civil dates in the manager's configured time zone, from inclusive to exclusive. All-day dates keep their written date. `show_done=true` includes completed items. |
 | `POST /import/reminders` | The Apple Reminders batch and result documented above. Both routes share the same per-field fingerprints and deletion tombstones. |
 
 Historical rows with both task work and a personal schedule can appear in the calendar under the same to-do ID.
 Their detail carries `schedule_only`, so clients can edit the schedule here and open the task to edit its content or
-completion. The manager's `pt_items` table records membership for a note captured through the module in the same
-transaction as its to-do. Membership preserves scheduling access if an older client later takes that note up as a task.
-The `todos` row keeps the content, completion and schedule. Deleting it removes the membership.
+completion. Section and checklist edits and both hand-off routes return 409 for these mixed items. Items outside the
+personal checklist return 404.
 
-Delegating a personal checklist item copies its title and notes into a new Core Task. Each item keeps its own
-completion and schedule. The manager commits the task and its `personal_todo` reference in one transaction. The
-reference can be looked up from either ID and a repeat request returns the same task while it exists. A historical mixed item
-uses its existing ID, including when its execution history exists only in a linked brief. The reference has no
-delivery state. The existing planning and approval flow starts execution on the returned task. New handoffs from
-the route use the manager's main conversation when configured. Handoffs from an Assistant tool use the calling
-conversation.
+The manager stores the `section`, `checklist`, and recent `handoffs` on `pt_items`. It creates that row with a new
+item or on the first checklist edit or recorded hand-off for an eligible legacy item. Membership preserves scheduling
+access if an older client later takes up the note as a task. The `todos` row holds the title, notes, completion and
+schedule. Deleting the to-do removes its checklist details and hand-off receipts.
+
+`section` is trimmed and limited to 64 Unicode characters. An empty string selects the default group. A checklist
+has up to 50 ordered `{id, title, done}` steps. IDs and titles must be nonempty after trimming, and IDs are unique in
+the item. Sending a checklist replaces it. Use `[]` to clear it. Omit either field to keep its current value.
+
+The hand-off offers reuse the Inbox picker. The response includes `main` as a session reference, or null when
+the manager will open Main on the first send. `targets` and `more` describe eligible Agents. `conversations` and
+`more_conversations` describe eligible conversations. Each preset includes `id`, `title`, and the localized `ask`.
+
+- To send to Main, post `{text, client_id?}`. The manager puts the to-do ID, title, section, due time or date,
+  notes, and the open and completed steps before the owner's text. It uses the same once-only delivery as Inbox,
+  opening Main first if needed.
+- To record delivery to an existing conversation, a new conversation, or an Agent, post
+  `{session: {machine_id, session_id}, kind: "conversation" | "agent", title, client_id?}` with empty or omitted
+  `text`. The app sends the message through the chosen conversation or Agent's own API.
+
+A repeated operation returns its original session with `reused: true`. Supply one `client_id` per operation.
+With no ID, sending uses the item and trimmed text, and recording uses the item, session and kind. The manager
+keeps operation receipts beyond the five most recent history entries. A retry after a failed history write
+keeps its original destination and message ID. The item carries `handoffs` in recording order and
+`linked_tasks` with the ID, title and Core phase of each task with a `personal_todo` reference to the item,
+when present. The owner controls checklist completion separately.
+
+Legacy delegation copies the title and notes into a new Core Task and commits it together with the reference.
+A repeat request returns that task while it exists. A historical mixed item uses its existing ID, including when
+its execution history exists only in a linked brief. The existing planning and approval flow starts execution
+on the returned task. This route remains available during the client transition to hand-offs.
 
 The module exposes `personal_todo_list`, `personal_todo_create`, `personal_todo_update`, `personal_todo_complete`
 and `personal_todo_delegate` while enabled. They are deferred by default in Assistant sessions with tool discovery,
@@ -1919,21 +2035,33 @@ A connected manager with the module off returns 404 for every route under `/api/
 
 | Request | Response |
 | --- | --- |
-| `GET /api/v1/modules/task-workspace/board` | `200` with the to-do v2 board projection for tasks. |
+| `GET /api/v1/modules/task-workspace/board` | `200` with status, direction and project groups, task counts, and pending decisions. |
 | `GET /api/v1/modules/task-workspace/capabilities` | `200` with `["module.task-workspace"]` while loaded. |
 | `GET /api/v1/modules/task-workspace/health` | `204` once the shared to-do inventory and Fleet data are ready, or `503` while waiting for them. |
 
-The board is fetched on demand. It uses the same status buckets, child folding, direction and project groups,
-and pending decisions as the v2 to-do list. Rows with execution work stay on the board even if they have
-personal reminder fields. The flat Core task list and the legacy to-do list have their own read contracts.
+The board is fetched on demand. Rows with execution work stay on the board even if they have personal reminder
+fields. It uses the v2 status buckets and the Core terminal phases. A task with a saved completion time and no
+start error belongs to `done` or `cancelled` even if its delivery is unread. A failed start can still need attention.
+
+`counts` and `status_groups[].total_count` count the same matching tasks, including folded children.
+`open_total` sums Needs you, Can wait, In progress, Pending review, Waiting and To do.
+`needs_you` is the Needs you bucket total, including quiet tasks in that bucket. `done` is the Done bucket total.
+Cancelled and Someday have their own totals. A direction's `counts.done` counts its matching Done tasks,
+including folded ones. `visible_count` counts the entries actually shown in a status group.
 
 - `direction` matches the task's effective direction, including inherited membership on older rows.
 - `repository` matches a saved repository binding by ID, including on a task grouped under a project.
 - `stale=true` keeps open tasks whose last progress is more than 72 hours old. Progress comes from reports or visible
   Agent activity, then notes on an externally assigned task or task creation when there is no report. Supply a positive
   `stale_hours` to use that age instead. An explicit `stale=false` leaves staleness unfiltered.
+- `include_open_children=true` keeps open children as entries. Each entry with a visible open parent in the same
+  direction supplies that parent's ID in `part_of`. When child folding is enabled, completed and cancelled
+  descendants fold under the closest visible ancestor in their direction. Omit the option or use `false` for the
+  existing folding behavior.
 
-Filters combine and the counts and folding reflect the matches. Invalid Stale values return `400`.
+Filters combine and the counts and folding reflect the matches. `child_summary` counts direct matching children,
+including cancelled children in `done`. `folded_count` counts the descendants hidden under an entry by folding.
+Invalid staleness or child option values return `400`.
 
 ### Workspace configuration
 
@@ -1971,12 +2099,16 @@ controls these routes independently of the legacy To-dos v2 switch.
 
 | Request | Response |
 | --- | --- |
-| `GET /hierarchy/{task_id}` | Read the task's `part_of` and immediate child IDs. An empty `part_of` identifies a root. |
+| `GET /hierarchy/{task_id}` | Read `part_of`, the immediate child IDs in `children`, and their Core `TaskSummary` records in `child_items` in the same ID order. `parent` is the immediate parent's `TaskSummary` when that task exists. |
 | `PUT /hierarchy/{task_id}`, `DELETE /hierarchy/{task_id}` | Set `part_of` to the given parent ID or detach the task. A move preserves the task's children, direction ownership, and prerequisites. The manager refuses cycles. |
 | `POST /tasks/{id}/split` | Create one to twenty `children` on the source task in a single transaction. `after_indices` are zero-based positions in that request. The command can move active blockers and copy repository links as references. A retry with the same split reuses the child IDs. |
 | `POST /tasks/{id}/merge` | Transfer a `source_id` into the target. The command moves the child relations and transfers links, blockers, and decisions before closing the source in the same transaction. Merging a source with an active Agent requires the explicit `force_with_active_agent` option. |
 | `GET /write-conflicts` | Project overlapping write scopes from the current saved plan assignments for open tasks. Supply `task_id` to see only pairs involving that task. A parallel override can allow a static overlap. Shared changed files still call for serial work. |
 | `GET /mergetrain` | Read the queue and positions of open delivery PRs from saved observations. The historical `auto_merge` policy label identifies an approved PR. Reading the queue only reports those facts. |
+
+Hierarchy summaries use the same `id`, `manager`, `title`, `phase`, optional `wait`, and `updated_at` as
+`GET /api/v1/tasks`. Roots have an empty `part_of`. A task without children returns `children: []` and omits
+`child_items`. Full device credentials are required for hierarchy HTTP reads.
 
 `workspace_hierarchy_get`, `workspace_hierarchy_set`, `workspace_split`, `workspace_merge`,
 `workspace_write_conflicts`, and `workspace_merge_train` use these same commands and projections. Assistant
@@ -2018,15 +2150,15 @@ use the owner's confirmation card. Reads and retitle previews run as soon as req
 - **Where a to-do goes**: due at a moment (`due_at`) on the time axis of the day and the week, the block's top edge at that moment. A due moment is not a span, so every block is the same height (about 50 minutes, a tap target). Due on a day (`due_date`, a day in the user's time zone) in the All Day row above the axis, on that day on every device. Blocks that would overlap sit side by side; on an iPhone's week, whose columns are a few characters wide, they become one block that says how many and opens their day (Android keeps them side by side there too, narrower, so each can still be dragged; #4200).
   - iOS / iPadOS since #18857, as the system Calendar draws reminders: a to-do is one line half an hour high (`Theme.CalendarGrid.rowMinutes`, hit as a finger's row): its tick, the title with its flag and bell, and at the trailing end one thing, "Overdue" in red, else a state someone acts on in its color (needs you, working, waiting, finished unread). Lines that would overlap fold into the first one's, which says "and N more" and lists them all in a popover, each with its tick, opened from there. The day's All Day row has two columns and two rows at most; more fold into "N more", which opens them all. The axis opens with the moment in its upper third on today (two hours before it), an hour before the first timed to-do on another day, else at 8:00; Today scrolls back to the moment. The moment's time is white in a red capsule; a week's other days carry its line faint. Two fingers pinch the hours taller or shorter, 40 to 150 pt an hour, the moment between them staying under them, kept per device (`todos.calendar.hourZoom`, a factor of the text size's hour). An hour grows with the text (`@ScaledMetric`, so a line holds a whole line of it), and so do the month's weeks, whose Stacked days show dots from the xxLarge text size on. A to-do due at a moment is drawn at that moment however late: 23:59 is a deadline with a time, not a day (a day without a time is `due_date` and goes in the All Day row; the hub never stores one as 23:59, so there is nothing to tell apart), and the axis has room under 24:00 for its line and a margin (`TodoCalendar.axisTail`), so scrolled to its end it shows the line whole with no pull past the end (`TodoCalendarTests.testALateToDoScrollsIntoSightWhole`).
 - **The month**: each day shows up to three lines (all-day first, then by time), or two and "+N" (phone) / "N more" (iPad, Mac). Tapping a day opens it in the day view; on Android a sheet lists that day's to-dos first (state, when, flag and bell; a tap on one opens it, as the month did before the day and week), with Show Day to open the day view.
-  - iOS / iPadOS since #18857, as the system Calendar's: the months scroll up and down, one under another (a year either side of the one opened, the list centred again when a month further off is asked for), each with its name over its own days only; the weekday row stays on top; the Back above names the year of the month in sight; Today scrolls back. A day's figure is today's red disc or the weekend's quieter one, with the Chinese calendar's day in Simplified Chinese. The month's menu picks its style, kept per device (`todos.calendar.monthStyle`): **Stacked** (the default: each to-do a tick ring and its title, red once overdue, filled once done; an iPad with its time), **Compact** (a few dots in the to-dos' colors) or **List** (dots, and the picked day's to-dos listed under the months with their ticks; a tap on a day picks it, Today picks today). In Stacked and Compact a day opens its day level. A to-do's line is dragged to another day of any month in sight (`MonthDropMap`: each month's grid as laid out in the scroll's content, with the scroll counted), near the top or bottom the months scroll on.
+  - iOS / iPadOS since #18857, as the system Calendar's: the months scroll up and down, one under another (a year either side of the one opened, the list centred again when a month further off is asked for), each with its name over its own days only; the weekday row stays on top; the Back above names the year of the month in sight; Today scrolls back. A day's figure is today's red disc or the weekend's quieter one, with the Chinese calendar's day in Simplified Chinese. The month's menu picks its style, kept per device (`todos.calendar.monthStyle`): **Stacked** (the default: each to-do a tick ring and its title, red once overdue, filled once done; an iPad with its time), **Compact** (a few dots in the to-dos' colors) or **List** (dots, and the picked day's to-dos listed under the months with their ticks; a tap on a day picks it, Today picks today). In Stacked and Compact a day opens its day level on an iPad; on a phone (#21698) it opens the day's card from the bottom (`TodoCalendarDayCard`, as Android's day sheet), half the screen high, dragged up to the whole screen and down to close, while the months above it still scroll and a tap on another day changes the card (the picked day marked as the list style's, its week scrolled above the card when the card covers it). The card lists every to-do and event of the day whole: the to-do's tick (done or open again with Undo, as on the axis), its title, its time or All Day (overdue in red), and under it the state's dot and word, the project and the Agent (the session's title, the one linked last, "+N" for the rest; how many Agents when that title only repeats the to-do's), a flag and a bell. A row opens the to-do inside the card, the whole screen high, its Back coming back to the day; an Agent opened from there closes the card first. An event opens its read-only card. A tap on one of a day's lines opens the same card with that line marked. Show Day in the card's bar opens the day level, zooming out of the day as a tap did before; leaving the month closes the card. A to-do's line is dragged to another day of any month in sight (`MonthDropMap`: each month's grid as laid out in the scroll's content, with the scroll counted), near the top or bottom the months scroll on.
 - **Looks as in the list**: the bar and the dot are the state's color (needs you, working, done unread, not started); overdue is red, before the state; done is faded and struck through (Show Done, in the calendar's options, hides them, per device); a flag for high priority and a bell while a reminder is still to be pushed, as on the row. A reminder is not drawn on its own: it is not something to do, and would show the to-do twice. The moment is a red line on today. On iOS (#18857) an overdue line keeps the neutral fill: its tick and its "Overdue" are red, so an evening of past to-dos still says what each waits on.
 - **Ticking one** (iOS / iPadOS, #18857): the line's tick marks the to-do done, or open again once done, as the list's swipe does (`TodoDoneUndo`: at once, with Undo in the toast, a light tap); the V1 list's Upcoming calendar uses that list's own tick (`TodosListModel.tapTick`), and one someone works on opens instead, where Done asks first. VoiceOver reads the tick as the list's ("<title>", "Not done" / "Done").
 - **Without a due date**: not on the calendar; a bar under it says how many and goes back to the list.
-- **Moving around**: Today, previous / next, and on iOS and Android a sideways swipe; the day view has the week's strip (a dot for each open to-do, a few) to pick a day; a day of the week, or of the month, opens that day. A swipe from the screen's left edge stays the system's Back on a pushed To-dos page (#18857): no swipe, hold or scroll of the calendar takes a touch that starts there (`TodoCalendarTests.testLeftEdgeSwipeGoesBack`).
+- **Moving around**: Today, previous / next, and on iOS and Android a sideways swipe; the day view has the week's strip (a dot for each open to-do, a few) to pick a day; a day of the week, or of the month, opens that day. A swipe from the screen's left edge stays the system's Back on a pushed To-dos page (#18857): no swipe, hold or scroll of the calendar takes a touch that starts there (`TodoCalendarTests.testLeftEdgeSwipeGoesBack`), nor a day's card that is up (#21698, `testLeftEdgeSwipeGoesBackWithTheCardUp`).
   - iOS / iPadOS levels (#18857, as the system Calendar): on a phone there is no Day | Week | Month control. The day level's menu beside List | Calendar picks Single Day or Multi-Day (two days from the one shown, a day a swipe; the stored `week`); the period row's Back goes up ("‹ November" to the month, "‹ 2026" to the year); a month of the year opens the month, a day of the month opens the day level last used. Down a level zooms out of the place tapped, up closes back into it (`CalendarZoom`); a fade under Reduce Motion and for a level picked from an iPad's control or the day level's menu. An iPad keeps the segmented Day · Week · Month · Year, its title going up a level, with previous / next. The year shows its months three across, this month and today in red, a dot under each day with an open to-do; up and down it goes on to the years around. The day and the few days (an iPad's week) follow the finger and settle on a page by how far and how fast they were let go, keeping the hours in sight (`CalendarPager`); the week's strip turns a week the same way. VoiceOver turns pages with its three-finger swipe.
   - Today is a red disc (red figures while another day is picked), the picked day a disc in the text's color, the weekend's figures quieter; the day view's date line under its strip is the page's heading. In Simplified Chinese the days carry the Chinese calendar's day (its month's name on the first), the date line its whole date and the year its name, from the system's Chinese calendar (`CalendarLunar`); other languages show none.
 - **Where a week starts**: on the system's or browser's first day of the week, the same for the day's strip, the week and the month. Apple: the first weekday the user chose (Language & Region), else Monday in Simplified Chinese or on the Chinese mainland (Apple's data still says Sunday there; current CLDR and the browsers say Monday), else the region's (`TodoCalendar.userCalendar`). Web: `Intl.Locale` week info for the browser's language (`zh-CN` Monday, `en-US` Sunday); a browser without it goes by the language's region (`weekStartDay`). Android: the region of the app's language (the web's CLDR table; a language without a region goes by its usual one, `zh` → CN, Monday; `weekStart` in `core:domain`).
-- **Making one**: tapping the empty axis offers a new to-do due there (snapped to the half hour; the All Day row: that day), only its title to type (`TodoQuickAddSheet`; the reminder, priority and notes are set on its page; at the accessibility text sizes the date is a wheel under its label and the sheet opens full height, as in "Change Due Date…"). The page's "+" in the calendar makes one due on the day shown. `POST /api/v1/todos` takes `due_at` / `due_date` with the title.
+- **Making one**: tapping the empty axis offers a new to-do due there (snapped to the half hour; the All Day row: that day), only its title to type (`TodoQuickAddSheet`; the reminder, priority and notes are set on its page; at the accessibility text sizes the date is a wheel under its label and the sheet opens full height, as in "Change Due Date…"). The page's "+" in the calendar makes one due on the day shown; with a phone's day card up (#21698), due on the card's day, over the card. `POST /api/v1/todos` takes `due_at` / `due_date` with the title.
   - iOS / iPadOS since #18857, as the system Calendar: a tap on the empty axis makes nothing. A finger (or a pointer) held still there 0.35 s places "New To-Do", ringed in the accent with its time in the hours' column, which follows the finger a quarter hour at a time (`Theme.CalendarGrid.snapMinutes`, a tick at each; over the All Day row, that day; near the axis's top or bottom it scrolls), and where it is let go New To-Do opens due then. A hold on a to-do picks that to-do up instead; one on its tick means nothing. For VoiceOver each hour is an element with a "New To-Do" action ("New To-Do on <day>" for each day of a few days or a week).
 - **Moving one** (#2045; the web, iOS / iPadOS and Android): drag a to-do on the axis of the day or the week to another time (its top edge snaps to the quarter hour) or another day's column, onto a day's All Day row (due that day, all day), or in the month onto another day (the same time there; an all-day one stays all day). Every to-do on the calendar can be moved, done ones too. While it is dragged, it fades where it was and where it would land shows with the time; letting go saves it at once (`PATCH /api/v1/todos/{id}` with `due_at` or `due_date`, either replacing the other), dropping it where it was sends nothing, and a failed save puts it back and says why. A mouse drags after a few pixels of movement, so a click still opens the to-do; a touch drags after a press held still, so a swipe still scrolls and turns pages.
   - Web: a touch picks it up after 350 ms; Escape puts it back. The drop rules are pure in `web/src/lib/todo-calendar.ts` (`dropOnAxis`, `dropOnDay`, `dropPatch`).
@@ -2035,7 +2167,7 @@ use the owner's confirmation card. Reads and retitle previews run as soon as req
   - Android (the month): a long press on a to-do drawn in a day picks it up, after the system's long-press time (it follows the user's touch-and-hold delay); those folded into "+N" are moved from the day's sheet with "Change Due Date…". A block follows the finger with where it would land ("Thu, Nov 19, 18:00"), the day under it is outlined in the accent (the faded days of the months around count), the month doesn't turn while one is carried, and near the top or bottom of a month taller than its space it scrolls. A tap on pick-up, a tick at each new day; once the hub has it, a success buzz and the shell's snackbar "Moved to …" with Undo (which moves it back without a second notice); a failed save puts back only that to-do and is shown as the shell shows failures (an error buzz; a nudge while offline). TalkBack and Switch Access move one without dragging: the month's day has "Change Due Date: <title>…" for each of its to-dos, a row of the day's sheet "Change Due Date…"; both open a sheet with the date, All day and the time (18:00 for an all-day one given a time, as iOS), saved the same way. Drop rules pure in `core/domain/.../tasks/TodoCalendar.kt` (`dropOnDay`, `moveTo`, `monthDropIndex`, `edgeScroll`), the save in `TasksStore.setTodoDue`.
 - **What it draws**: entries, not to-dos (`CalendarEntry`: a source, a title, a start, an optional end, all day or not, the state's look). A to-do is one source (`TodoEntrySource`); the phone's calendar events are another (below), and the layout (`TodoCalendar`: the days of a mode, clusters, event lanes, what a month's day fits, where a finger lands) takes both.
 - **The phone's calendar events** (iOS / iPadOS, #18857): off by default; Settings › Advanced › This iPhone › Calendar, "Show Events in the To-dos Calendar", turns them on, and asks for calendar access then, the one place it is asked for: the calendar never asks (`TodoCalendarTests.testTheCalendarNeverAsksForCalendarAccess`); refused, the switch stays off and iOS Settings opens. They are read on the phone only (EventKit, off the main thread, for the range shown, again when the phone's calendar changes; `PhoneCalendarEvents`), never sent to the hub and never written back. A timed event is a block as long as it lasts in its calendar's color, under the to-dos' lines, side by side where events overlap (`TodoCalendar.eventLanes`); one past midnight runs on from the next day's top; an all-day one is a chip in the All Day row of each day it covers. In the month an event is a line with its calendar's color where a to-do's ring would be (dots in Compact and List), and a day's VoiceOver value counts its events apart from its to-dos; the year counts to-dos only. An event is never dragged or ticked; tapped, a read-only card says what it is, when and its calendar, with Open in Calendar (the system Calendar at its day). A hold on an event still makes a new to-do there. DEBUG `-calendarSampleEvents YES` draws made-up events instead, so the UI tests never meet the system's prompt. A source is asked for the days shown (`entries(in:)`), so once the hub pages its to-dos the calendar can ask it for a range (`due_from` / `due_to` on `GET /api/v1/todos`, written as `todo_list`'s `due_after` / `due_before`).
-- **Code**: `apple/Shared/TodoCalendar.swift` (pure, `TodoCalendarTests`), `apple/Persona/Views/Todos/Calendar/` (the views; the Mac's to-dos page shows the opened to-do beside the calendar), tokens in `Theme.CalendarGrid`. Checked by `TodoCalendarTests` (iOS UI, mock hub: showing, opening, adding, and moving by drag, by a pointer on the iPad and by "Change Due Date…"). Android: `core/domain/.../tasks/TodoCalendar.kt` (pure, `TodoCalendarTest`), `feature/agents/.../TodoCalendar.kt` (Day | Week | Month, the month, the day's sheet, the drag, "Change Due Date…" and `TodoQuickAddSheet`), `feature/agents/.../TodoCalendarTimeline.kt` (the day and the week: the strip, the All Day row, the axis), tokens in `CalendarTokens`, checked by `TodoCalendarDragTest` (the month), `TodoCalendarAxisTest` (the day and the week: switching, paging, moving, Undo, making one, "Change Due Date…") and shots `TodoCalendarShotsTest`.
+- **Code**: `apple/Shared/TodoCalendar.swift` (pure, `TodoCalendarTests`), `apple/Persona/Views/Todos/Calendar/` (the views; the Mac's to-dos page shows the opened to-do beside the calendar), tokens in `Theme.CalendarGrid`. Checked by `TodoCalendarTests` (iOS UI, mock hub: showing, opening, adding, a phone's day card (#21698), and moving by drag, by a pointer on the iPad and by "Change Due Date…"). Android: `core/domain/.../tasks/TodoCalendar.kt` (pure, `TodoCalendarTest`), `feature/agents/.../TodoCalendar.kt` (Day | Week | Month, the month, the day's sheet, the drag, "Change Due Date…" and `TodoQuickAddSheet`), `feature/agents/.../TodoCalendarTimeline.kt` (the day and the week: the strip, the All Day row, the axis), tokens in `CalendarTokens`, checked by `TodoCalendarDragTest` (the month), `TodoCalendarAxisTest` (the day and the week: switching, paging, moving, Undo, making one, "Change Due Date…") and shots `TodoCalendarShotsTest`.
 
 ## Read-only progress board (web)
 

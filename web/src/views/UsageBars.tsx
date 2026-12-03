@@ -1,4 +1,5 @@
-// Sidebar bottom single-row circular quota strip (#2432, #19559, #20073, docs/server/usage-windows.md).
+// Sidebar bottom circular quota strip (#2432, #19559, #20073, #21634, docs/server/usage-windows.md).
+// Stays single-row when items fit and wraps cleanly onto aligned rows on narrow sidebars or with many pinned items.
 // Clicking opens a compact sidebar-flush upward popover (`UsagePopover` in the lazy chunk), keeping chat unobstructed.
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { t as tr } from "../i18n";
@@ -21,7 +22,7 @@ const RING_MASK = "radial-gradient(farthest-side, transparent calc(100% - 2.3px)
 export const TONE_BG: Record<RemainingTone, string> = { green: "bg-green", orange: "bg-orange", red: "bg-red" };
 export const TONE_TEXT: Record<RemainingTone, string> = { green: "text-green", orange: "text-orange", red: "text-red" };
 const ITEM_NAME = "min-w-0 flex-1 truncate text-submeta text-ink-2";
-const ITEM_VALUE = "shrink-0 text-submeta tabular-nums";
+const ITEM_VALUE = "shrink-0 whitespace-nowrap text-submeta tabular-nums";
 
 /** Resolve the brand/model mark shown inside a sidebar ring: model-specific marks distinguish multi-model windows. */
 function stripMarkAgent(provider: string, model?: string): string {
@@ -93,7 +94,7 @@ function StripRing({
 
 const EMPTY_UNCONNECTED: readonly UnconnectedProvider[] = [];
 
-/** Single-row bottom usage strip (#19559, #20073); unconnected items render only when no live, notice, or historical rows exist. */
+/** Adaptive bottom usage strip (#19559, #20073, #21634); unconnected items render only when no live, notice, or historical rows exist. */
 export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now = Date.now(), attentionOnly = false }: { accounts: UsageAccount[]; unconnected?: readonly UnconnectedProvider[]; now?: number; attentionOnly?: boolean }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -127,7 +128,16 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now = Dat
       const amount = a.balance ? `${a.balance.currency} ${a.balance.amount}`.trim() : "—";
       return [
         item.key,
-        <span className={cx("flex min-w-0 items-center", compact ? "gap-0.5" : "gap-1", dense ? "shrink-0" : "flex-1", a.stale && "opacity-60")} title={`${a.name} · ${amount}`}>
+        <span
+          data-usage-item="balance"
+          className={cx(
+            "flex max-w-full items-center overflow-hidden",
+            compact ? "gap-0.5" : "gap-1",
+            dense ? "shrink-0" : "min-w-0 flex-1",
+            a.stale && "opacity-60",
+          )}
+          title={`${a.name} · ${amount}`}
+        >
           <AgentMark agent={agent} label={a.name} size={compact ? 12 : 13} decorative className="text-ink" />
           <span className={dense ? "sr-only" : ITEM_NAME}>{a.name}</span>
           <span className={cx(ITEM_VALUE, !a.balance || Number(a.balance.amount) === 0 ? "text-orange" : "text-ink-2")}>{amount}</span>
@@ -145,7 +155,17 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now = Dat
     const subtag = dense && !compact && (markCounts.get(id) ?? 0) > 1 ? collisionLabel(a, w) : "";
     return [
       item.key,
-      <span data-usage-window={w ? item.key : undefined} className={cx("flex min-w-0 flex-1 items-center", compact ? "gap-0.5" : "gap-1", dense && "justify-center", a.stale && "opacity-60")} title={title}>
+      <span
+        data-usage-item="quota"
+        data-usage-window={w ? item.key : undefined}
+        className={cx(
+          "flex max-w-full items-center overflow-hidden",
+          compact ? "gap-0.5" : "gap-1",
+          dense ? "shrink-0" : "min-w-0 flex-1",
+          a.stale && "opacity-60",
+        )}
+        title={title}
+      >
         <StripRing
           remaining={remaining}
           tone={tone}
@@ -157,7 +177,7 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now = Dat
         />
         <span className={dense ? "sr-only" : ITEM_NAME}>{name}</span>
         {w && <span className={dense ? "sr-only" : "shrink-0 whitespace-nowrap text-submeta text-ink-3"}>{w.label}</span>}
-        {subtag && <span data-usage-subtag className="shrink-0 truncate text-submeta text-ink-3">{subtag}</span>}
+        {subtag && <span data-usage-subtag className="min-w-0 truncate whitespace-nowrap text-submeta text-ink-3">{subtag}</span>}
         <span className={cx(ITEM_VALUE, "font-medium", a.stale ? "text-ink-2" : TONE_TEXT[tone])}>{shown(remaining)}</span>
       </span>,
     ];
@@ -167,7 +187,11 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now = Dat
     const text = a.notice?.trim() || a.headline?.trim() || "";
     entries.push([
       `n:${a.id}`,
-      <span data-usage-notice-strip={a.id} className={cx("flex min-w-0 flex-1 items-center gap-1.5", a.stale && "opacity-60")} title={`${a.name} · ${text}`}>
+      <span
+        data-usage-notice-strip={a.id}
+        className={cx("flex min-w-0 items-center gap-1.5 overflow-hidden", dense ? "basis-full" : "flex-1", a.stale && "opacity-60")}
+        title={`${a.name} · ${text}`}
+      >
         <span className="h-2 w-2 shrink-0 rounded-full bg-orange" aria-hidden="true" />
         <span className="min-w-0 truncate text-submeta text-ink-2">{a.name}</span>
         <span className="min-w-0 flex-1 truncate text-submeta text-ink-3">{text}</span>
@@ -186,14 +210,16 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now = Dat
         aria-expanded={open}
         title={tr("usage.title")}
         className={cx(
-          "touch-hit flex w-full items-center overflow-hidden rounded-control text-left shadow-hairline transition-colors hover:bg-hover",
-          compact ? "justify-between gap-1 px-1.5 py-1" : "gap-1.5 px-2 py-1",
+          "touch-hit flex w-full items-center rounded-control text-left shadow-hairline transition-colors hover:bg-hover",
+          dense
+            ? cx("flex-wrap gap-x-2 gap-y-1", compact ? "px-1.5 py-1.5" : "px-2 py-1")
+            : "gap-1.5 px-2 py-1",
           open ? "bg-hover/80 ring-1 ring-accent" : "bg-surface",
         )}
       >
         {entries.map(([key, node], i) => (
           <Fragment key={key}>
-            {i > 0 && !compact && <span className="h-3 w-px shrink-0 bg-line" aria-hidden="true" />}
+            {i > 0 && !dense && <span className="h-3 w-px shrink-0 bg-line" aria-hidden="true" />}
             {node}
           </Fragment>
         ))}
@@ -211,7 +237,7 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now = Dat
               {unconnected[1] && <span data-usage-unconnected={unconnected[1].id} className="sr-only">{unconnected[1].title}</span>}
               {unconnected.length > 1 && <span className="shrink-0 text-ink-3">+{unconnected.length - 1}</span>}
             </span>
-            <span className="shrink-0 text-ink-3">{tr("usage.not_connected")}</span>
+            <span className="min-w-0 truncate text-ink-3">{tr("usage.not_connected")}</span>
           </span>
         )}
       </button>

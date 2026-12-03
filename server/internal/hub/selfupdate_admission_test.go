@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -15,6 +16,39 @@ import (
 	"github.com/nwverse/persona/server/internal/update"
 	installupgrade "github.com/nwverse/persona/server/internal/upgrade"
 )
+
+func TestEdgeAdmitsOnlyDirectStartCandidates(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("candidate fixture uses a Unix shell")
+	}
+	t.Parallel()
+	for _, tc := range []struct{ verdict, exit string }{
+		{"direct_start", "0"},
+		{"direct_start", "1"},
+		{"requires_controlled_update: use controlled update", "1"},
+		{"unknown: PostgreSQL unavailable", "1"},
+		{"legacy command output", "0"},
+	} {
+		t.Run(tc.verdict+"/"+tc.exit, func(t *testing.T) {
+			home := t.TempDir()
+			bin := filepath.Join(home, "candidate")
+			script := "#!/bin/sh\n[ \"$*\" = 'upgrade check' ] || exit 2\nprintf '%s\\n' '" + tc.verdict + "'\nexit " + tc.exit + "\n"
+			if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			err := admitEdgeSwitch(t.Context(), filepath.Join(home, "update"), hubedge.Msg{Binary: bin, Kind: hubedge.KindDeploy})
+			if allowed := tc.verdict == "direct_start" && tc.exit == "0"; (err == nil) != allowed {
+				t.Fatalf("Edge admission: %v, want allow=%t", err, allowed)
+			}
+			if strings.Contains(tc.verdict, ":") && !strings.Contains(err.Error(), tc.verdict) {
+				t.Fatalf("Edge lost the candidate's verdict: %v", err)
+			}
+			if err := admitEdgeSwitch(t.Context(), filepath.Join(home, "update"), hubedge.Msg{Binary: bin, Kind: hubedge.KindRollback}); err != nil {
+				t.Fatalf("ordinary rollback was refused: %v", err)
+			}
+		})
+	}
+}
 
 func prepareControlledAttempt(t *testing.T, dir string) (installupgrade.InstallState, update.Pending) {
 	t.Helper()
@@ -25,7 +59,7 @@ func prepareControlledAttempt(t *testing.T, dir string) (installupgrade.InstallS
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := store.Begin(intent)
+	id, err := store.Begin(intent.WithCutover(installupgrade.CutoverPlan{}, p.ToBuild))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,6 +159,15 @@ func TestEdgeControlledRollbackBoundary(t *testing.T) {
 				if err := os.WriteFile(path, []byte(body), 0700); err != nil {
 					t.Fatal(err)
 				}
+			}
+			claimErr := claimEdgeRollback(dir, p.ToBuild, phase != "ordinary")
+			if phase == "prepared" {
+				id, _ := installupgrade.ParseAttemptID(p.ControlledAttempt)
+				if claimErr != nil || !errors.Is(installState(dir).MarkMayCommit(id), installupgrade.ErrInstallTransition) {
+					t.Fatalf("Edge did not reserve rollback before stopping the candidate: %v", claimErr)
+				}
+			} else if phase == "ordinary" && claimErr != nil || phase != "ordinary" && !errors.Is(claimErr, installupgrade.ErrInstallState) {
+				t.Fatalf("Edge activation rollback in %s: %v", phase, claimErr)
 			}
 			path, rolledBack, err := restoreUpdateIn(dir, p.ToBuild, nil)
 			data, readErr := os.ReadFile(p.Target)

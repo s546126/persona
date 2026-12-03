@@ -922,7 +922,9 @@ With no worker running, the panel says "Waiting for worker". It opens and closes
 - the Team panel's strip, with the sides flat (sides of sides too): needs you first, then working, then by last activity, newest first, stopped ones last. Each pill is the `StatusMark` and the session's title; its tooltip and spoken name add the plain state word. No ids, paths, engine or model names;
 - the shown side's own conversation, the chat page without its header (its composer, its cards and Stop), landed at the message a link asked for.
 
-It never opens by itself: by hand, or for a link to a side (a deep link, a notification, a card in Needs you or the Inbox, a search hit), which opens the parent with that side shown, at any width. With no side left it says "No side sessions". There is no action that starts a side session (the desktop app makes them). A session with both workers and sides shows both controls, each with its own panel. Why the Team panel's layout and not a new one: it is already the web's way to read and answer another session from a session's page, and two layouts for the same job would differ in their keys and their ends (principle 4).
+It never opens by itself: by hand, or for a link to a side (a deep link, a notification, a card in Needs you or the Inbox, a search hit), which opens the parent with that side shown, at any width. With no side left it says "No side sessions". Side sessions are started from the parent's ⋯ with **Ask on the side…** (an Agent's, #19005; an assistant chat's, below) or by the desktop app.
+
+An **assistant side chat** (web; `docs/protocol/protocol.md` "Assistant side chats") uses this panel unchanged and adds two things, both for everyday users who need to know why it will not act for them (principle 3). Under the panel's header, after the side's title, a **Read-only** pill (`Pill`; zh-Hans 只读, ja 読み取り専用) with a tooltip and spoken text saying it can read but cannot send messages, start work or change anything, and how to bring a reply back. In a reply's ⋯ and its context menu, **Send to main chat** (zh-Hans 发给主对话, ja メインチャットに送る; "Send to <title>" when the parent is another chat) puts the reply into the parent chat's composer as a "Use as context" card and sends nothing: the owner reads it there and sends it, the side's only way to change anything. The entry is one item in the assistant chat's menu, **Ask on the side…**, at the head of its context group before Compact; new items in the assistant menu keep #13396's restraint (one item per job, the menu stays scannable) even though its top-level count is not capped. There is no header button for it: the Side sessions control appears only once the chat has a side (principle 2). A session with both workers and sides shows both controls, each with its own panel. Why the Team panel's layout and not a new one: it is already the web's way to read and answer another session from a session's page, and two layouts for the same job would differ in their keys and their ends (principle 4).
 
 The closeout card (web, #3612; `web/src/views/chat/CloseoutCard.tsx`) is a stopped Agent session's own account of its work, drawn above the transcript and never inside a message: the card surface (`rounded-card`, `bg-surface`, `shadow-card`) at the chat column's width, a head that folds the details (`Collapse`), and label / value rows. It says it is the Agent's own report. A claim the hub checked shows the finding beside it in one of three states that differ in words, mark and color: confirmed (`--green` with the check), contradicted (`--orange` on `--orange-tint` with the warning mark) and not checked (`--ink-3`). Why a new card: no existing surface sets a claim against a finding, and a status tint over the whole card would read as an error, which a closeout is not (`docs/web/web.md`, "Color hierarchy and quiet surfaces"). Other clients that draw it keep the three states and the "own report" line. iOS (`apple/Persona/Views/Chat/CloseoutCard.swift`) draws it in the chat's folding header on the plain well fill the goal bar and the workflow card use there (glass does not fade with the header), with `Theme.positive` and the check for confirmed, the caution `Chip` with the warning mark for contradicted, and secondary words with a dash for not checked. Its head is one button the height of a tap target at every text size (`tapTarget`, section 6.3), the card's own top and bottom padding inside it. Verified commands named by inline code or recognizable command text add factual command evidence beside the claim, matched only against this closeout exchange's normalized tool calls and results. The evidence shows the actual recorded command and, as recorded, a numeric exit, `is_error`, background or running state, no match, or unavailable evidence; `is_error: false` is not an exit 0 and no match never means the command definitely did not run. Folded records load on demand through the transcript's existing fold reader; a failed or capped read stays unavailable with Retry, not not-found. This adds no green verification badge, model judgment or approval.
 
@@ -1009,14 +1011,10 @@ existing overview list style.
 
 ### 3.4 Lists and rows
 
-**Prose-only Assistant questions (#21083).** Everyday users see a recognized direct decision request in the existing
-Needs you question surface as **Waiting for your reply in the conversation**, with the original question and no
-invented choices. Reply in the conversation or send a replacement structured question to clear it. This inferred
-entry never authorizes work or supplies a default. Reuse the current question layout, navigation and count;
-there is no additional setting or visual style. The existing per-interaction request-home fields also surface a
-direction's fallback in Main; answering still targets the original direction. The assistant's next context asks it to
-repair a still-open question.
-
+**Prose-only Assistant questions (#21623).** Ordinary prose does not create a Needs you entry, card, count or push.
+The assistant alone receives optional guidance in its next live context to read the reply and use a structured
+question tool if a decision is still needed. This never prevents ending a turn. Legacy inferred cards are retired
+on upgrade; existing shared structured-question components and explicit decision behavior remain in place.
 
 - **Android Agents seen rows** (#12584): reading a visible Unread or Just finished row keeps it in place as Seen for the
   current visit. Fresh work takes its usual position and only unread work contributes to the Unread count. By state offers
@@ -1396,6 +1394,7 @@ On the web a list keeps no standing search field of its own beside the app's one
 - **iOS Agents filter capsule** (#7033, owner-approved final E; whole labels, #9121): `CapsuleFilterBar` below search is one fully rounded surface (`Theme.card`, `Theme.cardStroke`, `Theme.Size.hairline`). Android's `JAgentFilterCapsule` (`AgentFilterCapsule.kt`, #7034) follows the same rule. Only the existing quick filters scroll horizontally; their availability, counts and defaults are unchanged. **Every filter shows its whole name, always**, in every language and at every text size: never two characters and an ellipsis, never a name cut to fit, and a chip is as wide chosen as not (no focus or width animation). A strip whose names do not fit scrolls; the web's quick filters show whole names too, wrapping onto more lines. An edge with more past it fades out over `Theme.Size.fadeEdge` (`.edgeFade()`, a mask, as the space tab strip's): the trailing edge while content lies past it, the leading edge once the strip has scrolled from its start, so a cut-off chip reads as "more"; where nothing is hidden the chips are drawn as they are. The chosen filter keeps its highlight (`Theme.FilterCapsule.selection`, `Theme.Motion.standard`) and scrolls to the strip's middle where it can; counts never truncate. Reduce Motion turns the highlight's animation and the scroll to a chosen filter into plain changes, and the fade has no animation of its own, so it snaps. At the trailing end, a 44 pt `Theme.Icon.capsuleGrouping` control stays fixed behind a hairline of `Theme.FilterCapsule.separatorHeight` (22 pt); its menu contains only `DevGrouping.offeredNow` and checks the current grouping. The former separate grouping pill is removed. Personal Agents keeps its separate navigation entry, outside the capsule. Spoken filter labels remain complete, including counts and selection. Why: the owner requested one compact row without mixing grouping choices into state filters; this serves people monitoring Agents, not Assistant. #9121 dropped the two-character label of #7033 and #7034: in Chinese and Japanese it saved no width and could change the meaning (完成未看, "done, not seen yet", read 完成…, "done"). The Mac's segmented control and the web are unchanged.
 - **iOS Agents Search In** (#7443): the list's ⋯ menu (beside Group By, Sort and Display) has a Search In submenu, its row naming the current scope under it, with the web's Filter › Search in scopes in its order and words, Full Text checked by default. A scope other than Full Text lives inside the search field as a system search token (`UISearchToken` on the phone's field, `searchable(tokens:)` on the iPad's), its scope's symbol and name at the field's start in place of the prompt, so a narrowed search shows at rest and while typing; deleting the token, as in any search field, or picking Full Text sets it back; × with words typed clears only the words. It narrows only a search: the closed search's list is whole. No chip, no change to the header's layout. The Sidebar layout's field searches chats and Agents together and cannot hold the token: it stays Full Text and its menu leaves Search In out.
 - **Inbox section bar** (#9053, `docs/assistant/inbox.md` "Section bar"; the To-dos list draws the same states as a Filter at its foot, 3.4, since it lands on all of them): a filter of states, drawn with each client's quick-filter component (iOS `CapsuleFilterBar`, Android `QuickFilterBar`, the web Agents filter bar's look) with Needs you, In progress, FYI, Done and All. Needs you and All always show; the others while they have rows or are chosen; Collapsed stays under All. Needs you carries the `.needs` `CountBadge`, In progress and FYI the neutral one, Done and All none. It opens on Needs you on each entry and is not kept across visits; All is the stacked page as before, the filter's reset. Grouping sits in the bar's trailing menu, not in a row of its own; on Android it is "Group by" in the Inbox's ⋯ sheet, since `QuickFilterBar` has no trailing control and its five choices already run past a phone's width (hidden while In progress or Done is chosen, as the menu is). Why: the stacked page put FYI and Done several screens below a long Needs you; a bar that lands on Needs you keeps what needs the user first and one tap from everything else (3.4 "Sessions that need the user": the Needs you count stays in sight from every choice).
+- **Inbox scope (web)** (#21259, `docs/assistant/inbox.md` "Channels and scopes"): a Scope control from the table above, for the channels an extension groups (such as what one Agent handles): a quiet button beside the Inbox title that names what the list shows (**All channels** or the scope) with the `chevron`, opening a menu of radio rows, All channels first, then each provider's scopes under a heading row when there are several. It shows only while the hub offers scopes, or one is picked, so an Inbox without such an extension is unchanged, and hides with the Select button where an opened item has the list's place. It narrows the rows; the section bar, the filters and the search work inside it and keep their own looks. A scope that cannot be checked keeps the rows shown and says so in the unread notice's look (`bg-field`, the `info` mark, `role="status"`) with **Retry** and **All channels**, and the button carries the `alertCircle` mark in the attention color; nothing open in a scope has its own neutral empty state with **All channels**, never the green All caught up. By channel joins By source and By time in the bar's grouping menu once an item names its channel. Why a menu and not a chip or a pill of the bar: a scope decides which part of the Inbox the list is ("Scope": a menu that names what is shown), not a state filter, and it combines with the bar's choices instead of replacing one.
 
 - **By project on iOS and Android** (#13558): same-named projects on one computer show their parent folder in regular weight.
   The heading's add action uses the existing New Agent form with the computer, folder and usual launcher selected.
@@ -1580,6 +1579,7 @@ Android's `JMenu` takes a choice list in groups: an action can open a group with
 - System `.sheet` with detents for most things (43 detent sites). Settings is a near-full sheet with a close button.
 - The composer's + panel on the iPhone (`AttachSheet`) is a system sheet with detents medium and large and the drag indicator, like the system's photo picker; its bar sits in `safeAreaInset(edge: .bottom)` so the keyboard pushes it up (#4312).
 - Link card: detents 0.6 and large, background stays interactive down to 0.6 (`apple/Persona/Views/Link/LinkSheet.swift:142-146`).
+- A day's card on a phone's to-dos calendar (#21698, `TodoCalendarDayCard`): detents medium and large with the drag indicator, the month behind it interactive up through medium (another day tapped changes the card, the picked day marked, its week scrolled above the card), a to-do's page pushed inside it at large; ✕ at `.cancellationAction`, Show Day at `.primaryAction`.
 - **Bar buttons of a presented page** (`apple/Persona/DesignSystem/SheetActions.swift`, #9653): `SheetClose` is the ✕ at `.cancellationAction`: a close-role button with the style's ✕ (`ThemedIcon(Theme.Icon.close)`) in the primary ink, named Close for VoiceOver, closed by Esc from a keyboard, identifier `sheet-close` unless the page gives its own. The system's own ✕ (`Button(role: .close)` without a label) takes the app's tint, which read 2–3:1 on the bar's glass in dark. `SheetConfirm` is an edit sheet's ✓, the system's confirm button (`Button(role: .confirm)`, a white tick on the accent, at least 3.5:1 by `PersonaPalette`) at `.confirmationAction`; a verb that says more stays the page's own item there. Edit sheets reach `SheetClose` through `sheetCancel(unsaved:)`, which asks to discard on Mac only; on iOS it leaves at once. A page that only shows things and is also pushed elsewhere takes `sheetDone`: the ✕ as a sheet, nothing when `detailPresentation` pushed it into a column (a to-do's details). A self-drawn header (the link card, a hosted chat, the terminal's grab bar, the image viewer) puts its ✕ first, before its title. Pages never write their own close or put one at the trailing edge; `SheetCloseTests` counts both. Before iOS 26 (no close or confirm roles) the ✕ is a plain button with the same icon, and the ✓ is the word it stands for (its name, or Done), as iOS 18's own sheets have it: a ✓ there read like the selection ticks of the form under it.
 - A word on a sheet's bar that only closes draws in the primary ink, `sheetBarLabel()` (`apple/Persona/DesignSystem/SheetActions.swift`, #9460): on the bar's glass, which turns lighter in a dark sheet over a light page, the accent read 2.1:1 (Send To) and 3.1:1 (Forward To), and 2–3:1 across the app's 54 bar Cancels (#9634). `SheetClose`'s ✕ replaced those words; a confirming button keeps the accent.
 - Busy sheets disable interactive dismissal. Detents and drag indicators are inconsistent (DS-22).
@@ -1689,6 +1689,12 @@ Assistant avatar: a disc with the first character of the assistant's name. The d
 The task stage strip (#3380) reuses `TodoStageBar` on the task detail, home card and briefing, and iOS and Android draw it by the same rule (#11590). `stage_kind: general` omits the strip: the existing task status already describes non-code progress. Code tasks keep the six steps and `aria-current="step"`; unknown kinds retain the legacy display. Work closed with nothing left to deploy (`stage_done`, #11590) ends the strip with a Done step after the steps it went through: every dot passed (the done style), none current, the steps it never took left out rather than ticked, and never Verified, which stays the confirmed check of deployed work (#3240). The Done step reuses the passed dot, its connector and the label tokens; it adds no token. `plan` is current only for a pending plan-approval card before review, not guessed from prose or a running state. GitHub links retain `PR #N`; GitLab-style merge request paths on any host read `MR !N`, with the existing link behavior and tokens unchanged. No new setting, visual style or motion is introduced.
 
 On iOS, `TodoStageBar` goes by the measured width, not the text size (the same rule as `StackingButtonRow`): while every step name fits its sixth of the width whole, at the normal type size and never scaled down, the bar is one element saying the stage (#5892). When one does not (HIG-027: names ended in "…" or ran together at the larger sizes), it draws its six dots and their lines without the names. One line under the dots names the current step and its place, "Step 2 of 6 · Develop", in the current name's style, and wraps if it has to; a no-break space before the "·" keeps it at the end of the first line, so the second line never starts with it (in every language). VoiceOver reads each dot in full (its name, its place, and done, current step or still ahead), and the line, which says the same, is hidden from it.
+
+Direct Claude API account notices (#20835) reuse the existing neutral inset explanation and settings text tokens.
+The manager identifies a Claude model name or official API endpoint; Web draws the notice beside the provider or
+purpose draft before automatic connection checks. The notice explains subscription-backed gateways and regional
+restrictions without asking for new credential-source settings. Ordinary Claude Code execution is excluded.
+Idle cache keepalive is off by default; its existing recovery row explains replay risks for explicit opt-ins.
 
 Model configuration reuses settings `Group` / `Row` and neutral `Pill` components for execution-form groups and chips
 (`docs/assistant/model-config.md`, "Execution form"). Long explanatory pills opt into `wrap` on narrow rows; other
@@ -1892,10 +1898,10 @@ chat (#5033), where the panel only offers models and says plainly which one the 
   (`web/src/ui/RouteAxisFields.tsx`), the model and effort fields after them. The footer gives the model an ordered speed selector on
   `--hover-2` when the session offers choices, and Claude Code's ultracode where offered. Standard / Fast stay a
   compact pair, and Ultrafast and other advertised tiers get their own segments. A pick there keeps the panel open; outside or
-  Esc closes it. The reason a launcher can't take a pick shows once, above its models, never as a line under each one. Customize opens a 264 px flyout to the panel's left: the effort slider, the same speed selector, the engine, an exact catalog
-  reference-price line where known, and a footer that says whether the setup is the recommended one, customized or
-  saved. A launcher summary adds its weekly-remaining bar only when the existing launcher quota answer supplies a
-  weekly ratio; its tooltip names the window and reset time.
+  Esc closes it. The reason a launcher can't take a pick shows once, above its models, never as a line under each one. Customize opens a 264 px flyout to the panel's left: the effort slider, the same speed selector, the engine, the
+  model's reference price (or **Price unknown**; an Agents panel's only, "Usage placement" below), and a footer that
+  says whether the setup is the recommended one, customized or saved. A launcher summary adds its weekly-remaining bar
+  only when the existing launcher quota answer supplies a weekly ratio; its tooltip names the window and reset time.
 - Catalog refresh (#15481): a quiet **Refresh models** button with the retry icon sits above the selected launcher's
   models in the wide panel and above each expanded list in the narrow panel. Its accessible label names the launcher.
   The existing loading status appears while the button is disabled and the last list stays usable. If the request fails,
@@ -1922,13 +1928,25 @@ chat (#5033), where the panel only offers models and says plainly which one the 
   (unrecognized models and custom typed IDs) sit under a localized **Other** header in the same `text-submeta` `ink-3`
   style (no fold) so they never visually fall under the preceding series. Why: grouping at series level avoids noisy
   per-tier header clutter while keeping each line's newest version visible and older ones one tap (or search) away
-  (2026-11-17, updated #16792).
+  (2026-11-17, updated #16792). A group of the user's own rules (Settings › Models › Connections › Model groups,
+  `docs/web/web.md` "The user's own groups") is drawn exactly as a series: the same header, its name as typed, its own
+  fold; a rule naming a built-in series adds to that series' block rather than drawing a second header.
 - Usage placement (#5056): the Agent's context meter is a separate, right-aligned row below the composer card, not part of
   the header or the model-pill container. The composer, Session Insights and enabled sidebar details use the same
   context share and progress bar. When only the current context size is available, the composer and Session Insights
   show that token count. Cumulative usage from loaded messages has its own total. Quota bars use the established accent / orange /
-  red quota tones (≤ 30% left warning, ≤ 10% or exhausted critical); price marks use neutral `ink-2`, one to three `$` by
-  standard output price, and the flyout's values use tabular numerals. Unknown data never creates placeholder marks.
+  red quota tones (≤ 30% left warning, ≤ 10% or exhausted critical). A model row says its reference price in figures,
+  input / output per one million tokens ("$4 / $20"), at its right before the effort, in the "Latest" word's style
+  (`text-submeta` `ink-3`, tabular numerals, one line), with the same in words as its tooltip and for a screen reader.
+  The figures give way first: they take only the room the name, its marks and the row's buttons leave, and where they
+  don't fit whole they are not drawn rather than cut or wrapped, so a name is never cut short for them (the details
+  still say them). The model's details (the flyout, and the columns' effort column under the levels behind a `line`
+  rule, outside the levels' group) list **Per 1M tokens** and one figure a line as a definition list: the term in
+  `ink-3`, the amount right-aligned in `ink` at medium weight with tabular numerals, all `text-label`; cache writes that
+  cost differently for 5 minutes and 1 hour are a heading in `ink-3` over a list of their own, its terms indented
+  12 px. An unknown price draws no figure on the row and says **Price unknown** in `ink-3` in the details; no tier,
+  mark or placeholder figure stands in for it. Why figures rather than the earlier one to three `$` marks: the marks
+  said neither what a model costs nor what they counted (`docs/web/web.md` "Quota and prices").
 - Header strip (Persona chats, #5033, `PickStrip` in `web/src/views/chat/AssistantModelPanel.tsx`): one line above the
   search, 14 px side and 8 px vertical padding, a `line` rule below, 12 px `ink-2` text that truncates. It says where the
   chat's setup comes from in plain words ("Following the default · …", "Picked for this chat · …", "For this new chat ·
@@ -2431,6 +2449,13 @@ above the composer, with the chat footer reserving their height. A stale confirm
 requires a new user action. Earlier messages and cards open on request from the chat's
 oldest edge. An older message link opens a focused window without expanding the default transcript.
 
+For owners clearing routine verifications (#21863), **Accept all N** sits beside **All** in the main conversation's
+To verify tray (iOS: its Needs you tray) only when two or more plain verifications wait. Acceptance cannot be undone
+from the app, so it asks once (`askConfirm` on the web, a confirmation dialog on Apple) with the count in the title, a
+message saying decisions, questions and approvals stay for one-by-one answers, and a button that repeats the verb
+(**Accept all**). The button shows its busy state at once; the result toast says how many were accepted and how many
+are left to look at one by one. The hub decides which items qualify, so the client never widens the set.
+
 Severity ladder to adopt:
 
 1. Reversible: do it and offer Undo in a toast (inbox bulk actions, remove from list, folder trash do this).
@@ -2756,8 +2781,10 @@ selected or typed answer is resolved only after delivery and its outcome are con
 returns the existing delivery error and informs the supervising conversation. It must not silently replace the card
 or automatically resend an uncertain answer. This reuses the pending-card and send-error patterns (#18151).
 
-A terminal Codex question shows **The answer is queued** in the existing pending-card status line while the Agent
-is busy. Its choices are disabled while delivery is pending. A confirmed answer closes the card, and an unconfirmed
+A terminal Codex question remains answerable during a running turn. When its native queued-question pane can be
+identified safely, the answer is delivered there without stopping the turn (#19397). Otherwise it shows **The answer
+is queued** in the existing pending-card status line until idle delivery is safe. Choices are disabled only after an
+answer has been accepted and delivery is pending. A confirmed answer closes the card, and an unconfirmed
 answer keeps the question visible for checking in the terminal. If the question or Agent goes away before delivery,
 the app explains why the answer could not be delivered.
 
@@ -3641,7 +3668,7 @@ done, not applicable, or deviated (with the reason). It is short on purpose. The
 - [ ] Checkable: each item above marked done carries its evidence (screenshot, test name, command output) in the PR (principle 6).
 - [ ] Fast, local-first and stateful: local Sending is immediate, hub receipt shows Processing, failure recovers; before/after feedback and execution timings are separate (principle 7).
 - [ ] Other platforms: done / issue #N / not applicable (reason)
-- [ ] Parity list row updated
+- [ ] Cross-client tracking updated (`spec/cross-client-tracking.yaml` + regenerated `docs/cross-client-tracking.md`), or `n/a` for UI-only or single-client changes
 
 **Rules**
 
@@ -5530,6 +5557,14 @@ by default without any user-facing Labs toggle (Principles 1, 2, 3, 4, 6, and 7;
     `spec/fixtures/rewind-edit/eligibility.json` and `spec/fixtures/rewind-edit/branch_view.json`.
   - On Web, the inline edit bubble, branch history viewer, and new localization strings load lazily off the first screen
     so `FIRST_SCREEN_BUDGET` adds zero bytes.
+
+### Waiting answer recovery (#19397)
+
+Audience: people answering an Agent's question in Web. An accepted but undelivered answer keeps its card and answer
+controls disabled, preserving the first accepted answer. The status uses the manager's wait reason and accepted-at
+time to show the cause and elapsed seconds. The localized **Interrupt and deliver** button sits outside the disabled
+answer controls only when the manager advertises that action. One click disables the button while its existing
+worker handles it; it does not resubmit the answer. Unconfirmed delivery offers no automatic resend or interrupt.
 
 ## Delivery PR association feedback (#19603)
 

@@ -146,11 +146,15 @@ func (r *copyReport) wait(d time.Duration) []pushCopy {
 // channelsCopied is channelsPushed for notify_user, which says in its answer where the copies went: the sends start
 // now; wait on the report for how they went.
 func (s *Service) channelsCopied(machine, session, title, body string) *copyReport {
+	return s.channelsCopiedFor("", machine, session, title, body)
+}
+
+func (s *Service) channelsCopiedFor(notifID, machine, session, title, body string) *copyReport {
 	r := newCopyReport(2)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second) // as feishuPush
 		defer cancel()
-		_ = s.feishuPushTold(ctx, machine, session, title, body, "", r)
+		_ = s.feishuPushToldFor(ctx, notifID, machine, session, title, body, "", r)
 	}()
 	go func() { _, _ = s.channelPushTold(context.Background(), machine, session, title, body, "", nil, r) }()
 	return r

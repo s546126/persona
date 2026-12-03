@@ -637,6 +637,11 @@ func (s *Service) removeTodo(ctx context.Context, id string) error {
 }
 
 func (s *Service) removeTodoChecked(ctx context.Context, id string, check func(Todo) error) error {
+	var staleChecked []TodoAgent
+	var staleGone bool
+	if pre, ok := s.todoNow(id); ok {
+		staleChecked, staleGone = s.probeConfirmedStaleWorkers(ctx, pre)
+	}
 	s.todos.writing.Lock()
 	if current, ok := s.todoNow(id); ok {
 		if check != nil {
@@ -651,7 +656,7 @@ func (s *Service) removeTodoChecked(ctx context.Context, id string, check func(T
 		}
 		if err == nil && current.Supervision != nil && current.Supervision.Investigation != nil &&
 			current.Supervision.Investigation.Version != 0 {
-			err = s.investigationTransitionError(ctx, current, current.Supervision, nil)
+			err = s.investigationTransitionErrorWithProbe(ctx, current, current.Supervision, nil, staleChecked, staleGone)
 		}
 		if err != nil {
 			s.todos.writing.Unlock()
@@ -1199,6 +1204,7 @@ func (s *Service) todoRoutes() {
 	s.todoRetitleRoute()
 	s.todoReorganizeRoute()
 	s.todoDecisionsBatchRoute()
+	s.todoAcceptVerificationsRoute()
 	s.todoBlockersRoutes()
 	s.todoMergeTrainRoutes()
 	s.todoTopologyOpsRoutes()
@@ -1281,7 +1287,7 @@ func (s *Service) todoRoutes() {
 				if !paged {
 					// The board is the same complete projection as Counts. The closed_limit option bounds the rows a list
 					// client has to parse; it does not silently create a second, smaller set of board totals.
-					board = s.todoBoardOf(ctx, list, p, directions, prefs.FoldChildren, counts)
+					board = s.todoBoardOf(ctx, list, p, directions, todoBoardOptions{foldChildren: prefs.FoldChildren, listCounts: &counts})
 					if revision.rows == s.trevision.writes.Load() {
 						countRevision = s.todoCountRevision(revision.rows, cfg, board.Counts)
 					}
@@ -1575,6 +1581,11 @@ func (s *Service) todoRoutes() {
 					apierr.Write(w, http.StatusNotFound, err)
 				}
 			} else if errors.Is(err, errOutsideDecisionPending) || isInvestigationGuardError(err) {
+				if e.Done != nil && *e.Done && !ext && fullRole(r) {
+					if latest, ok := s.todoNow(id); ok {
+						s.notifySupervisorInvestigationReviewBlocked(ctx, latest, err)
+					}
+				}
 				apierr.WriteCode(w, http.StatusConflict, "outside_decision_pending", err)
 			} else if errors.Is(err, db.ErrConcernUnreported) {
 				apierr.Write(w, http.StatusConflict, err) // report its outcome instead: POST …/decisions {source: "reported"}
@@ -1641,6 +1652,9 @@ func (s *Service) todoRoutes() {
 			if errors.Is(err, db.ErrTodoNotFound) {
 				apierr.Write(w, http.StatusNotFound, err)
 			} else if errors.Is(err, errOutsideDecisionPending) || isInvestigationGuardError(err) {
+				if latest, ok := s.todoNow(id); ok {
+					s.notifySupervisorInvestigationReviewBlocked(ctx, latest, err)
+				}
 				apierr.WriteCode(w, http.StatusConflict, "outside_decision_pending", err)
 			} else {
 				apierr.Write(w, http.StatusInternalServerError, err)
@@ -2535,6 +2549,11 @@ func (s *Service) autoDoneTodo(ctx context.Context, id, reason string, work time
 	}
 	s.loadSeen(ctx)
 	_ = s.loadTaskActivity(ctx)
+	var staleChecked []TodoAgent
+	var staleGone bool
+	if pre, ok := s.todoNow(id); ok && pre.DoneAt == nil {
+		staleChecked, staleGone = s.probeConfirmedStaleWorkers(ctx, pre)
+	}
 	s.todos.writing.Lock() // no other store write lands between the store's close and memory's
 	unlocked := false
 	unlock := func() {
@@ -2546,7 +2565,7 @@ func (s *Service) autoDoneTodo(ctx context.Context, id, reason string, work time
 	defer unlock()
 	s.refreshLogicalIndex()
 	if t, ok := s.todoNow(id); ok && t.DoneAt == nil {
-		if err := s.investigationCloseError(ctx, t); err != nil {
+		if err := s.investigationCloseErrorWithProbe(ctx, t, staleChecked, staleGone); err != nil {
 			return false, err
 		}
 	}
@@ -2635,7 +2654,23 @@ func (s *Service) reopenTodo(ctx context.Context, id string) error {
 	open := false
 	edit := db.TodoEdit{Done: &open}
 	if userCheck {
-		now := time.Now().UTC()
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		bumpAfter := func(at time.Time) {
+			if at.IsZero() {
+				return
+			}
+			floor := at.UTC().Truncate(time.Microsecond)
+			if !now.After(floor) {
+				now = floor.Add(time.Microsecond)
+			}
+		}
+		bumpAfter(cur.Supervision.UpdatedAt)
+		if userCheckAsked(cur) {
+			bumpAfter(cur.Supervision.Reviews[len(cur.Supervision.Reviews)-1].At)
+		}
+		if ask, ok := s.askCopy(id); ok {
+			bumpAfter(ask.AskedAt)
+		}
 		edit.RestartWorkAt = &now
 	}
 	_, err := s.editTodo(ctx, id, edit)

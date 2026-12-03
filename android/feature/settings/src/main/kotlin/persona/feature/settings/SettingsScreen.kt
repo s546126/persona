@@ -489,6 +489,11 @@ private fun SettingsPageContent(
     var channelList by channelListState
     var hubUpdateStatus by hubUpdateStatusState
     val connectorsService = mine.connectors.takeUnless { services.demo }
+    val externalSourcesApi = rememberExternalSourcesApi(mine)
+    val openExternalSources: (() -> Unit)? = if (!services.demo && externalSourcesApi != null) {
+        { parents = parents + page; page = "external-sources" }
+    } else null
+    val openTodo: ((String) -> Unit)? = onNavigate?.let { nav -> { id -> nav(persona.core.navigation.TodoDetailRoute(id)) } }
     val hubUpdates = services.hubUpdates.takeUnless { services.demo }
     fun checkUpdate() { scope.launch { updateController.check(manual = true) } }
     fun open(destination: SettingsPage) = openPage(destination)
@@ -543,8 +548,24 @@ private fun SettingsPageContent(
             },
             onNavigate = onNavigate,
             onOpenPage = ::open,
+            onOpenExternalSources = openExternalSources,
         )
-        "connectors" -> JListPage(title = stringResource(R.string.settings_section_connectors), onBack = back, content = connectorItems)
+        "external-sources" -> ExternalSourcesSettingsPage(api = externalSourcesApi, onBack = back, onOpenTodo = openTodo)
+        "connectors" -> JListPage(title = stringResource(R.string.settings_section_connectors), onBack = back) {
+            connectorItems()
+            if (openExternalSources != null) {
+                item("connectors-external-sources") {
+                    JGroupItem(GroupPosition.Single, Modifier.padding(top = Tokens.Space.s)) {
+                        JRow(
+                            title = stringResource(R.string.settings_ext_src_section),
+                            leadingIcon = PhIcons.LinkSimple,
+                            subtitle = stringResource(R.string.settings_ext_src_subtitle),
+                            onClick = openExternalSources,
+                        )
+                    }
+                }
+            }
+        }
         "pair" -> PairingScreen(services.pairing, services.sessions, onReady = back,
             onDiagnostics = { pairingDiagnostics = true }, diagnostics = services.diagnostics, onBack = back,
             footer = { onDemo?.let { Action(stringResource(R.string.settings_try_demo), onClick = it) }; deviceFeedback() },
@@ -592,7 +613,7 @@ private fun SettingsPageContent(
                         selected = { place -> detailKey == persona.core.navigation.ExtensionUiRoute(place.extension, place.id, place.title.ifBlank { place.id }) },
                         onOpen = { place -> onNavigate(persona.core.navigation.ExtensionUiRoute(place.extension, place.id, place.title.ifBlank { place.id })) })
                 })
-        "channels" -> channel?.let { id -> ChannelPage(channelService, id, onBack = { channel = null }, onOpen = onNavigate, larkBot = larkBot) }
+        "channels" -> channel?.let { id -> ChannelPage(channelService, id, onBack = { channel = null }, onOpen = onNavigate, larkBot = larkBot, externalSources = externalSourcesApi, onOpenTodo = openTodo) }
             ?: ChannelsPage(channelService, back,
                 onChannel = { id -> onNavigate?.invoke(persona.core.navigation.ChannelRoute(id)) ?: run { channel = id } },
                 // Installed for the current assistant, whose channels these are.
@@ -749,18 +770,18 @@ private fun SettingsPageContent(
         // The hub's mail module is off (#15995): a link or a saved page lands on one line, and no mail route is asked.
         "mail", "mail-add" -> if (mailAccess == MailAccess.StoredOnly) ModuleOffPage(stringResource(R.string.settings_src_mail_title),
             stringResource(R.string.settings_mail_module_off), back)
-            else if (page == "mail") MailAccountsPage(connectorsService, onBack = back, onAdd = { page = "mail-add" })
+            else if (page == "mail") MailAccountsPage(connectorsService, onBack = back, onAdd = { page = "mail-add" }, externalSources = externalSourcesApi, onOpenTodo = openTodo)
             else AddMailAccountPage(connectorsService, onBack = { page = "mail" }, onAdded = { page = "mail" })
         "feishu-bot" -> FeishuBotPage(mine.feishuBot.takeUnless { services.demo }, back, larkBot)
         "feishu" -> FeishuConnectorPage(connectorsService, onBack = back, onAgentModel = {
             // The model of the current assistant's agent there, as the page's connector is that one's.
             onNavigate?.invoke(persona.core.navigation.ModelPurposeRoute("lark.agent", owner)) ?: run { purposeManager = owner; purpose = "lark.agent"; page = "models" }
-        })
+        }, externalSources = externalSourcesApi, onOpenTodo = openTodo)
         // "Messages" has its own page, as on iOS: "Hand to Persona", its steps on the Mac, "Conversations" (MessagesConnector.kt).
         else -> if (page == "connector/imessage") {
             MessagesConnectorPage(connectorsService, onBack = back)
         } else if (page.startsWith("connector/")) {
-            HubConnectorPage(connectorsService, connectorId = page.removePrefix("connector/"), onBack = back, manager = connectorManager)
+            HubConnectorPage(connectorsService, connectorId = page.removePrefix("connector/"), onBack = back, manager = connectorManager, externalSources = externalSourcesApi, onOpenTodo = openTodo)
         } else SettingsHomePage(
             services, searchQuery, { searchQuery = it }, extensionsAvailable, inboxSources, extensionSummary, channelsAvailable, channelList,
             knowledgeSelectionAvailable, connection, translationValue, hubUpdateStatus,
@@ -1061,7 +1082,7 @@ private fun AssistantOfflinePage(page: String, assistant: persona.core.contracts
         SettingsPage.Sent -> R.string.settings_sent_title
         SettingsPage.KnowledgeSelection -> R.string.settings_knowledge_selection_title
         SettingsPage.StandingAuthorizations -> R.string.settings_standing_title
-        else -> R.string.settings_section_connectors
+        else -> if (page == "external-sources") R.string.settings_ext_src_section else R.string.settings_section_connectors
     }
     JListPage(title = stringResource(title), onBack = onBack) { item("offline") { JAssistantOffline(assistant) } }
 }

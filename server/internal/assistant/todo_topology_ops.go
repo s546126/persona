@@ -386,6 +386,12 @@ func (s *Service) mergeTodoTopology(ctx context.Context, targetID string, in tod
 
 	s.loadSeen(ctx)
 	_ = s.loadTaskActivity(ctx)
+	var cancelChecked, staleChecked []TodoAgent
+	var cancelGone, staleGone bool
+	if pre, ok := s.todoNow(sourceID); ok && pre.DoneAt == nil {
+		cancelChecked, cancelGone = s.checkStaleInvestigationCancelWorkers(ctx, pre)
+		staleChecked, staleGone = s.probeConfirmedStaleWorkers(ctx, pre)
+	}
 	var source, target Todo
 	var replay bool
 	result := todoMergeResponse{TargetID: targetID, SourceID: sourceID, ReparentedChildren: []string{}}
@@ -418,7 +424,7 @@ func (s *Service) mergeTodoTopology(ctx context.Context, targetID string, in tod
 		if err := s.taskCloseSnapshotError(source, time.Now()); err != nil {
 			return err
 		}
-		return s.reviewInvestigationCloseError(ctx, source, true)
+		return s.reviewInvestigationCloseErrorLocked(ctx, source, true, cancelChecked, cancelGone, staleChecked, staleGone)
 	}
 	_, err := s.writeTodoTopology(ctx, prepare, func(w *todoTopologyWrite) error {
 		if replay {

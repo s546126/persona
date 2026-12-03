@@ -289,7 +289,9 @@ func TestARunReschedulingItselfKeepsOneTask(t *testing.T) {
 
 	copied := "⏰ 30 分钟巡检（你之前安排的跟进）\n\n" + prompt // the run copies its whole message
 	args, _ := json.Marshal(map[string]any{"at": "30m", "prompt": copied, "title": "30 分钟巡检", "new_conversation": true})
-	out, err := h.toolScheduleFollowup(context.Background(), m, "run-1", args)
+	out, err := withConsentApproved(t, h, func() (string, error) {
+		return h.toolScheduleFollowup(context.Background(), m, "run-1", args)
+	})
 	if err != nil || !strings.Contains(out, "every 30 分钟") {
 		t.Fatalf("schedule: %q, %v", out, err)
 	}
@@ -384,7 +386,7 @@ func TestARunOfADeletedTaskDoesNotBringItBack(t *testing.T) {
 func TestARunThatCancelsItsOwnTaskCanScheduleItAgain(t *testing.T) {
 	ctx := context.Background()
 	const title = "Midday check"
-	args, _ := json.Marshal(map[string]any{"cron": "30 12 * * 1-5", "title": title, "prompt": "Look at how today's work is going."})
+	args, _ := json.Marshal(map[string]any{"cron": "30 12 * * 1-5", "title": title, "prompt": "Look at how today's work is going.", "user_requested": true})
 	for _, tc := range []struct {
 		name, by string // by: "app", or the session whose cancel_followup deletes it
 		again    bool
@@ -411,6 +413,9 @@ func TestARunThatCancelsItsOwnTaskCanScheduleItAgain(t *testing.T) {
 			} else if out, err := h.runTool(ctx, "server", tc.by, "cancel_followup", json.RawMessage(`{"id":"fu_1"}`)); err != nil || out != "Cancelled." {
 				t.Fatalf("cancel: %q %v", out, err)
 			}
+			if tc.again {
+				attestScheduleOwnerTurn(t, h, f, "server", "run-1", "每天定时帮我新建或修改这个周期任务")
+			}
 			out, err := h.toolScheduleFollowup(ctx, "server", "run-1", args)
 			if err != nil {
 				t.Fatal(err)
@@ -434,7 +439,8 @@ func TestScheduleFollowupEvery(t *testing.T) {
 	h := newStorelessService(t, newFakeHub())
 	m := "server"
 	setTasks(h)
-	out, err := h.toolScheduleFollowup(context.Background(), m, "s1", json.RawMessage(`{"every":"2h","prompt":"看看部署","title":"部署巡检"}`))
+	attestScheduleOwner(t, h, m, "s1")
+	out, err := h.toolScheduleFollowup(context.Background(), m, "s1", json.RawMessage(`{"every":"2h","prompt":"看看部署","title":"部署巡检","user_requested":true}`))
 	if err != nil || !strings.Contains(out, "every 2 小时") {
 		t.Fatalf("%q, %v", out, err)
 	}
@@ -465,7 +471,8 @@ func TestScheduleFollowupRejectsIntervalOverAWeek(t *testing.T) {
 			t.Fatalf("every=%s saves nothing: %+v", every, tasks)
 		}
 	}
-	if _, err := h.toolScheduleFollowup(context.Background(), "server", "s1", json.RawMessage(`{"every":"7d","prompt":"x"}`)); err != nil {
+	attestScheduleOwner(t, h, "server", "s1")
+	if _, err := h.toolScheduleFollowup(context.Background(), "server", "s1", json.RawMessage(`{"every":"7d","prompt":"x","user_requested":true}`)); err != nil {
 		t.Fatalf("every 7 days is the longest allowed: %v", err)
 	}
 	tasks := h.tasksView(context.Background(), nil)
@@ -622,7 +629,8 @@ func TestScheduleRoutineTool(t *testing.T) {
 	f := newFakeHub()
 	f.settings = &Settings{Timezone: "Asia/Shanghai"}
 	h := newStorelessService(t, f)
-	out, err := h.toolScheduleRoutine(context.Background(), "", "", json.RawMessage(`{"title":"周报","prompt":"起草周报","time":"17:00","weekdays":[5]}`))
+	attestScheduleOwnerTurn(t, h, f, "server", "s1", "每天定时帮我新建或修改这个周期任务")
+	out, err := h.toolScheduleRoutine(context.Background(), "server", "s1", json.RawMessage(`{"title":"周报","prompt":"起草周报","time":"17:00","weekdays":[5],"user_requested":true}`))
 	if err != nil || !strings.Contains(out, "周五 17:00") {
 		t.Fatalf("create: %q, %v", out, err)
 	}
@@ -631,7 +639,7 @@ func TestScheduleRoutineTool(t *testing.T) {
 	if r.CreatedBy != "assistant" || !r.Enabled || r.Title != "周报" || r.Repeat != repeatDaily {
 		t.Fatalf("routine %+v", r)
 	}
-	if _, err := h.toolScheduleRoutine(context.Background(), "", "", json.RawMessage(`{"id":"`+r.ID+`","enabled":false,"weekdays":[1,2,3,4,5,6,7]}`)); err != nil {
+	if _, err := h.toolScheduleRoutine(context.Background(), "server", "s1", json.RawMessage(`{"id":"`+r.ID+`","enabled":false,"weekdays":[1,2,3,4,5,6,7],"user_requested":true}`)); err != nil {
 		t.Fatal(err)
 	}
 	if r2 := sc.tasks[len(sc.tasks)-1]; r2.Enabled || r2.Weekdays != nil || r2.Prompt != "起草周报" {

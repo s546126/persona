@@ -51,6 +51,7 @@ type fakeT3Code struct {
 	// with. As T3 Code does, a start that passes none in a project with no default model is refused.
 	providers   []map[string]any // t3codeFakeProviders when nil
 	defaults    map[string]any   // project id -> its defaultModelSelection (proj-2's codex/gpt-5-mini when nil)
+	allDefault  map[string]any   // the default model for all projects, its settings' defaultModelSelection (setAllProjectsDefault)
 	startModels []string         // "<project> <instance>/<model>" of each `t3 thread start` and t3_thread_launch
 	noCaps      bool             // orchestrator_capabilities is an unknown tool (an older server)
 	// Efforts and modes (t3codebridge_modes.go): how each start came and what it ran with, "<how> <instance>/<model>
@@ -174,15 +175,24 @@ func (f *fakeT3Code) defaultOf(project string) any {
 }
 
 // startModel is the provider and model a start in project runs with, as T3 Code's t3_thread_launch resolves them: the
-// ones passed, else the project's default; an error with T3 Code's words when neither is there or the provider does
-// not offer the model. f.mu held.
-func (f *fakeT3Code) startModel(project, instance, model string) (string, error) {
+// ones passed, else its default model for the project (the project's own, else the one for all projects) with that
+// default's options ("id=value"); an error with T3 Code's words when neither is there or the provider does not offer
+// the model. f.mu held.
+func (f *fakeT3Code) startModel(project, instance, model string) (string, []string, error) {
+	var opts []string
 	if instance == "" {
 		def, _ := f.defaultOf(project).(map[string]any)
 		if def == nil {
-			return "", errors.New("Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.")
+			def = f.allDefault
+		}
+		if def == nil {
+			return "", nil, errors.New("Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.")
 		}
 		instance, model = fmt.Sprint(def["instanceId"]), fmt.Sprint(def["model"])
+		list, _ := def["options"].([]map[string]any)
+		for _, o := range list {
+			opts = append(opts, fmt.Sprintf("%v=%v", o["id"], o["value"]))
+		}
 	}
 	providers := f.providers
 	if providers == nil {
@@ -197,11 +207,24 @@ func (f *fakeT3Code) startModel(project, instance, model string) (string, error)
 			ids = append(ids, fmt.Sprint(m["id"]))
 		}
 		if !slices.Contains(ids, model) {
-			return "", fmt.Errorf("Model %s is not advertised by provider %s.", model, instance)
+			return "", nil, fmt.Errorf("Model %s is not advertised by provider %s.", model, instance)
 		}
 	}
 	f.startModels = append(f.startModels, project+" "+instance+"/"+model)
-	return instance + "/" + model, nil
+	return instance + "/" + model, opts, nil
+}
+
+// setAllProjectsDefault sets T3 Code's default model for all projects to sel, as Settings › Threads › New threads ›
+// Model does: in f, and in the settings file beside the server's state in the T3 home useFakeT3Code made.
+func (f *fakeT3Code) setAllProjectsDefault(t *testing.T, sel map[string]any) {
+	t.Helper()
+	f.mu.Lock()
+	f.allDefault = sel
+	f.mu.Unlock()
+	raw, _ := json.Marshal(map[string]any{"defaultModelSelection": sel, "projectSettingsFolded": true})
+	if err := os.WriteFile(filepath.Join(t3codeHome(), "userdata", "settings.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // runtimeModesOf are the runtime modes provider instance runs (none listed: all). f.mu held.
@@ -485,7 +508,7 @@ func (f *fakeT3Code) pictureTool(w http.ResponseWriter, id json.RawMessage, tool
 		if sel != nil {
 			instance, model = fmt.Sprint(sel["instanceId"]), fmt.Sprint(sel["model"])
 		}
-		ran, err := f.startModel(fmt.Sprint(args["projectId"]), instance, model)
+		ran, defOpts, err := f.startModel(fmt.Sprint(args["projectId"]), instance, model)
 		if err != nil {
 			writeT3Failure(w, id, "invalid_request", err.Error())
 			return
@@ -498,7 +521,7 @@ func (f *fakeT3Code) pictureTool(w http.ResponseWriter, id json.RawMessage, tool
 		}
 		interaction, _ := args["interactionMode"].(string)
 		interaction = cmp.Or(interaction, "default")
-		var opts []string
+		opts := defOpts
 		if sel != nil {
 			list, _ := sel["options"].([]any)
 			for _, raw := range list {
@@ -663,10 +686,11 @@ func (f *fakeT3Code) cli(_ context.Context, stdin string, args ...string) ([]byt
 			return nil, errors.New("t3 thread: unexpected arguments " + joined)
 		}
 		project := rest[0]
-		ran, err := f.startModel(project, flags["--provider"], flags["--model"])
+		ran, defOpts, err := f.startModel(project, flags["--provider"], flags["--model"])
 		if err != nil {
 			return nil, errors.New("t3 thread: " + err.Error())
 		}
+		opts = append(opts, defOpts...)
 		// The command line signs in at full access and passes no mode: the project's default, full access.
 		f.launches = append(f.launches, "cli "+ran+" "+cmp.Or(strings.Join(opts, ","), "-")+" full-access/default")
 		f.starts = append(f.starts, project+" "+stdin)

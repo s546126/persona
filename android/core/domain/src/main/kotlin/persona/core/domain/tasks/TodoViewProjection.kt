@@ -57,6 +57,7 @@ fun TriageSection.toTodoListSection(): Pair<TodoListSection, Boolean> = when (th
     TriageSection.Pr -> TodoListSection.Waiting to false
     TriageSection.Other -> TodoListSection.Todo to false
     TriageSection.JustDone -> TodoListSection.JustFinished to false
+    TriageSection.Check -> TodoListSection.Todo to false // A seen finished turn stays open for the owner to tick (finished_seen, #19378).
     TriageSection.Shelved -> TodoListSection.Todo to true
     TriageSection.Done, TriageSection.Cancelled -> TodoListSection.Done to false
 }

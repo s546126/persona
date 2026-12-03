@@ -92,12 +92,20 @@ See [External source bindings](../protocol/protocol.md#external-source-bindings)
 
 The Inbox forwarding option is saved as `inbox.todo_forward.enabled` in Assistant settings. Persona first matches a
 connector's exact object link to a registered task link, then to a task's current wait. A comment on a pull request
-or a change from another connector can reach the matched Agent while the task is parked. The next Agent turn ends
-the park. If the Agent has stopped or delivery fails, the matched task's supervisor gets the event. If neither
-delivery can be arranged, the item stays in Needs you. Existing Lark topic links keep their verified topic routing.
+or a change from another connector reaches the supervisor for verification while the matched task is parked.
+It does not restart the worker or end parking. Active work may receive relevant updates directly; a stopped Agent
+or failed delivery falls back to the supervisor. If neither delivery can be arranged, the item stays in Needs you. Existing Lark topic links keep their verified topic routing.
 
 After exact links, forwarding can also use a recent outbound message from a task's Agent in the same Lark chat.
 This follows the chat reply relay setting, mutes, and owner takeover. The Inbox's existing task judge comes last.
+For an explicit external wait, a notification's title or body can supply the same exact object URL when its
+connector metadata does not. A still-parked task's matching event goes to the supervisor with the original untrusted
+evidence; it does not restart the worker, end parking, or count as approval. Existing freshness, ambiguity,
+visibility, self-message and delivery-receipt guards still apply. Bare numbers without a provider/object identity
+are insufficient. Chat background history cannot supply a new event link; only the newest source messages qualify.
+A cached older mail body is not reused for a newer mailbox event. A connector must publish the relevant event into the Inbox before matching can occur; source
+filtering is separate from task routing.
+
 With forwarding enabled, a high-confidence match requires evidence from the task and a quote from the Inbox item.
 A lower-confidence match remains visible as a related task. The judgement belongs to that version of the event.
 
@@ -1037,12 +1045,13 @@ Code: `assistant/inbox_settle.go`.
   message from someone else (`InboxLark.reply_to`) through the connector's `messages_around` group tool (whose `mine` marks the
   owner's messages; the hub cuts an answer past 8 KB, so the pass reads what is whole). Only messages after the event count, and
   after a hand reopen only those newer than what it was filed on; a recalled message of the owner's counts for nothing.
-  - The owner's message quoting or in the thread of one of the event's messages (the ids its context names), or in a direct chat
-    any message of the owner's with no other open event of the chat in between (it may answer that one), is a reply:
-    `done_by=replied`, a `self_replied` entry linking that position, without a model.
-  - Anything else after the event goes to the triage model with `settled.md` (the later lines carry what they reply to and their
-    topic): `replied`, `over` or `open` (left alone, the default when unsure). `replied` without a message of the owner's after
-    the event is taken as `over`, so the chain never says the owner replied when they didn't. An `open` is not asked again until
+  - Whatever came after the event goes to the triage model with `settled.md` (the later lines carry what they reply to and their
+    topic): `replied`, `over`, `committed` or `open` (left alone, the default when unsure). The owner's message quoting or in the
+    thread of one of the event's messages, or in a direct chat any message of the owner's, used to file the event without a model
+    (2026-12-03, #21483): a reply such as "I'll send the draft tomorrow" moved it to Done. Now `replied` means the reply settles
+    the request; `committed` (the owner took on more work) keeps it open and offers a to-do (`SuggestTodo`, with the model's
+    `todo` text), which the owner confirms or dismisses. `replied` without a message of the owner's after the event is taken as
+    `over`, so the chain never says the owner replied when they didn't. An `open` or `committed` is not asked again until
     something newer comes; a failed call is.
   - Nothing after the event: nothing to do. In a busy chat the owner's reply may lie beyond the five messages read; such an event
     waits for its next move, or for the owner.
@@ -1056,7 +1065,21 @@ Code: `assistant/inbox_settle.go`.
   done") linking the to-do. An item with the AI twin's processing conversation is left to it (its judge links the item to the
   task carrying the work on). Reopened, it is not filed again for the same to-do (`settled_of` is `todo:<id>`; an answered mail's
   is `mail:<uid>`). A to-do continued by a task planned after the item was filed does not reopen it.
-- Not covered: emoji reactions. The Lark plugin's group tool doesn't say who reacted; reading them needs the plugin.
+- **The connector reports what the owner did** (2026-12-03, #21483): a thing may carry `owner_response` (`connectorwire.OwnerResponse`,
+  schema `ConnectorOwnerResponse`), the owner's own `reply` (its text, with `done: "replied"`) or `reaction` (its type and the
+  message it is on, on an ordinary thing without `done`), with a `position` marking it. The larkx extension sends both
+  (nwverse/persona-extensions#1589); it reads only the owner's current reactions, on the newest unanswered incoming messages.
+  For an open Needs you item that no conversation handles and no suggestion waits on, the hub keeps the evidence on the item
+  (`owner_response`, kept, not listed) instead of filing it on the report, and the pass above asks the triage model with
+  `settled.md` (one call per position; a reaction is rendered as "(reacted "OK" to m1)"). `replied` files it `done_by=replied`
+  with a `self_replied` entry ("You replied", or for a reaction "You acknowledged it in Lark with a reaction"); a reaction
+  settles a request only when it asks for nothing more than acknowledgment. `over` files it `done_by=manager`; `committed`
+  offers a to-do as above; `open` leaves it. `settled_of` records the position, so a hand reopen is not undone by the same
+  reply or reaction. A reaction taken off, or new messages after it, clear the evidence. The connector reports a held reply
+  again on every collect; only new evidence changes, saves and announces the item. An item that moved while the model was
+  asked drops that answer and is asked again on the next pass, not 20 minutes later; so is one whose visibility could not be
+  read. Items in other tiers, migrated things, and connectors that send no evidence keep filing on `replied` as before. Code:
+  `assistant/inbox_owner_response.go`.
 
 ## Mark All as Done (2026-11-04, #1105)
 
@@ -1108,21 +1131,23 @@ which users saw as one action: clear this batch they do not need to handle now. 
 
 ## Section bar (2026-11-16, #9053)
 
-One row of choices at the top of the list picks which section the Inbox shows: **Needs you · In progress · FYI · Done · All**
-(zh-Hans 需要你 · 进行中 · 知悉即可 · 已处理 · 全部). It replaces scrolling past every Needs-you row to reach FYI or Done.
+One row of choices at the top of the list picks which section the Inbox shows: **Needs you · In progress · FYI · Collapsed · Done · All**
+(zh-Hans 需要你 · 进行中 · 知悉即可 · 已折叠 · 已处理 · 全部; Collapsed since 2026-12-03, #21821, the owner). It replaces scrolling past every Needs-you row to reach FYI or Done.
 Who it serves: everyone using the Inbox on the Assistant side; it adds no setting. Shared cases: `spec/fixtures/inbox/bar.json`,
-`bar_landing.json` and `bar_search.json`, replayed by web, iOS / iPadOS and Android (README "Section bar").
+`bar_landing.json` and `bar_search.json`, replayed by web, iOS / iPadOS and Android (README "Section bar"); Collapsed's own choice
+(#21821) is in `spec/fixtures/inbox/collapsed/`, laid over the first two by web and iOS, and by Android from #21822 (README "Collapsed's own choice").
 
-- **Choices**: Needs you and All always; In progress and FYI while they have a row (or are chosen); Done while it has a row, the hub's
+- **Choices**: Needs you and All always; In progress, FYI and Collapsed while they have a row (or are chosen); Done while it has a row, the hub's
   day counts name a done item (no filter or search on; the apps read the counts when the Inbox is shown, as Done already did), or it
   is chosen. A choice shows that section alone, with its source or time
   groups and their folds as in "Grouping and selection". **All** is the page as it was: every section stacked, folding as before.
-  Collapsed has no choice of its own; it stays folded near the end of All.
+  Under All, Collapsed stays folded near the end as before; its own choice shows it alone and open (it had none until #21821: seeing
+  it meant All, the end of the list and its fold). Android follows in #21822.
 - **Default**: the Inbox opens on Needs you each time it is entered (the sidebar, a widget, a quick action, "N more in Inbox", launch).
   The choice stays while you are in the Inbox (an item opened and closed, a refresh, a filter) and is not kept across visits, so a
   remembered FYI or Done never hides new requests.
 - **Counts**: Needs you shows its rows (items and waiting Agents under the filters and search, the section's own count) in the
-  Needs-you `CountBadge` tone; In progress and FYI show their rows in the neutral tone; Done and All show none. Zero hides the badge,
+  Needs-you `CountBadge` tone; In progress, FYI and Collapsed show their rows in the neutral tone; Done and All show none. Zero hides the badge,
   99+ caps it, and the number is part of the choice's spoken name ("Needs you, 12"). The sidebar's Inbox badge keeps counting unread
   Needs-you items (#5974 decides one number).
 - **Inside a choice** the section's title stays as a heading with its actions (FYI's Mark All Seen, Done's Jump To and Fold All /
@@ -1135,13 +1160,13 @@ Who it serves: everyone using the Inbox on the Assistant side; it adds no settin
 - **Search** looks through the whole Inbox: text in the field shows All, the counts say where the matches are, a choice narrows them,
   and clearing the field returns to the choice you had. Source and kind filters narrow whatever is shown, and the counts follow them.
 - **Empty**: All caught up only when nothing is open anywhere. A chosen section with nothing in it says so in its own words
-  (Nothing needs you, Nothing in progress, Nothing to read, Nothing done yet), under them "The rest are in the other sections
+  (Nothing needs you, Nothing in progress, Nothing to read, Nothing collapsed, Nothing done yet), under them "The rest are in the other sections
   above." (Done: "What you mark done shows up here."), with the other counts right above it. zh-Hans 没有需要你处理的 / 没有进行中的 /
-  没有要看的 / 还没有已处理的, 其余的在上面的其他分区里。 / 标为已处理的会出现在这里。; ja 対応が必要なものはありません / 進行中のものはありません /
-  読むものはありません / 完了したものはまだありません, 残りは上のほかの区分にあります。 / 対応済みにしたものがここに表示されます。 Apple writes the
+  没有要看的 / 没有已折叠的 / 还没有已处理的, 其余的在上面的其他分区里。 / 标为已处理的会出现在这里。; ja 対応が必要なものはありません / 進行中のものはありません /
+  読むものはありません / 折りたたまれたものはありません / 完了したものはまだありません, 残りは上のほかの区分にあります。 / 対応済みにしたものがここに表示されます。 Apple writes the
   English titles in title case. The filtered and no-match states stay as in "Nothing open" below.
 - **Opening an item from outside the Inbox** (a link, ⌘K, a Needs-you line) lands the list on the item's choice: Done for a done
-  item, All with Collapsed open for a collapsed one (its time group opened too). Beside the item on a wide screen its row is in sight
+  item, Collapsed for a collapsed one (until #21821 All with Collapsed unfolded; its time group opens too). Beside the item on a wide screen its row is in sight
   and marked; on a phone, closing the item shows the list there, so a link lands where the item lives. **Opening one from inside**
   (another item's chain or relations) moves a list shown beside the item the same way and leaves a list that isn't shown alone;
   Back or closing returns it to the choice it had. A list that already shows the item (All, or the item's own choice) does not move.
@@ -1162,13 +1187,14 @@ Who it serves: everyone using the Inbox on the Assistant side; it adds no settin
 
 The same rules on the web (`web/src/lib/inbox-groups.ts`) and iOS / iPad (`Persona/Views/Inbox/InboxGroups.swift`); Android follows in #2576. The retired native Mac app kept its earlier list behavior ([mac.md](../archive/apple/mac.md)).
 
-- **Groups**: Needs you, FYI and Collapsed group by source (default) or by time, switched in the section bar's grouping menu ("Section bar") and kept on this device
+- **Groups**: Needs you, FYI and Collapsed group by source (default), by channel (web) or by time, switched in the section bar's grouping menu ("Section bar") and kept on this device
   (web `localStorage` `inbox.grouping`, Apple `@StoredValue("inbox.grouping")`). Done always groups by when it was done. Working is never grouped.
   A section that would have one group shows no group titles. Waiting Agents get their own group first in Needs you ("Agents waiting on you"); they are counted but can't be picked.
 - **Time groups** are calendar days in local time, not 24-hour windows: Just now (within the hour, Done only, so a slip is easy to find and undo), Today, Yesterday,
   each of the 2 to 6 days before by its date (the last week, not the calendar week), 7+ days ago (7 to 29 days) and 1+ month ago (30 days or more, or no time).
   A moment in the future counts as today. Open items use their last activity (`updated_at`), Done items `done_at`; newest group first.
 - **Source groups** follow the filter chips' order: Lark, each mail account, each connector (by its account), then sources the chips don't name in the order they first show up.
+- **Channel groups** (web, #21259; "Channels and scopes"): By channel is offered once an item names its connector's channel and keeps the source groups' order. Inside a source there is one group per channel id, its items without a channel stay in the source's own group as By source draws it, and these groups go by their newest item. A group is titled by the channel's name (its id without one); when two groups of a section share a title, the source's name follows it ("Release room · Example chat"). A By channel kept on this device draws as By source while no item names a channel.
 - **Filter chips (web)**: sources (Lark, which also holds lark-cli's items; each mail account; each other connector), then kinds: @me (mentions, plus document and Moments mentions), Direct, Group, Bot (a bot's own chat, no longer under Group), Doc comments, Mail, Agent.
 - **Module availability and stored sources (#17399)**: an existing Lark source entry or Lark mention in empty-state copy is hidden only when the hub offers neither the Lark extension capability nor `module.lark`, **and** `stored_sources.lark` is false. If either is present, the current entry and wording stay; a missing or `null` `stored_sources` is unknown and keeps today's behavior. The same rule applies independently to mail through `module.mail` and `stored_sources.mail`. Android keeps its record-derived source options rather than gaining an always-visible chip. Stored items remain listed and readable whatever the hub offers. Generic @Me / Direct / Group filters are unchanged because they match item kinds across sources, not Lark alone. Shared cases: `spec/fixtures/inbox-sources/presence.json`; wire compatibility: `docs/protocol/protocol.md` ("Inbox API").
 - **Folding**: every group folds to its title and count; folds are kept on this device per manager, section and group (web `inbox.folds`, Apple `@StoredValue("inbox.folds")`).
@@ -1204,6 +1230,56 @@ The same rules on the web (`web/src/lib/inbox-groups.ts`) and iOS / iPad (`Perso
 - DEBUG (iOS): `-showInboxSection action|working|fyi|done|all` (the section bar on that choice; without it `-showInboxDone` and `-showInboxJump` choose Done and `-showInboxPickGroups` All, and `-showInboxPickedDone` shows Done after marking), `-showInboxPicked <n>`, `-showInboxPickedDone YES`, `-showInboxDone YES` (Done and its newest group open), `-showInboxPickGroups YES`, `-showInboxDue YES` / `-showInboxMerge YES` / `-showInboxTodo YES` (the first two rows picked and the due sheet open / merged / added to to-dos for today, #6480; `MOCK_INBOX_TODO=1|time` puts a to-do suggestion on the mock's design-review mail),
   `-showInboxJump <group>` (Done jumped to that group, `week` or `month`, its first page loaded). Mock hub: `MOCK_INBOX_HISTORY=busy` (36 done a day for two months), `MOCK_INBOX_DAYS=none`.
 - Tests: web `lib/inbox-groups.test.ts`, `views/inbox/Inbox.groups.test.tsx`, `views/inbox/Inbox.select.test.tsx`; Apple `InboxGroupsTests`, `InboxBulkTests`, `InboxFilteredEmptyTests`, and for the section bar `InboxBarFixtureTests` (the three shared files), `InboxBarTests` and `InboxSectionBarUITests`.
+
+## Channels and scopes
+
+Two opt-in extension points for setups where one connector fronts several conversations and several Agents each handle
+some of them. Who it serves: people on the Agents side and advanced setups. With no extension using them the Inbox has no
+new control and its list is the same bytes as before.
+
+- **Channel**: a connector's thing may say which of its conversations it came from, `channel: {id, kind, name?}`
+  (`docs/protocol/connector-protocol.md`, "Hub calls the program"). `id` is stable within the connector (1 to 128 bytes),
+  `kind` one of `direct`, `group`, `topic`, `mail`, `webhook`, `schedule`, `repo`, `doc`, `other` (a kind the hub does
+  not know is kept as `other`) and `name` what people read (at most 80 characters). The item keeps it on its connector
+  block and lists it as `connector.channel`; the newest move's wins, and a move without one clears it. A channel that
+  does not hold is left out and the thing is still taken. Two connectors may use the same id: a channel is its item's
+  `source` and the id together.
+- **By channel** is a grouping the apps may offer beside By source and By time ("Grouping and selection"): one group per
+  `source` and `connector.channel.id`, titled by the channel's name (its id without one). Items without a channel stay in
+  their source's group as By source draws them.
+- **Scopes**: an extension contributes `inbox_scopes` (`docs/extensions/extensions.md`, "Inbox scopes") and offers named
+  sets of channels, such as what one Agent handles. `GET /api/v1/inbox/scopes` lists them (`{scopes: [{id, name, provider,
+  provider_id, session?}], unavailable?: [{provider_id, provider}]}`; `id` is opaque, `provider` the contribution's name,
+  `provider_id` what tells two providers of one name apart, `session` the Agent session a scope stands for), and
+  `GET /api/v1/inbox?scope=<id>` answers the list narrowed to the scope, with `scope: {id, name, channels}` beside it.
+  No scopes, or an older hub's 404, means no switcher.
+- **The filter is the server's** (`server/internal/assistant/inbox_scope.go`). The provider says which channels a scope
+  covers, `{source, id?}` each; without an id it is every item of that source. It is never handed an item. An item
+  matches through its own channel or a whole-source entry, so built-in sources match only the second way.
+- **Failure is explicit** (principle 7). A scope nobody offers any more is `404 not_found`: the apps go back to
+  everything and read the scopes again. A provider that is off, restarting or slower than 2 seconds is
+  `503 scope_unavailable` with no list: the apps keep the rows they show and offer Retry and everything. Neither is ever
+  answered as an empty or an unfiltered list. A provider that fails is named under `unavailable` in `/inbox/scopes` and the others still list, so the apps keep a
+  picked scope of its rather than take it for gone; only the scoped list's 404 says a scope is gone.
+- **Kept briefly**: the scopes and each asked scope's channels are kept 15 seconds, so a list polled every few seconds
+  asks the provider once in that time. A failure is not kept.
+- **What is not scoped**: `?since` (a scoped list is always whole and carries no cursor), Done's history and day counts,
+  folders, bulk actions and the sidebar's count. With several managers the scopes are the default manager's (or the one
+  the request names) and a scope's id is that manager's own, so with several the apps name the manager on both requests.
+  A request that names none is merged as the list always is: a manager that does not know the scope is left out. A
+  manager from before scopes ignores `?scope` and answers the whole list without `scope`: the apps take that as "cannot
+  scope" and show everything. Waiting-Agent rows are the apps' own, not list items: under a scope with a `session` they
+  show that session's and no others. `triage` in a scoped answer is the whole Inbox's.
+- Tests: `server/internal/assistant/inbox_scope_test.go`, `server/internal/extmgr/inbox_scopes_test.go`,
+  `server/internal/connectorwire/inbox_channel_test.go`.
+- **Web** (#21259, `web/src/lib/inbox-scopes.ts`, `web/src/views/inbox/InboxScopes.tsx`; `docs/web/web.md` "Pages"): the
+  switcher sits beside the Inbox title and By channel in the grouping menu, each only when there is something to show. The
+  page keeps the shared list and draws the rows whose ids the scoped answer lists, so nothing that reads the list changes;
+  with several managers it names the current one on both requests. It drops a pick only on a 404 (`not_found`, or the
+  hub's `no_manager`) or an answer without `scope`, never because `/inbox/scopes` leaves it out or answers 404 / 405, and
+  keeps the rows shown on any other failure; until the first answer is in it narrows nothing and holds bulk actions. A scope with a `session` shows that Agent session's waiting rows; any other scope shows none.
+  Tests: `web/src/lib/inbox-scopes.test.ts`, `web/src/views/inbox/InboxList.scopes.test.tsx`; mock `MOCK_INBOX_SCOPES`
+  (`scripts/mock/inbox_scopes_mock.py`).
 
 ## Group titles (2026-11-18, #10422)
 
@@ -1243,7 +1319,8 @@ serves: everyone reading the Inbox on the Assistant side; it adds no setting and
   opened from outside (a Needs-you line over the composer) is pushed over the Inbox, the list landed on its choice (`InboxBarLanding`), so
   closing it shows the list there, as an item a place kept and brings back does; an item opened from another item's chain or relations is
   pushed over that item and leaves the choice alone, so Back returns to it. A strip that doesn't fit scrolls with `.edgeFade()`, and the
-  choice landed on or tapped scrolls clear of the fade (`revealsSelection`).
+  choice landed on or tapped scrolls clear of the fade with the chip beside it, the strip's start never stopping inside a chip's name
+  (`revealsSelection`, `CapsuleReveal`; #21821).
   Sections: Needs you (expanded), Working (always expanded, non-tappable heading, Inbox phase 1; present only with hub `status`, absent on older hubs using `tier`; excluded from badges and Watch Needs you, while urgent `status: action` still counts), FYI (expanded, Mark All Seen to the heading's right), Collapsed (collapsed, Clear All), then Done (collapsed); groups and selection in "Grouping and selection".
   Tap headings to expand / collapse. Row: 40-point avatar (18pt source badge at bottom right: Lark blue, mail neutral gray), title (headline) + type `Chip` (mentions red), time;
   a connector's row shows its thread's picture (`connector.avatar_url`; iOS `ChatAvatar`, Android `JAvatar` through `rememberLarkAvatar` at the avatar's actual dp size times display density; #10923, #10932, `docs/protocol/protocol.md` ("Avatars (#10923)")), the initial while it loads, without one or when it fails. Android keeps the item's manager on deferred reads and cache keys, and does not request a loaded picture again on scroll-back;

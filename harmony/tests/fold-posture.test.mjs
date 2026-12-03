@@ -485,3 +485,58 @@ test('Ctrl/Meta+0 opens XiaoYi, and Hover Tabletop + Workbench quick controls st
   assert.match(inspector, /id\('fold\.inspector\.tools\.xiaoyi'\)/);
   assert.match(inspector, /fold\.inspector\.interrupt\./);
 });
+
+test('MatePad Pro 13 (1440x960vp, isFoldable: false) enables 3-pane wide workbench with tablet posture label & polish', () => {
+  const tablet = resolveFoldLayout({
+    widthClass: 'xl',
+    windowWidthVp: 1440,
+    windowHeightVp: 960,
+    isFoldable: false,
+    foldStatus: FOLD_STATUS_UNKNOWN,
+    foldDisplayMode: 0,
+    nativeHoverAvailable: false
+  });
+  assert.equal(tablet.posture, 'trifold_unfolded');
+  assert.equal(tablet.navigationMode, 'split');
+  assert.equal(tablet.isFoldableSplit, false);
+  assert.equal(tablet.supportsInspector, true);
+  assert.equal(tablet.autoShowInspector, true);
+  assert.equal(tablet.collapseRailForInspector, false);
+  assert.equal(tablet.masterWidth, 312);
+  assert.equal(tablet.inspectorWidth, 356);
+  assert.equal(tablet.cardColumns, 3);
+  assert.ok(tablet.masterWidth + tablet.detailMin + tablet.inspectorWidth <= 1440);
+
+  const moduleJson = JSON.parse(readFileSync(new URL('../entry/src/main/module.json5', import.meta.url), 'utf8'));
+  assert.deepEqual(moduleJson.module.deviceTypes, ['phone', 'tablet']);
+
+  const index = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
+  assert.match(index, /fold_posture_wide_workbench/);
+  assert.match(index, /this\.environment\.isFoldable\s*\?\s*tr\('fold_posture_trifold'\)\s*:\s*tr\('fold_posture_wide_workbench'\)/);
+
+  const inspector = readFileSync(new URL('../entry/src/main/ets/components/FoldInspectorPanel.ets', import.meta.url), 'utf8');
+  assert.match(inspector, /compactHeader:\s*true/);
+  assert.doesNotMatch(inspector, /\.width\('100%'\)\.height\('100%'\)\.layoutWeight\(1\)\.backgroundColor\(Colors\.grouped\)/);
+  assert.match(inspector, /Colors\.divider/);
+  assert.doesNotMatch(inspector, /backgroundColor\(Colors\.hairlineGlass\)/);
+  assert.match(inspector, /tone:\s*'teal'/);
+  assert.match(inspector, /this\.effectivePanelWidth\(\)\s*<\s*316\s*\|\|\s*this\.env\.fontScale\s*>=\s*1\.3/);
+  assert.match(inspector, /Motion\.geometryId\('fold\.workbench\.tabs',\s*'active'/);
+  assert.match(inspector, /headerTopInset\(\)/);
+
+  const extNav = readFileSync(new URL('../entry/src/main/ets/components/ExtensionNavigationPage.ets', import.meta.url), 'utf8');
+  assert.match(extNav, /\.id\('applications\.page'\)/);
+  assert.match(extNav, /\.id\('applications\.entry\.'\s*\+\s*row\.item\.extensionId\s*\+\s*'\.'\s*\+\s*row\.item\.uiId\)/);
+
+  const extView = readFileSync(new URL('../entry/src/main/ets/components/ExtensionView.ets', import.meta.url), 'utf8');
+  assert.match(extView, /\.id\('extension\.view'\)/);
+
+  const locales = ['base', 'en_US', 'zh_CN', 'ja_JP'];
+  for (const loc of locales) {
+    const data = JSON.parse(readFileSync(new URL(`../entry/src/main/resources/${loc}/element/motion_workbench.json`, import.meta.url), 'utf8'));
+    const names = new Set(data.string.map((entry) => entry.name));
+    assert.ok(names.has('fold_posture_wide_workbench'), `${loc} missing fold_posture_wide_workbench`);
+    assert.ok(names.has('settings_appearance_haptics_title'), `${loc} missing settings_appearance_haptics_title`);
+    assert.ok(names.has('settings_appearance_haptics_note'), `${loc} missing settings_appearance_haptics_note`);
+  }
+});

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildUnifiedNotifications,
   filterUnifiedNotifications,
+  notificationHeldReasonKey,
   runsToFallbackNotifications,
   type AssistantNotification,
   type InteractionHistoryRecord,
@@ -228,5 +229,60 @@ describe("runsToFallbackNotifications", () => {
     expect(mapped.map((n) => n.id)).toEqual(["run:r-ok", "run:r-fail"]);
     expect(mapped[0].kind).toBe("routine_push");
     expect(mapped[1].body).toBe("machine offline");
+  });
+});
+
+describe("notificationHeldReasonKey and held_reason propagation", () => {
+  it("maps decision gate, push grading, and attention mode held reasons and falls back for unknown reasons", () => {
+    expect(notificationHeldReasonKey(true, "decision_gate_not_owner_action")).toBe("held_reason_not_owner_action");
+    expect(notificationHeldReasonKey(true, "decision_gate_quote_unverified")).toBe("held_reason_quote_unverified");
+    expect(notificationHeldReasonKey(true, "decision_gate_quote_used")).toBe("held_reason_quote_used");
+    expect(notificationHeldReasonKey(true, "ln_p1_held")).toBe("held_reason_briefing");
+    expect(notificationHeldReasonKey(true, "ln_p2_silent")).toBe("held_reason_silent");
+    expect(notificationHeldReasonKey(true, "ln_dedup_12h")).toBe("held_reason_dedup_12h");
+    expect(notificationHeldReasonKey(true, "attn_fragment_batch")).toBe("held_reason_fragment_batch");
+    expect(notificationHeldReasonKey(true, "attn_immersive_held")).toBe("held_reason_immersive");
+    expect(notificationHeldReasonKey(true, "attn_quiet_held")).toBe("held_reason_quiet");
+    expect(notificationHeldReasonKey(true, "attn_deep_deferred")).toBe("held_reason_deep_deferred");
+    expect(notificationHeldReasonKey(true, "future_unknown_reason")).toBe("held_reason_generic");
+    expect(notificationHeldReasonKey(true, "")).toBe("held_reason_generic");
+    expect(notificationHeldReasonKey(true, undefined)).toBe("held_reason_generic");
+    expect(notificationHeldReasonKey(false, "decision_gate_not_owner_action")).toBeUndefined();
+    expect(notificationHeldReasonKey(undefined, "ln_p1_held")).toBeUndefined();
+  });
+
+  it("propagates heldReason only for held notifications", () => {
+    const result = buildUnifiedNotifications({
+      notifications: [
+        {
+          id: "ntf_held",
+          kind: "notify_user",
+          title: "Background status",
+          at: "2026-12-01T12:00:00Z",
+          held: true,
+          held_reason: "decision_gate_not_owner_action",
+          ack: { state: "unhandled" },
+        },
+        {
+          id: "ntf_loud",
+          kind: "notify_user",
+          title: "Owner action needed",
+          at: "2026-12-01T11:00:00Z",
+          held: false,
+          held_reason: "decision_gate_not_owner_action",
+          ack: { state: "unhandled" },
+        },
+      ],
+      pendingInteractions: [],
+      interactionHistory: [],
+      todos: [],
+    });
+
+    const held = result.items.find((x) => x.id === "ntf:ntf_held")!;
+    const loud = result.items.find((x) => x.id === "ntf:ntf_loud")!;
+    expect(held.held).toBe(true);
+    expect(held.heldReason).toBe("decision_gate_not_owner_action");
+    expect(loud.held).toBe(false);
+    expect(loud.heldReason).toBeUndefined();
   });
 });

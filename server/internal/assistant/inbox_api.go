@@ -45,10 +45,15 @@ func (s *Service) inboxRoutes() {
 	s.inboxHistoryRoutes()
 	s.inboxTaskLinkRoutes()
 	s.translateRoutes()
+	s.inboxScopeRoutes()
 	// Items of connectors (GitHub…) only go to apps that draw them (?sources=all): an older app would show a PR as
 	// a mail and send a reply as one. triage says how many new items wait for the model, and why (inbox_admit.go).
 	s.handle("GET /api/v1/inbox", func(w http.ResponseWriter, r *http.Request) {
 		if !s.inboxUp(w, r) {
+			return
+		}
+		if id := r.URL.Query().Get("scope"); id != "" { // only an extension's scope (inbox_scope.go); never a delta
+			s.writeInboxScoped(r.Context(), w, r.URL.Query().Get("sources") == "all", id)
 			return
 		}
 		if q := r.URL.Query(); q.Has("since") { // only what changed since a list it had (inbox_delta.go)
@@ -390,6 +395,12 @@ func (s *Service) inboxListAt(all bool) ([]InboxItem, time.Time) {
 	if inboxMemoVerify { // tests: every list checks the bytes GET /api/v1/inbox keeps too (inbox_list_memo.go)
 		s.inboxListRaw(all)
 	}
+	return s.inboxListWhere(all, nil)
+}
+
+// inboxListWhere is inboxListAt with only the items keep holds for (nil: all of them), an Inbox scope's
+// (inbox_scope.go).
+func (s *Service) inboxListWhere(all bool, keep func(*InboxItem) bool) ([]InboxItem, time.Time) {
 	b := &s.inbox
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -399,7 +410,7 @@ func (s *Service) inboxListAt(all bool) ([]InboxItem, time.Time) {
 	duplicates := b.larkDuplicates(cutoff, cut, all)
 	out := make([]InboxItem, 0, len(b.items))
 	for _, it := range b.items {
-		if duplicates.hidden[it.ID] || !inboxShows(it, cutoff, cut, all) {
+		if duplicates.hidden[it.ID] || !inboxShows(it, cutoff, cut, all) || keep != nil && !keep(it) {
 			continue
 		}
 		it.arrived(now)

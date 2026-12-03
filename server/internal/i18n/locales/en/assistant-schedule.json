@@ -98,5 +98,12 @@
   "bad_topic_policy": "Choose whether each run starts a new conversation or continues the same one.",
   "space_owner_only": "Only you can move a task into or out of a space, from the app.",
   "bad_delivery": "Delivery must name channel \"feishu\" with a valid chat_id and thread_id.",
-  "tier_with_model": "A task follows either a tier or its own launcher / model / effort: send the tier with those left empty, or leave the tier out."
+  "tier_with_model": "A task follows either a tier or its own launcher / model / effort: send the tier with those left empty, or leave the tier out.",
+  "consent_create": "Create recurring task “{title}” ({schedule}; {push})",
+  "consent_edit": "Update recurring task “{title}” ({schedule}; {push})",
+  "consent_promote": "Make “{title}” a recurring task ({schedule}; {push})",
+  "consent_push_every": "notify every run",
+  "consent_push_asked": "notify only when needed",
+  "consent_prompt": "Instructions: {prompt}",
+  "consent_run_if": "Pre-run command: {command}"
 }

@@ -27,7 +27,7 @@ struct ShellView: View {
             .environment(\.shell, shell)
             .environment(\.shellRailEdge, railEdge)
             .readsVerticalBarEdge($railEdge)
-            .sheet(isPresented: $model.shellSettings) {
+            .sheet(isPresented: $model.shellSettings, onDismiss: { model.consumePendingLinkSheet() }) {
                 // The sheet outlives RootView's rebuild for a new look: it takes the look as its identity too, or Appearance's
                 // sample and everything else drawn with the static tokens keeps the old colors.
                 SettingsView()
@@ -116,7 +116,8 @@ struct ShellView: View {
                          openSpace: { go(.space($0)) },
                          openNewSpace: { go(.newSpace) },
                          openRecordingsPage: openRecordingsPage,
-                         openStarred: openStarredPage)
+                         openStarred: openStarredPage,
+                         openNotifications: openNotificationsPage)
             // Keep the drawer's route closures out of the page strip's opaque type (#6735, #12249).
             .stackSegment()
     }
@@ -124,6 +125,14 @@ struct ShellView: View {
     private var openStarredPage: (() -> Void)? {
         #if os(iOS)
         { go(.starred) }
+        #else
+        nil
+        #endif
+    }
+
+    private var openNotificationsPage: (() -> Void)? {
+        #if os(iOS)
+        { go(.notifications) }
         #else
         nil
         #endif

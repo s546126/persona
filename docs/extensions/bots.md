@@ -193,41 +193,43 @@ missing a scope marks only that binding, and the others and the chat bot carry o
 
 Each enabled binding runs once a day, at `schedule_hour` local time (default 3) plus a minute of its own, or at once with
 **Sync now** (`POST /api/v1/bots/feishu/sync/bindings/{key}/run`). The first run reads the last 30 days of chats; later runs read what
-changed since the cursors, with a few minutes of overlap. Drive and every personal or private wiki space are read in full, however old (tenant-wide public team wiki spaces, where
-`space_type` is `team` and `visibility` is `public`, are skipped during full-tree walks so company-wide wikis do not
-flood the knowledge base or exhaust the run budget; individual public wiki pages explicitly linked in messages still sync
-on demand via `get_node`): until a walk with no time floor has completed once (`drive:full`, `wiki:<space_id>:full` in
+changed since the cursors, with a few minutes of overlap. Drive and personal wiki spaces (`my_library` / `person`) are read in full, however old (team wiki spaces — where
+`space_type` is `team`, whether `public` or `private` — are never full-tree or incrementally walked so company-wide
+policies, handbooks and org wikis do not flood the knowledge base or exhaust the run budget; existing `wiki:<space_id>`
+and `wiki:<space_id>:full` cursors for team spaces stay frozen without advancing; individual team wiki pages still enter
+through document search when the owner opens or edits them, or on demand via `get_node` when linked in messages or
+external knowledge-base stubs): until a walk with no time floor has completed once (`drive:full`, `wiki:<space_id>:full` in
 `lark_sync_cursors`), each run walks the whole tree, and only a complete walk moves the cursor and sets the mark, so a
 binding whose first run read only 30 days (hubs before #18432) catches up on its next runs. Documents the dedup index already holds at their revision cost
 only the index's answer, and the per-walk cap (2000) counts documents read, not documents listed.
 
-Drive lists only the owner's own space, so **document search** (`POST /open-apis/search/v2/doc_wiki/search`, an empty
-query with filters, `search:docs:read`) finds everything the owner can read, documents shared with them included:
-the first pass searches each kind on its own (docx, doc, sheet, base, mind note, slides, file, folder, wiki) through to
-the end across runs (its progress is the `docs_search` cursor), and later passes read the newest edits until they reach
-what the last pass saw. Wiki hits resolve to their `obj_token`; folder hits are walked. Each hit records `doc_search` in
+Drive lists only the owner's own space, so **document search** (`POST /open-apis/search/v2/doc_wiki/search`, `search:docs:read`) finds shared documents and team wiki pages outside Drive by slicing both `doc_filter` and `wiki_filter` into bounded time windows (ordered by `EDIT_TIME`), running two deduplicated phases per window: `open_time` (documents and team wiki pages the owner opened, edited, or commented on) and, when the owner's `open_id` is known, `creator_ids` + `create_time` (catching owner-created documents and wiki pages whose `last_open_time` is still 0, such as API-created pages):
+the first pass walks backward in 30-day windows across runs (widening to a 180-day probe after an empty window, and stopping after 2 consecutive empty windows — 7 months of silence — or 3 years; its progress is the `docs_search` cursor), and later passes query the incremental window since the previous watermark less an hour. Using bounded `open_time` and `creator_ids` + `create_time` avoids unfiltered empty-query search returning 0 or truncating on enterprise tenants while excluding tenant-wide public documents the owner never touched. Wiki hits resolve to their `obj_token`; folder hits are walked. Each hit records `doc_search` in
 `sources[]`, and one already in the knowledge base (through a message link, Drive or the wiki) at the same revision only
 gains that source. **Minutes** are listed too (`POST /open-apis/minutes/v1/minutes/search`,
-`minutes:minutes.search:read`): the ones the owner owns and the ones they took part in, all of them on the first pass,
-then those made since the last pass began less a day (`minutes_search` cursor, source `minute_search`). A minute that
+`minutes:minutes.search:read`) in bounded `create_time` windows across three deduplicated phases per window — the time window alone (catching accessible minutes shared with the owner beyond strict owner/participant attribution), `owner_ids`, and `participant_ids` — walking backward in 30-day windows on the first pass (widening to 180 days after an empty window and stopping after 2 consecutive empty windows or 3 years), then querying `[since - 24h, now]` incrementally (`minutes_search` cursor, source `minute_search`). Both search cursors record `last_run_at`, `last_hits`, `windows_checked`, and `zero_runs`, and 0-hit or failed passes are logged explicitly (failures also surface in binding health) rather than disappearing silently. A minute that
 cannot be read (no permission on it, a transcript that cannot be exported) is kept as its link or title and the reason
-in `Note` at revision 0, tried again when it is seen next, and named in the hub's log; it is never skipped silently. A run has a 20-minute budget; what is left is read next time.
+in `Note` at revision 0, tried again when it is seen next, and named in the hub's log; it is never skipped silently. A run has a 20-minute budget; in full mode, wiki walks, document search, and minutes search each take at most half of the remaining budget (and wiki walks prioritize unfinished and oldest-cursor spaces first) so a large personal wiki cannot starve search or linked-document backfill; what is left is read next time.
 For bindings that include chat history (`full_with_im`), a lightweight incremental chat sync also runs every 15 minutes
 (5-minute budget) after the first full run: it reads only new messages since each chat's cursor, discovers newly started
 single chats (`chat_type: "p2p_chat"`), and follows any newly linked cloud documents and meeting minutes without walking
 Drive or Wiki. It shares the binding's rate limiter and running lock with the daily full sync (never overlapping it) and
 can be turned off in Settings (`PUT /api/v1/bots/feishu/sync` with `im_poll: false`), leaving the daily full run unchanged.
 
-Synced messages are scanned for Feishu / Lark cloud document and wiki links (`/docx/`, `/docs/`, `/sheets/`, `/base/`,
+Synced messages — and, on both `docs_standard` and `full_with_im` full runs, bodyless Feishu / Lark document, wiki, and
+minutes stubs recorded in the knowledge base by other connectors (queried via the internal `kb.bodyless_items` read) —
+are fed into `links_queue` (`/docx/`, `/docs/`, `/sheets/`, `/base/`,
 `/bitable/`, `/file/`, `/wiki/`, `/minutes/`), including documents shared with the owner outside their My Space root.
 Wiki links resolve via `GET /open-apis/wiki/v2/spaces/get_node`, metadata is batch-queried via
 `POST /open-apis/drive/v1/metas/batch_query`, `docx` / `sheet` / `bitable` convert to Markdown with the existing readers,
+minutes links fetch metadata and transcripts via `minutes/v1`,
 readable text files (`.md`, `.txt`, `.csv`, `.json`, `.yaml`, etc.) download via
 `GET /open-apis/drive/v1/files/{file_token}/download` using the user token, and non-text files keep metadata only. Every
-linked document deduplicates by `obj_token` + revision and records `message_link` in `sources[]`; unfetched links when a
+linked document or minute deduplicates by `obj_token` / token + revision, preserves canonical ID/alias merging with
+existing knowledge-base items, and records `message_link` in `sources[]`; unfetched links when a
 run hits its budget or rate limit are persisted per binding in `lark_sync_cursors` (`links_queue`, deduplicated by
-`obj_token`) and drained on subsequent runs (including 15-minute `ModeIM` runs) with recent live links prioritized ahead
-of historical backfill links. Unreadable documents (403, missing scope, export disabled, oversized file) record the
+`obj_token` and resolved wiki alias) and drained on subsequent runs (including 15-minute `ModeIM` runs) with recent live links prioritized ahead
+of historical backfill links. Unreadable documents and minutes (403, missing scope, export disabled, oversized file) record the
 reason in `Note` at revision 0 without blocking the run, and 403 / `scope_missing` links remain queued for automatic
 retry once permissions recover. The scope packs and all three manual setup guides include the API permissions below.
 

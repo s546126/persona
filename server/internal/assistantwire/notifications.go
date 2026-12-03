@@ -29,6 +29,95 @@ type NotificationsChangedEvent struct {
 // NotificationID identifies one notification record in the unified assistant notification log.
 type NotificationID string
 
+// PushID identifies one logical alert push row in hub_push_sent.
+type PushID string
+
+// PushGateClass classifies why a notification is allowed to ring the phone when push grading is off
+// (the default "only ring what needs the owner" policy). Unknown values from newer peers keep their
+// raw string and report Valid() == false.
+type PushGateClass string
+
+const (
+	PushGateDecision   PushGateClass = "decision"   // owner decision card (card ledger 1-6, ask_user, needs_user, escalated)
+	PushGateSubscribed PushGateClass = "subscribed" // owner-subscribed alert/reminder (card ledger 7, scheduled/watch task, verified owner_quote)
+	PushGateUrgent     PushGateClass = "urgent"     // explicit P0 urgency after track push_cap
+	PushGateSilent     PushGateClass = "silent"     // non-decision, non-subscribed, non-P0: keep off phone, record in App notification list
+)
+
+// Valid reports whether c is a known push decision-rights gate class.
+func (c PushGateClass) Valid() bool {
+	switch c {
+	case PushGateDecision, PushGateSubscribed, PushGateUrgent, PushGateSilent:
+		return true
+	default:
+		return false
+	}
+}
+
+// Held reasons recorded when the default decision-rights gate keeps a push off the phone (push grading off).
+const (
+	PushHeldDecisionGate                = "decision_gate_not_owner_action"
+	PushHeldDecisionGateQuoteUnverified = "decision_gate_quote_unverified"
+	PushHeldDecisionGateQuoteUsed       = "decision_gate_quote_used"
+)
+
+// PushDeliveryOutcome classifies an asynchronous APNs/relay push delivery outcome reported by the hub.
+// Unknown values from newer peers keep their raw string and report Valid() == false.
+type PushDeliveryOutcome string
+
+const (
+	PushDeliveryOutcomePending  PushDeliveryOutcome = "pending"
+	PushDeliveryOutcomeAccepted PushDeliveryOutcome = "accepted"
+	PushDeliveryOutcomeRefused  PushDeliveryOutcome = "refused"
+	PushDeliveryOutcomeUnknown  PushDeliveryOutcome = "unknown"
+)
+
+// Valid reports whether o is a known push delivery outcome.
+func (o PushDeliveryOutcome) Valid() bool {
+	switch o {
+	case PushDeliveryOutcomePending, PushDeliveryOutcomeAccepted, PushDeliveryOutcomeRefused, PushDeliveryOutcomeUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// PushFallbackStatus classifies the outcome of an automatic fallback delivery (such as a P0 Feishu bot DM)
+// triggered after zero devices accepted a push. Unknown values keep their raw string and report Valid() == false.
+type PushFallbackStatus string
+
+const (
+	PushFallbackSent          PushFallbackStatus = "sent"
+	PushFallbackFailed        PushFallbackStatus = "failed"
+	PushFallbackNotConfigured PushFallbackStatus = "not_configured"
+)
+
+// Valid reports whether s is a known push fallback status.
+func (s PushFallbackStatus) Valid() bool {
+	switch s {
+	case PushFallbackSent, PushFallbackFailed, PushFallbackNotConfigured:
+		return true
+	default:
+		return false
+	}
+}
+
+// PushDeliveryFailed is push.delivery_failed's params: sent asynchronously by the hub to the originating manager when
+// every targeted APNs/relay device for an alert push finished refused or unknown and no live WebSocket or Web Push
+// delivery took it.
+type PushDeliveryFailed struct {
+	PushID         PushID              `json:"push_id"`
+	NotificationID NotificationID      `json:"notification_id,omitempty"`
+	RelatedKey     string              `json:"related_key,omitempty"`
+	Level          string              `json:"level,omitempty"`
+	Title          string              `json:"title,omitempty"`
+	Body           string              `json:"body,omitempty"`
+	Outcome        PushDeliveryOutcome `json:"outcome"`
+	Reason         string              `json:"reason,omitempty"`
+	RefusedCount   int                 `json:"refused_count,omitempty"`
+	UnknownCount   int                 `json:"unknown_count,omitempty"`
+}
+
 // ScheduledTaskID identifies a scheduled routine or one-off task.
 type ScheduledTaskID string
 
@@ -117,24 +206,34 @@ func HandledNotificationAck(at time.Time) NotificationAck {
 // NotificationRecord is one persisted notify_user or scheduled-task push record returned by
 // GET /api/v1/assistant/notifications.
 type NotificationRecord struct {
-	ID                NotificationID        `json:"id"`
-	Kind              NotificationKind      `json:"kind"`
-	Source            string                `json:"source,omitempty"`
-	Title             string                `json:"title"`
-	Body              string                `json:"body,omitempty"`
-	At                time.Time             `json:"at"`
-	MachineID         wireids.MachineID     `json:"machine_id,omitempty"`
-	SessionID         wireids.SessionID     `json:"session_id,omitempty"`
-	ConversationTitle string                `json:"conversation_title,omitempty"`
-	TodoID            wireids.TodoID        `json:"todo_id,omitempty"`
-	TaskID            ScheduledTaskID       `json:"task_id,omitempty"`
-	TaskTitle         string                `json:"task_title,omitempty"`
-	RunID             ScheduleRunID         `json:"run_id,omitempty"`
-	RunStatus         NotificationRunStatus `json:"run_status,omitempty"`
-	Space             string                `json:"space,omitempty"`
-	Held              bool                  `json:"held,omitempty"`
-	HeldReason        string                `json:"held_reason,omitempty"`
-	Ack               NotificationAck       `json:"ack"`
+	ID                   NotificationID        `json:"id"`
+	Kind                 NotificationKind      `json:"kind"`
+	Source               string                `json:"source,omitempty"`
+	Title                string                `json:"title"`
+	Body                 string                `json:"body,omitempty"`
+	At                   time.Time             `json:"at"`
+	MachineID            wireids.MachineID     `json:"machine_id,omitempty"`
+	SessionID            wireids.SessionID     `json:"session_id,omitempty"`
+	ConversationTitle    string                `json:"conversation_title,omitempty"`
+	TodoID               wireids.TodoID        `json:"todo_id,omitempty"`
+	TaskID               ScheduledTaskID       `json:"task_id,omitempty"`
+	TaskTitle            string                `json:"task_title,omitempty"`
+	RunID                ScheduleRunID         `json:"run_id,omitempty"`
+	RunStatus            NotificationRunStatus `json:"run_status,omitempty"`
+	Space                string                `json:"space,omitempty"`
+	Held                 bool                  `json:"held,omitempty"`
+	HeldReason           string                `json:"held_reason,omitempty"`
+	PushID               PushID                `json:"push_id,omitempty"`
+	PushLevel            string                `json:"push_level,omitempty"`
+	DeliveryFailed       bool                  `json:"delivery_failed,omitempty"`
+	DeliveryOutcome      PushDeliveryOutcome   `json:"delivery_outcome,omitempty"`
+	DeliveryReason       string                `json:"delivery_reason,omitempty"`
+	DeliveryFollowupSent bool                  `json:"delivery_followup_sent,omitempty"`
+	DeliverySuppressWake bool                  `json:"delivery_suppress_wake,omitempty"`
+	FallbackChannel      string                `json:"fallback_channel,omitempty"`
+	FallbackStatus       PushFallbackStatus    `json:"fallback_status,omitempty"`
+	FallbackReason       string                `json:"fallback_reason,omitempty"`
+	Ack                  NotificationAck       `json:"ack"`
 }
 
 // NotificationsResponse answers GET /api/v1/assistant/notifications, newest first.

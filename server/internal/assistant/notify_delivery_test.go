@@ -18,7 +18,7 @@ func TestNotifyUserSaysWhereTheNoticeWent(t *testing.T) {
 		args       i18n.Args
 		wantMissed string
 	}{
-		{"a hub that does not report devices", NotifyResult{OK: true}, "", nil, ""},
+		{"a hub that does not report devices", NotifyResult{OK: true}, "assistant-notify.dispatched_notice", nil, ""},
 		{"sent to two devices", NotifyResult{OK: true, Devices: devices(2)}, "assistant-notify.sent_notice", i18n.Args{"count": 2}, ""},
 		{"no device", NotifyResult{OK: true, Devices: devices(0), Reason: "no_device"}, "assistant-notify.no_device_notice", nil, missedNoDevice},
 		{"every device turned it off", NotifyResult{OK: true, Devices: devices(0), Reason: "filtered"}, "assistant-notify.filtered_notice", nil, missedFiltered},

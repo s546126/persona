@@ -401,6 +401,8 @@ private fun resourceOf(key: CoreText.Key): Int = when (key) {
     CoreText.Key.ChannelsUnsupported -> R.string.designsystem_core_channels_unsupported
     CoreText.Key.ChannelNotFound -> R.string.designsystem_core_channel_not_found
     CoreText.Key.InteractionGone -> R.string.designsystem_core_interaction_gone
+    CoreText.Key.CodexAnswerUnconfirmed -> R.string.designsystem_core_codex_answer_unconfirmed
+    CoreText.Key.CodexAnswerGone -> R.string.designsystem_core_codex_answer_gone
     CoreText.Key.InteractionExpired -> R.string.designsystem_core_interaction_expired
     CoreText.Key.InteractionCancelled -> R.string.designsystem_core_interaction_cancelled
     CoreText.Key.InteractionDismissed -> R.string.designsystem_core_interaction_dismissed

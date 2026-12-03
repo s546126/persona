@@ -115,6 +115,8 @@ data class InboxEventFields(
     val follow: InboxFollow? = null,
     /** A hub state key; unknown keys stay intact so the UI can keep its own state words. */
     val now: String? = null,
+    /** The hub's normalized external source path followed by its ancestors (`external_path`). */
+    val externalPath: List<persona.core.contracts.api.ExternalRef> = emptyList(),
 ) {
     /** The hub sent any of them: the item opens as an event (Summary, Recap, Suggestion, Handling chain) rather than straight into its source. */
     val present: Boolean get() = status != null || recap != null || handling != null || suggestion != null || chain.isNotEmpty()
@@ -144,6 +146,9 @@ fun inboxEventFields(item: JsonObject): InboxEventFields = InboxEventFields(
     where = (item["where"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() },
     follow = item["follow"].decoded<InboxFollow>(),
     now = (item["now"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() },
+    externalPath = (item["external_path"] as? JsonArray).orEmpty()
+        .mapNotNull { it.decoded<persona.core.contracts.api.ExternalRef>() }
+        .filter { it.provider.isNotBlank() },
 )
 
 /** The sections an open item can be in (`status`). */

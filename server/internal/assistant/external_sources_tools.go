@@ -170,12 +170,15 @@ func (s *Service) writeExternalSources(ctx context.Context, call ToolCall, store
 	}
 	l := s.lang(ctx)
 	now := time.Now().UTC()
-	outcome, err := s.waitPreparedCard(ctx, proto.Interaction{
+	card := proto.Interaction{
 		ID: "ix_" + randomHex(6), MachineID: call.MachineID, SessionID: call.SessionID,
 		Kind: proto.IxPermission, ToolName: externalSourcesWriteTool, Summary: change.summary,
 		ToolInput: shown, SessionTitle: "Persona", DecisionClass: proto.DecisionDirection, CreatedAt: now, ExpiresAt: now.Add(settingCardWait),
-	}, approvalops.Operation{
-		Denied: i18n.T(l, "assistant-external_sources.declined"),
+	}
+	deniedText := i18n.T(l, "assistant-external_sources.declined")
+	outcome, err := s.waitPreparedCard(ctx, card, approvalops.Operation{
+		Denied:  deniedText,
+		Durable: buildExternalSourcesDurable(call, in, change.before, card, deniedText),
 		Apply: func(ctx context.Context, _ proto.Resolution) (string, error) {
 			if !s.externalSourceToolCaller(ctx, call.MachineID, call.SessionID) {
 				return "", approvalops.ErrStale
@@ -296,6 +299,20 @@ func (s *Service) prepareExternalSourceChange(ctx context.Context, store externa
 }
 
 func (s *Service) checkExternalTarget(ctx context.Context, kind w.ExternalTargetKind, id w.ExternalTargetID) error {
+	if kind == w.ExternalTargetWatch {
+		ws, ok := s.store().(externalWatchStore)
+		if !ok {
+			return errors.New("external watches are unavailable")
+		}
+		_, found, err := ws.ExternalWatch(ctx, w.ExternalWatchID(id))
+		if err != nil {
+			return err
+		}
+		if !found {
+			return externalsourcestore.ErrWatchNotFound
+		}
+		return nil
+	}
 	if kind == w.ExternalTargetDirection {
 		exists, err := s.externalDirectionExists(ctx, id)
 		if err != nil {
@@ -334,7 +351,13 @@ func externalSourceLabel(ref w.ExternalRef) string {
 
 func (s *Service) externalBindingLabel(ctx context.Context, binding w.ExternalBindingInput) string {
 	label := string(binding.TargetID)
-	if binding.TargetKind == w.ExternalTargetTodo {
+	if binding.TargetKind == w.ExternalTargetWatch {
+		if ws, ok := s.store().(externalWatchStore); ok {
+			if rule, found, err := ws.ExternalWatch(ctx, w.ExternalWatchID(label)); err == nil && found && rule.Title != "" {
+				label = rule.Title
+			}
+		}
+	} else if binding.TargetKind == w.ExternalTargetTodo {
 		if t, ok := s.todoNow(label); ok && t.Title != "" {
 			label = t.Title
 		}

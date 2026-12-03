@@ -447,13 +447,7 @@ func noDialogPlaceholder(t *testing.T, screenText string, poll, window time.Dura
 // A card made while its dialog is not drawn yet goes to the apps but does not ring (#4450: it used to ring twice).
 func TestScreenCardWithoutDialogShowsWithoutAPush(t *testing.T) {
 	ft, n := noDialogPlaceholder(t, "  ✢ Percolating… (running PreToolUse hooks… 1/2 · 3s)\n", 20*time.Millisecond, 600*time.Millisecond)
-	told := ""
-	for _, params := range ft.toldOf(assistantwire.EventFleetInteraction) {
-		told += string(params)
-	}
-	if !strings.Contains(told, `"id":"scr_mac_s1"`) {
-		t.Fatal("the placeholder was not put on the apps")
-	}
+	ft.waitShown("scr_mac_s1", 2*time.Second)
 	// Persona Link's summary lists it, but notifies only the real card, which the phone is pushed for.
 	summary := func() link.Attention {
 		agents, ixs, told := ft.s.fleetInputs()
@@ -770,15 +764,17 @@ func TestNoScreenCardWithoutATerminal(t *testing.T) {
 	n.setScreen(pickModel)
 	runtime := proto.Session{SessionID: "session-dsh", Status: proto.StatusBlocked, Agent: "dsh", SourceKind: proto.SourceRuntime,
 		Capabilities: &proto.SessionCapabilities{Read: true, Send: true, Approve: true}}
-	ft.d.setSessions("mac", []proto.Session{runtime})
-	ft.s.syncScreenInteractions("mac", []proto.Session{runtime})
+	appServer := proto.Session{SessionID: "session-codex", Status: proto.StatusBlocked, Agent: "codex", SourceKind: "codex_app_server",
+		Capabilities: &proto.SessionCapabilities{Read: true, Send: true, Approve: true}}
+	ft.d.setSessions("mac", []proto.Session{runtime, appServer})
+	ft.s.syncScreenInteractions("mac", []proto.Session{runtime, appServer})
 	time.Sleep(500 * time.Millisecond)
 	if got := pendingIDs(ft.s); len(got) != 0 {
 		t.Fatalf("a screen card for a session without a terminal: %v", got)
 	}
 	terminal := proto.Session{SessionID: "s1", Status: proto.StatusBlocked}
-	ft.d.setSessions("mac", []proto.Session{runtime, terminal})
-	ft.s.syncScreenInteractions("mac", []proto.Session{runtime, terminal})
+	ft.d.setSessions("mac", []proto.Session{runtime, appServer, terminal})
+	ft.s.syncScreenInteractions("mac", []proto.Session{runtime, appServer, terminal})
 	got, _ := waitCards(ft.s, 1, 5*time.Second)
 	if len(got) != 1 || got["scr_mac_s1_"+screen.ParseDialog(pickModel).Rev] != proto.IxScreen {
 		t.Fatalf("want one screen card, for the terminal session: %v", got)
@@ -844,6 +840,69 @@ func TestScreenCardRebuiltAfterPromptChanged(t *testing.T) {
 	}
 	if got, _ := waitCards(ft.s, 1, 5*time.Second); len(got) != 1 || got["scr_mac_s1_"+second] != proto.IxScreen {
 		t.Fatalf("after prompt_changed: %v", got)
+	}
+}
+
+func TestCodexScreenCardDoesNotReopenAfterReadOnly(t *testing.T) {
+	shortScreenQuiet(t, 0)
+	ft, n := newCardFleet(t, true)
+	s := ft.s
+	n.setScreen("  Update available\n\n› 1. Update now\n  2. Skip\n  3. Skip until next version\n\n  enter continue · esc skip\n")
+	n.keysErr = &rpc.Error{Code: "codex_read_only", Data: json.RawMessage(`{"delivered":"none"}`)}
+	row := proto.Session{
+		SessionID: "s1", Agent: "codex", Status: proto.StatusBlocked, PaneID: "w1:p1",
+		Capabilities: &proto.SessionCapabilities{Read: true, Send: true, Terminal: true},
+	}
+	ft.d.setSessions("mac", []proto.Session{row})
+	s.createScreenInteraction("mac", row)
+	id := onlyCard(t, s)
+	ended := endedCards(s)
+	keysStarted := make(chan struct{})
+	waitForReply, reply := context.WithCancel(t.Context())
+	defer reply()
+	ft.d.mu.Lock()
+	call := ft.d.machines["mac"].call
+	ft.d.machines["mac"].call = func(method string, params json.RawMessage) (any, error) {
+		if method == "session.keys" {
+			close(keysStarted)
+			<-waitForReply.Done()
+		}
+		return call(method, params)
+	}
+	ft.d.mu.Unlock()
+	answer := make(chan error, 1)
+	go func() { answer <- s.resolve(id, proto.Resolution{Option: "2"}) }()
+	select {
+	case <-keysStarted:
+	case err := <-answer:
+		t.Fatalf("answer did not reach session.keys: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("no session.keys call")
+	}
+	s.createScreenInteraction("mac", row)
+	if got := pendingIDs(s); len(got) != 0 {
+		t.Errorf("the dialog reopened while the answer was in flight: %v", got)
+	}
+	reply()
+	var refused *rpc.Error
+	if err := <-answer; !errors.As(err, &refused) || refused.Code != "codex_read_only" {
+		t.Fatalf("the caller should see the node's refusal: %v", err)
+	}
+	if !ended(id) || len(pendingIDs(s)) != 0 {
+		t.Fatalf("the failed card was not withdrawn: %v", pendingIDs(s))
+	}
+	status, _, err := ft.st.InteractionOutcome(t.Context(), id)
+	if err != nil || status != "failed" {
+		t.Fatalf("history should record delivery failure: status=%q, error=%v", status, err)
+	}
+	s.createScreenInteraction("mac", row) // same blocked pane and dialog on the next snapshot
+	if got := pendingIDs(s); len(got) != 0 {
+		t.Fatalf("the permanently refused dialog reopened: %v", got)
+	}
+	n.setScreen(pickModel)
+	s.createScreenInteraction("mac", row)
+	if next := onlyCard(t, s); next == id {
+		t.Fatalf("the next dialog reused the refused card %q", id)
 	}
 }
 

@@ -30,6 +30,7 @@ import persona.core.designsystem.*
  */
 object AssistantSidebarShade {
     const val Conversation = "conversation"
+    const val Overview = "overview"
     const val Starred = "starred"
     const val Inbox = "inbox"
     const val Messages = "messages"
@@ -112,6 +113,9 @@ fun AssistantSidebarContent(
     sidebarNavigation: SidebarNavigationStore? = null,
     /** Explicit sidebar arrangement for previews/tests when [sidebarNavigation] is not attached. */
     sidebarPrefs: SidebarPrefs = SidebarPrefs.Empty,
+    onOverview: (() -> Unit)? = null,
+    overviewCount: Int = 0,
+    overviewDot: Boolean = false,
 ) {
     val choice by AssistantManagerChoice.current.collectAsStateWithLifecycle()
     val received = snapshot.takeIf { it.managerId == choice.shown }
@@ -317,7 +321,8 @@ fun AssistantSidebarContent(
                 onSpace = { slug -> sidebarHost?.openSpace = slug; onAction(AssistantSidebarAction.Space) },
                 onNewSpace = { sidebarHost?.openSpace = SpacesModel.NEW; onAction(AssistantSidebarAction.Space) },
                 frontSpace = sidebarHost?.spaceInFront,
-                sidebarPrefs = sidebarNavigation?.state?.collectAsStateWithLifecycle()?.value?.prefs ?: sidebarPrefs)
+                sidebarPrefs = sidebarNavigation?.state?.collectAsStateWithLifecycle()?.value?.prefs ?: sidebarPrefs,
+                onOverview = onOverview, overviewCount = overviewCount, overviewDot = overviewDot)
             JToastHost(toast, Modifier.align(Alignment.TopCenter))
         }
     }

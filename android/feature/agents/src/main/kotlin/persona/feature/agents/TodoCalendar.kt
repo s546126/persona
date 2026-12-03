@@ -152,16 +152,27 @@ import kotlin.math.abs
 // counted under the calendar, a tap from the list. A to-do is moved to another day or moment by dragging it, or by
 // TalkBack's "Change Due Date…" (#2045). iOS TodoCalendarView / TodoCalendarGrids (no drag yet), web TodoCalendar.
 
-/** The to-dos page's two views: the list, or the calendar of those with a due date. */
-internal enum class TodosView { List, Calendar }
+/** The to-dos page's three views: list, calendar, or board. */
+internal enum class TodosView { List, Calendar, Board }
 
 /** The view, the calendar's span and "Show done" this device keeps for the to-dos page (iOS `todos.calendar.*`). */
 internal class TodoCalendarPrefs(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("todos_calendar", Context.MODE_PRIVATE)
 
     var view: TodosView
-        get() = if (prefs.getString("view", null) == "calendar") TodosView.Calendar else TodosView.List
-        set(value) = prefs.edit().putString("view", if (value == TodosView.Calendar) "calendar" else "list").apply()
+        get() = when (prefs.getString("view", null)) {
+            "calendar" -> TodosView.Calendar
+            "board" -> TodosView.Board
+            else -> TodosView.List
+        }
+        set(value) = prefs.edit().putString(
+            "view",
+            when (value) {
+                TodosView.List -> "list"
+                TodosView.Calendar -> "calendar"
+                TodosView.Board -> "board"
+            },
+        ).apply()
 
     /** Day, Week or Month (#4200); the month, as the calendar first was, until another is picked. */
     var mode: CalendarMode
@@ -191,7 +202,11 @@ internal fun TodosViewBar(
 ) {
     val views = @Composable {
         JSegmented(
-            listOf(JSegment(stringResource(R.string.agents_todos_view_list)), JSegment(stringResource(R.string.agents_todos_view_calendar))),
+            listOf(
+                JSegment(stringResource(R.string.agents_todos_view_list)),
+                JSegment(stringResource(R.string.agents_todos_view_calendar)),
+                JSegment(stringResource(R.string.agents_todos_view_board)),
+            ),
             selected = view.ordinal,
             onSelect = { onView(TodosView.entries[it]) },
             modifier = Modifier.testTag("todos-view"),
@@ -202,6 +217,12 @@ internal fun TodosViewBar(
             views()
             Spacer(Modifier.weight(1f))
             listControls?.invoke()
+        }
+        return
+    }
+    if (view == TodosView.Board) {
+        Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            views()
         }
         return
     }

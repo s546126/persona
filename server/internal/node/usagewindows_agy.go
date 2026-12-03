@@ -56,8 +56,10 @@ type agyUsageLauncher struct {
 	path string
 }
 
+// isAgyWrapperLauncher: a per-account agy wrapper the usage poller asks through `<launcher> acp`. A remote-agent
+// launcher is none: `agy acp` takes no --remote-agent, and the built-in remote row is no command of its own.
 func isAgyWrapperLauncher(l proto.Launcher) bool {
-	return l.Agent == agyAgent && l.Name != "" && l.Name != agyAgent && (l.Source == "path" || l.Source == "zshrc")
+	return l.Agent == agyAgent && l.Name != "" && l.Name != agyAgent && !l.RemoteAgent && (l.Source == "path" || l.Source == "zshrc")
 }
 
 // agyUsageLaunchers uses the existing launcher discovery. A cached list without wrappers needs no background shell scan.
@@ -142,6 +144,9 @@ func isAgyUsageProvider(provider string) bool {
 // replaceSingleAgyRuntimeUsage preserves replacement for a legacy companion with one account. Once a runtime has
 // reported multiple accounts, a locally inferred identity cannot safely replace any of them.
 func replaceSingleAgyRuntimeUsage(accounts map[string]proto.UsageNodeAccount, base string, sampledAt time.Time) bool {
+	if legacy, ok := accounts[base]; ok && isAgyUsageProvider(legacy.Provider) && sampledAt.Before(legacy.SampledAt) {
+		return false
+	}
 	var previous string
 	for source, account := range accounts {
 		if strings.HasPrefix(source, base+":") && isAgyUsageProvider(account.Provider) {
@@ -153,6 +158,59 @@ func replaceSingleAgyRuntimeUsage(accounts map[string]proto.UsageNodeAccount, ba
 	}
 	delete(accounts, previous)
 	return true
+}
+
+// replaceBuiltinAgyRuntimeUsage ensures the single-slot built-in "runtime:agy" source evicts any older
+// "runtime:agy" / "runtime:agy:*" Antigravity entries when switching accounts or refreshing a verified account.
+// It rejects out-of-order reports older than an existing "runtime:agy" Antigravity reading and never touches
+// other runtimes ("runtime:agydesktop*", "runtime:antigravity-desktop*", "agy-launcher:*", custom runtimes) or
+// non-Antigravity providers.
+func replaceBuiltinAgyRuntimeUsage(accounts map[string]proto.UsageNodeAccount, targetSource string, sampledAt time.Time) bool {
+	const base = "runtime:" + agyRuntimeID
+	const prefix = base + ":"
+	var stale []string
+	for source, account := range accounts {
+		if (source != base && !strings.HasPrefix(source, prefix)) || !isAgyUsageProvider(account.Provider) {
+			continue
+		}
+		if sampledAt.Before(account.SampledAt) {
+			return false
+		}
+		if source != targetSource {
+			stale = append(stale, source)
+		}
+	}
+	for _, source := range stale {
+		delete(accounts, source)
+	}
+	return true
+}
+
+// hasBuiltinAgyNamedOrKeyedEntry reports whether accounts already holds an identified built-in "runtime:agy"
+// Antigravity entry (either a keyed "runtime:agy:<key>" slot or a non-placeholder named "runtime:agy" entry).
+func hasBuiltinAgyNamedOrKeyedEntry(accounts map[string]proto.UsageNodeAccount) bool {
+	const base = "runtime:" + agyRuntimeID
+	const prefix = base + ":"
+	for k, existing := range accounts {
+		if !isAgyUsageProvider(existing.Provider) {
+			continue
+		}
+		if strings.HasPrefix(k, prefix) {
+			return true
+		}
+		if k == base && !strings.EqualFold(strings.TrimSpace(existing.Name), "Antigravity") {
+			return true
+		}
+	}
+	return false
+}
+
+func invalidateAgyIdentityCache() {
+	agyIdentityCache.mu.Lock()
+	agyIdentityCache.checked = false
+	agyIdentityCache.at = time.Time{}
+	agyIdentityCache.value = agyUserIdentity{}
+	agyIdentityCache.mu.Unlock()
 }
 
 // dedupeAgyUsage keeps the newest sample per account, using an unambiguous email when a key is missing.
@@ -498,8 +556,8 @@ var agyIdentityCache struct {
 	value   agyUserIdentity
 }
 
-// enrichLegacyAgyUsage fills a legacy companion's missing account key from its email or local user status.
-// It returns true when local user status supplied the key for a generic sample.
+// enrichLegacyAgyUsage fills a legacy companion's missing account identity from its email or local user status.
+// It returns true when local user status supplied the key or display name for a generic sample.
 func enrichLegacyAgyUsage(a *proto.UsageAccount, accountKey *string, now time.Time) bool {
 	if !isAgyUsageProvider(a.Provider) || *accountKey != "" {
 		return false
@@ -522,7 +580,7 @@ func enrichLegacyAgyUsage(a *proto.UsageAccount, accountKey *string, now time.Ti
 		a.Plan = id.plan
 	}
 	*accountKey = id.accountKey
-	return id.accountKey != ""
+	return id.accountKey != "" || id.name != ""
 }
 
 func cachedAgyUserStatus(now time.Time) (agyUserIdentity, bool) {

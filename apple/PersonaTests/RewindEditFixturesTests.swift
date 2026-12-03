@@ -529,7 +529,8 @@ struct RewindEditFixturesTests {
             }
             """#.utf8)
         }
-        hub.on("GET", "/api/v1/sessions/hub/conv-1/items/u2_v1#0/full", json: #"""
+        // The item id as `APIClient.fullItem` puts it in the path, percent-encoded (#21178): `#` would start a fragment.
+        hub.on("GET", "/api/v1/sessions/hub/conv-1/items/u2_v1%230/full", json: #"""
         {
           "id": "u2_v1#0",
           "seq": 3,

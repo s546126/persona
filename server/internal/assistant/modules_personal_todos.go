@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
@@ -18,8 +19,12 @@ import (
 type personalTodoPort struct{ s *Service }
 
 type personalTodoStore interface {
-	CreatePersonalTodo(ctx context.Context, row db.TodoRow) error
-	PersonalTodoCaptures(ctx context.Context, ids []string) (map[string]bool, error)
+	CreatePersonalTodo(ctx context.Context, row db.TodoRow, edit db.PersonalTodoFieldsEdit) error
+	PersonalTodoDetails(ctx context.Context, ids []string) (map[string]db.PersonalTodoFields, error)
+	PersonalTodoTaskIDs(ctx context.Context, ids []string) (map[string][]string, error)
+	PersonalTodoHandoffReceipt(ctx context.Context, id, op string) (*db.PersonalTodoHandoff, error)
+	ReservePersonalTodoHandoff(ctx context.Context, id, op string, to db.PersonalTodoHandoff) (*db.PersonalTodoHandoff, error)
+	RecordPersonalTodoHandoff(ctx context.Context, id, op string, at time.Time, limit int) (bool, error)
 	Transaction(context.Context, func(pgx.Tx) error) error
 }
 
@@ -44,10 +49,25 @@ func (p personalTodoPort) List(ctx context.Context) ([]modapi.PersonalTodo, erro
 		rows = append(rows, copyTodoLocked(t))
 	}
 	b.mu.RUnlock()
-	return p.project(ctx, rows)
+	items, err := p.project(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	err = p.addLinkedTasks(ctx, items)
+	return items, err
 }
 
 func (p personalTodoPort) Get(ctx context.Context, id modapi.PersonalTodoID) (modapi.PersonalTodo, error) {
+	item, err := p.getItem(ctx, id)
+	if err != nil {
+		return modapi.PersonalTodo{}, err
+	}
+	items := []modapi.PersonalTodo{item}
+	err = p.addLinkedTasks(ctx, items)
+	return items[0], err
+}
+
+func (p personalTodoPort) getItem(ctx context.Context, id modapi.PersonalTodoID) (modapi.PersonalTodo, error) {
 	if err := p.load(ctx); err != nil {
 		return modapi.PersonalTodo{}, err
 	}
@@ -68,10 +88,10 @@ func (p personalTodoPort) project(ctx context.Context, rows []Todo) ([]modapi.Pe
 		ids[i] = t.ID
 	}
 	st := p.s.store()
-	var captures map[string]bool
+	var details map[string]db.PersonalTodoFields
 	if store, ok := st.(personalTodoStore); ok {
 		var err error
-		captures, err = store.PersonalTodoCaptures(ctx, ids)
+		details, err = store.PersonalTodoDetails(ctx, ids)
 		if err != nil {
 			return nil, err
 		}
@@ -96,13 +116,68 @@ func (p personalTodoPort) project(ctx context.Context, rows []Todo) ([]modapi.Pe
 			// The brief book also holds history that has no agent or plan on the to-do row.
 			_, task = p.s.briefOfTodo(t.ID)
 		}
-		personal := captures[t.ID] || itemType == db.ItemTypePersonal || t.DueAt != nil ||
+		fields, captured := details[t.ID]
+		personal := captured || itemType == db.ItemTypePersonal || t.DueAt != nil ||
 			t.DueDate != "" || t.RemindAt != nil || t.Priority != ""
 		if !task || personal {
-			out = append(out, personalTodoItem(t, task))
+			item := personalTodoItem(t, task)
+			if captured {
+				item.Section = fields.Section
+				if err := json.Unmarshal(fields.Checklist, &item.Checklist); err != nil {
+					return nil, err
+				}
+				if err := json.Unmarshal(fields.Handoffs, &item.Handoffs); err != nil {
+					return nil, err
+				}
+			}
+			out = append(out, item)
 		}
 	}
 	return out, nil
+}
+
+// addLinkedTasks projects just the linked tasks in one pass through the Core Task read model.
+func (p personalTodoPort) addLinkedTasks(ctx context.Context, items []modapi.PersonalTodo) error {
+	store, ok := p.s.store().(personalTodoStore)
+	if !ok || len(items) == 0 {
+		return nil
+	}
+	ids := make([]string, len(items))
+	for i, item := range items {
+		ids[i] = string(item.ID)
+	}
+	links, err := store.PersonalTodoTaskIDs(ctx, ids)
+	if err != nil || len(links) == 0 {
+		return err
+	}
+	taskIDs := make(map[string]bool)
+	for _, linked := range links {
+		for _, id := range linked {
+			taskIDs[id] = true
+		}
+	}
+	cfg, _ := p.s.settingsLastGood(ctx)
+	rows, err := p.s.collectTodoReadRows(ctx, false, false, taskIDs, zoneOf(cfg.Timezone))
+	if err != nil {
+		return err
+	}
+	tasks := p.s.projectTodoReads(ctx, rows, p.s.todoViewNow(), nil, cfg, false, false)
+	if tasks.err != nil {
+		return tasks.err
+	}
+	byID := make(map[string]modapi.PersonalTodoLinkedTask, len(tasks.tasks))
+	for _, row := range tasks.tasks {
+		task := row.summary
+		byID[string(task.ID)] = modapi.PersonalTodoLinkedTask{ID: task.ID, Title: task.Title, Phase: task.Phase}
+	}
+	for i, id := range ids {
+		for _, linked := range links[id] {
+			if task, ok := byID[linked]; ok {
+				items[i].LinkedTasks = append(items[i].LinkedTasks, task)
+			}
+		}
+	}
+	return nil
 }
 
 func (p personalTodoPort) projectOne(ctx context.Context, t Todo) (modapi.PersonalTodo, error) {
@@ -143,6 +218,36 @@ func personalTodoPlan(plan modapi.PersonalTodoPlan, e *db.TodoEdit) error {
 	return nil
 }
 
+func personalTodoDetailsEdit(plan modapi.PersonalTodoPlan) (db.PersonalTodoFieldsEdit, error) {
+	var edit db.PersonalTodoFieldsEdit
+	if plan.Section != nil {
+		section := strings.TrimSpace(*plan.Section)
+		if utf8.RuneCountInString(section) > 64 || strings.ContainsRune(section, 0) {
+			return edit, modapi.ErrPersonalTodoInvalid
+		}
+		edit.Section = &section
+	}
+	if plan.Checklist == nil {
+		return edit, nil
+	}
+	if len(plan.Checklist) > 50 {
+		return edit, modapi.ErrPersonalTodoInvalid
+	}
+	steps := make([]modapi.PersonalTodoStep, 0, len(plan.Checklist))
+	ids := make(map[string]bool, len(plan.Checklist))
+	for _, step := range plan.Checklist {
+		id, title := strings.TrimSpace(string(step.ID)), strings.TrimSpace(step.Title)
+		if id == "" || title == "" || ids[id] || strings.ContainsRune(id, 0) || strings.ContainsRune(title, 0) {
+			return edit, modapi.ErrPersonalTodoInvalid
+		}
+		ids[id] = true
+		steps = append(steps, modapi.PersonalTodoStep{ID: modapi.PersonalTodoStepID(id), Title: title, Done: step.Done})
+	}
+	raw, err := json.Marshal(steps)
+	edit.Checklist = raw
+	return edit, err
+}
+
 func (p personalTodoPort) Create(ctx context.Context, title, notes string, plan modapi.PersonalTodoPlan) (modapi.PersonalTodo, error) {
 	title = strings.TrimSpace(title)
 	if title == "" {
@@ -150,6 +255,10 @@ func (p personalTodoPort) Create(ctx context.Context, title, notes string, plan 
 	}
 	var edit db.TodoEdit
 	if err := personalTodoPlan(plan, &edit); err != nil {
+		return modapi.PersonalTodo{}, err
+	}
+	fields, err := personalTodoDetailsEdit(plan)
+	if err != nil {
 		return modapi.PersonalTodo{}, err
 	}
 	if err := p.load(ctx); err != nil {
@@ -161,7 +270,7 @@ func (p personalTodoPort) Create(ctx context.Context, title, notes string, plan 
 	}
 	row := newPlannedTodo(title, notes, edit)
 	p.s.setCreatedDirection(ctx, &row)
-	if err := store.CreatePersonalTodo(ctx, row); err != nil {
+	if err := store.CreatePersonalTodo(ctx, row, fields); err != nil {
 		return modapi.PersonalTodo{}, err
 	}
 	p.s.todos.mu.Lock()
@@ -169,7 +278,7 @@ func (p personalTodoPort) Create(ctx context.Context, title, notes string, plan 
 	p.s.todos.mu.Unlock()
 	p.s.categoryAfterTodoWrite(ctx, t.ID)
 	p.s.todosChanged(ctx)
-	return personalTodoItem(t, false), nil
+	return p.Get(ctx, modapi.PersonalTodoID(t.ID))
 }
 
 func (p personalTodoPort) Edit(ctx context.Context, id modapi.PersonalTodoID, in modapi.PersonalTodoEdit) (modapi.PersonalTodo, error) {
@@ -190,23 +299,34 @@ func (p personalTodoPort) Edit(ctx context.Context, id modapi.PersonalTodoID, in
 	if err := personalTodoPlan(in.PersonalTodoPlan, &edit); err != nil {
 		return modapi.PersonalTodo{}, err
 	}
+	fields, err := personalTodoDetailsEdit(in.PersonalTodoPlan)
+	if err != nil {
+		return modapi.PersonalTodo{}, err
+	}
+	hasDetails := fields.Section != nil || fields.Checklist != nil
 	if err := p.load(ctx); err != nil {
 		return modapi.PersonalTodo{}, err
 	}
-	scheduleOnly := false
 	check := func(t Todo) error {
 		item, err := p.projectOne(ctx, t)
 		if err != nil {
 			return err
 		}
-		scheduleOnly = item.ScheduleOnly
-		if scheduleOnly && (edit.Title != nil || edit.Notes != nil || edit.Done != nil) {
+		if item.ScheduleOnly && (edit.Title != nil || edit.Notes != nil || edit.Done != nil || hasDetails) {
 			return modapi.ErrPersonalTodoConflict
 		}
 		return nil
 	}
-	t, err := p.s.editTodoChecked(ctx, string(id), edit, false, nil, check)
-	return personalTodoItem(t, scheduleOnly), personalTodoError(err)
+	if hasDetails {
+		if _, ok := p.s.store().(personalTodoStore); !ok {
+			return modapi.PersonalTodo{}, modapi.ErrPersonalTodoUnavailable
+		}
+		edit.PersonalFields = &fields
+	}
+	if _, err := p.s.editTodoChecked(ctx, string(id), edit, false, nil, check); err != nil {
+		return modapi.PersonalTodo{}, personalTodoError(err)
+	}
+	return p.Get(ctx, id)
 }
 
 func (p personalTodoPort) Delete(ctx context.Context, id modapi.PersonalTodoID) error {
@@ -239,21 +359,23 @@ func (p personalTodoPort) ClearSomeday(ctx context.Context, id modapi.PersonalTo
 }
 
 func (p personalTodoPort) setSomeday(ctx context.Context, id modapi.PersonalTodoID, until *time.Time) (modapi.PersonalTodo, error) {
-	item, err := p.Get(ctx, id)
-	if err != nil {
+	if _, err := p.getItem(ctx, id); err != nil {
 		return modapi.PersonalTodo{}, err
 	}
-	t, err := p.s.setTodoSomeday(ctx, string(id), until)
-	return personalTodoItem(t, item.ScheduleOnly), personalTodoError(err)
+	if _, err := p.s.setTodoSomeday(ctx, string(id), until); err != nil {
+		return modapi.PersonalTodo{}, personalTodoError(err)
+	}
+	return p.Get(ctx, id)
 }
 
 func (p personalTodoPort) Restore(ctx context.Context, id modapi.PersonalTodoID) (modapi.PersonalTodo, error) {
-	item, err := p.Get(ctx, id)
-	if err != nil {
+	if _, err := p.getItem(ctx, id); err != nil {
 		return modapi.PersonalTodo{}, err
 	}
-	t, err := p.s.restoreTodo(ctx, string(id))
-	return personalTodoItem(t, item.ScheduleOnly), personalTodoError(err)
+	if _, err := p.s.restoreTodo(ctx, string(id)); err != nil {
+		return modapi.PersonalTodo{}, personalTodoError(err)
+	}
+	return p.Get(ctx, id)
 }
 
 func (p personalTodoPort) ImportReminders(ctx context.Context, items []modapi.ImportedReminder) (modapi.ReminderImportResult, error) {

@@ -38,9 +38,9 @@ func (n *Node) adoptSpare(cwd, launcher string, options ...modelExecution) *assi
 		n.toolSearchStale(p) || n.categoriesStaleSpareLocked(p) { // its endpoint refused tool search (#10365) or its directory's categories changed (#13246)
 		return nil
 	}
-	// A Claude spare was generated with the ordinary built-in list. It cannot become an Inbox process without
-	// reintroducing SendMessage outside the MCP origin policy; let the Inbox start cold with its restricted list.
-	if (p.agent == "claude" && executionOption(options).Origin == originInbox) || p.agent == traexAgent {
+	// A warm spare was started with the ordinary built-in list and shared auto-memory. Inbox must start cold with its
+	// restricted tools and without shared auto-memory (#21454).
+	if executionOption(options).Origin == originInbox || p.agent == traexAgent {
 		return nil
 	}
 	// A Claude start names the profile it resolved (assistantProfileSelection), Persona's own included; a spare warmed in

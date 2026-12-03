@@ -561,6 +561,7 @@ struct ShellDestinations: ViewModifier {
         case .knowledge: KnowledgeView()
         #if os(iOS)
         case .starred: StarredMessagesPage()
+        case .notifications: AssistantNotificationsPage()
         #endif
         case .recordings:
             #if os(iOS) || os(visionOS)

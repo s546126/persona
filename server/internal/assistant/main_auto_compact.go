@@ -311,6 +311,10 @@ func sessionSampleTime(row proto.Session, now time.Time) time.Time {
 
 func (b *mainAutoCompactBook) observeLocked(st *mainAutoCompactState, row proto.Session, now time.Time) {
 	sampleAt := sessionSampleTime(row, now)
+	tokenSampleAt := row.ContextSampleTime()
+	if tokenSampleAt.IsZero() {
+		tokenSampleAt = sampleAt
+	}
 	if !st.baselineKnown && !st.observed {
 		// Initialize output-token baseline on first observation so a hub restart mid-session
 		// does not treat historical cumulative output tokens as fresh post-compaction growth.
@@ -362,11 +366,11 @@ func (b *mainAutoCompactBook) observeLocked(st *mainAutoCompactState, row proto.
 		} else if tokens > st.peakTokens {
 			st.peakTokens = tokens
 		}
-		if tokens != st.lastTokens || !st.tokensValidSinceBaseline {
+		if tokens != st.lastTokens || !st.tokensValidSinceBaseline || tokenSampleAt.After(st.lastTokenChangeAt) && !row.ContextSampleTime().IsZero() {
 			st.lastTokens = tokens
 			st.tokensValidSinceBaseline = true
 			st.lastTokenChangeRev = row.Rev
-			st.lastTokenChangeAt = sampleAt
+			st.lastTokenChangeAt = tokenSampleAt
 			st.lastTokenChangeSeq = 0
 		}
 	}
@@ -449,6 +453,10 @@ func (st *mainAutoCompactState) tokenChangedAfterBoundaryLocked(compactSeq int64
 
 func (b *mainAutoCompactBook) resetCompactionBaselineLocked(st *mainAutoCompactState, row proto.Session, now time.Time, setCooldown bool) {
 	sampleAt := sessionSampleTime(row, now)
+	tokenSampleAt := row.ContextSampleTime()
+	if tokenSampleAt.IsZero() {
+		tokenSampleAt = sampleAt
+	}
 	tokens := int(row.ContextTokens)
 	if !plausibleMainContext(tokens, effectiveMainContextWindow(st, row)) {
 		tokens = 0
@@ -461,7 +469,7 @@ func (b *mainAutoCompactBook) resetCompactionBaselineLocked(st *mainAutoCompactS
 	st.tokensValidSinceBaseline = tokens > 0
 	if tokens > 0 {
 		st.lastTokenChangeRev = row.Rev
-		st.lastTokenChangeAt = sampleAt
+		st.lastTokenChangeAt = tokenSampleAt
 		st.lastTokenChangeSeq = st.lastProbedSeq
 	} else {
 		st.lastTokenChangeRev = 0
@@ -517,7 +525,12 @@ func (s *Service) mainAutoCompactTurnSettled(ctx context.Context, machine, sid s
 	}
 
 	reason, needProbe, tokensStale := evaluateMainCompactLoad(cfg, st, sess)
+	threshold := mainAutoCompactTokenThreshold(cfg, effectiveMainContextWindow(st, sess))
+	deltaOutput := max(int(sess.OutputTokensValue())-st.baselineOutputTokens, 0)
 	b.mu.Unlock()
+	if reason == "" && !needProbe && !tokensStale && sess.ContextTokens > 0 && int(sess.ContextTokens) < threshold {
+		s.logf("assistant main %s: automatic idle compaction skipped (context %d/%d tokens below threshold %d; incremental output %d tokens; output fallback suppressed)", short(sid), sess.ContextTokens, sess.ContextWindow, threshold, deltaOutput)
+	}
 
 	if reason == "" && needProbe {
 		pageItems, probeErr := s.probeMainAutoCompactItems(ctx, machine, sid)
@@ -635,6 +648,14 @@ func (s *Service) mainAutoCompactTurnSettled(ctx context.Context, machine, sid s
 		b.mu.Unlock()
 		return
 	}
+	if needProbe {
+		currentReason, _, currentStale := evaluateMainCompactLoad(cfg, st, sess)
+		if currentReason == "" && !currentStale && sess.ContextTokens > 0 &&
+			plausibleMainContext(int(sess.ContextTokens), effectiveMainContextWindow(st, sess)) {
+			b.mu.Unlock()
+			return
+		}
+	}
 	st.inFlight = true
 	st.startedAt = now
 	st.pendingDelayedCheck = false
@@ -645,7 +666,7 @@ func (s *Service) mainAutoCompactTurnSettled(ctx context.Context, machine, sid s
 	b.mu.Unlock()
 
 	cctx, cancel := context.WithTimeout(ctx, b.callTimeoutPeriod())
-	err := s.call(cctx, machine, DeviceAssistantCompact, map[string]any{"session_id": sid}, nil)
+	err := s.call(cctx, machine, DeviceAssistantCompact, map[string]any{"session_id": sid, "compact_origin": "auto"}, nil)
 	cancel()
 
 	b.mu.Lock()
@@ -832,7 +853,10 @@ func evaluateMainCompactLoad(cfg Settings, st *mainAutoCompactState, sess proto.
 	window := effectiveMainContextWindow(st, sess)
 	tokens := int(sess.ContextTokens)
 	plausible := tokens > 0 && plausibleMainContext(tokens, window)
-	if plausible {
+	sampleAt := sess.ContextSampleTime()
+	tokensStale = plausible && !sampleAt.IsZero() &&
+		(sampleAt.Before(st.lastInputAt) || sampleAt.Before(st.seenCompactionAt))
+	if plausible && !tokensStale {
 		if threshold := mainAutoCompactTokenThreshold(cfg, window); threshold > 0 && tokens >= threshold {
 			return fmt.Sprintf("context %d/%d tokens (threshold %d)", tokens, window, threshold), false, false
 		}
@@ -840,7 +864,8 @@ func evaluateMainCompactLoad(cfg Settings, st *mainAutoCompactState, sess proto.
 	tokensUnavailable := !plausible
 	// Session.Rev is an opaque revision marker (file byte size on native Claude/Codex, timestamp on Codex app-server,
 	// step counter on some runtimes): use it only for change detection, never as a step count or Item.Seq floor.
-	tokensStale = plausible && st.tokensValidSinceBaseline && sess.Rev != st.lastTokenChangeRev
+	// A revision can advance for tool output, status, or repeated equal-sized requests.
+	// Only explicit request sampling evidence older than accepted input or a compaction proves staleness.
 	if !tokensUnavailable && !tokensStale {
 		return "", false, false
 	}

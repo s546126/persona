@@ -10,8 +10,12 @@ import persona.spacepro.REMOTE_SCREEN_WINDOW_ID
 import persona.spacepro.VOICE_ORB_WINDOW_ID
 
 /**
- * Safe, read-only and UI-navigation hooks bridging Persona with PICO OS 6 App Functions,
- * system QR controls, spatial multi-window routing, and `pico-cli` automation.
+ * Navigation hooks bridging Persona with PICO OS 6 system intents,
+ * system QR controls and spatial multi-window routing. [declaredFunctions] is the public entry contract: each id has
+ * an intent action on `LaunchActivity` (adb `am start`) and an Android App Function on
+ * [BasePersonaAppFunctionService] (identifier `<entry point>#<methodName>`, routed by [AppFunctionDispatcher]).
+ * Only callers holding `EXECUTE_APP_FUNCTIONS` (system assistants), adb and Persona itself can run the App Functions;
+ * no PICO assistant that calls them is documented yet.
  */
 object PicoOsHooks {
     const val ACTION_OPEN_ASSISTANT = "persona.spacepro.ACTION_OPEN_ASSISTANT"
@@ -31,9 +35,15 @@ object PicoOsHooks {
         val id: String,
         val action: String,
         val safetyTier: String,
+        /** Method on [BasePersonaAppFunctionService]; the App Function identifier is `<entry point>#<methodName>`. */
+        val methodName: String = AppFunctionDispatcher.methodNames.getValue(id),
     )
 
-    /** Declared non-destructive App Functions exposed by Persona Space Pro. */
+    /**
+     * Declared App Functions exposed by Persona Space Pro. All only open a screen, except `persona.enter_demo`, which
+     * replaces the workspace (disconnecting the hub and dropping the unsent draft and photos) and is refused while
+     * connected to a hub.
+     */
     val declaredFunctions: List<AppFunctionSpec> = listOf(
         AppFunctionSpec("persona.open_assistant", ACTION_OPEN_ASSISTANT, "navigation"),
         AppFunctionSpec("persona.open_agents", ACTION_OPEN_AGENTS, "navigation"),
@@ -69,21 +79,19 @@ object PicoOsHooks {
                 else -> ResolvedIntentCommand.OpenAssistant
             }
         }
-        return when (intent.action) {
-            ACTION_OPEN_ASSISTANT -> ResolvedIntentCommand.OpenAssistant
-            ACTION_OPEN_AGENTS -> ResolvedIntentCommand.OpenAgents
-            ACTION_REVIEW_NEEDS_YOU -> ResolvedIntentCommand.ReviewNeedsYou
-            ACTION_OPEN_AGENT_WINDOW -> ResolvedIntentCommand.OpenAgentWindow(
-                machineId = intent.getStringExtra(EXTRA_MACHINE_ID),
-                sessionId = intent.getStringExtra(EXTRA_SESSION_ID),
-            )
-            ACTION_OPEN_REMOTE_SCREEN -> ResolvedIntentCommand.OpenRemoteScreen(
-                machineId = intent.getStringExtra(EXTRA_MACHINE_ID),
-            )
-            ACTION_START_QR_PAIRING -> ResolvedIntentCommand.StartQrPairing
-            ACTION_ENTER_DEMO -> ResolvedIntentCommand.EnterDemo
-            else -> null
-        }
+        return commandForAction(intent.action, intent.getStringExtra(EXTRA_MACHINE_ID), intent.getStringExtra(EXTRA_SESSION_ID))
+    }
+
+    /** The command an intent [action] with its [EXTRA_MACHINE_ID] / [EXTRA_SESSION_ID] extras asks for; null when unknown. */
+    fun commandForAction(action: String?, machineId: String?, sessionId: String?): ResolvedIntentCommand? = when (action) {
+        ACTION_OPEN_ASSISTANT -> ResolvedIntentCommand.OpenAssistant
+        ACTION_OPEN_AGENTS -> ResolvedIntentCommand.OpenAgents
+        ACTION_REVIEW_NEEDS_YOU -> ResolvedIntentCommand.ReviewNeedsYou
+        ACTION_OPEN_AGENT_WINDOW -> ResolvedIntentCommand.OpenAgentWindow(machineId = machineId, sessionId = sessionId)
+        ACTION_OPEN_REMOTE_SCREEN -> ResolvedIntentCommand.OpenRemoteScreen(machineId = machineId)
+        ACTION_START_QR_PAIRING -> ResolvedIntentCommand.StartQrPairing
+        ACTION_ENTER_DEMO -> ResolvedIntentCommand.EnterDemo
+        else -> null
     }
 
     fun openDetachedAgentWindow(context: Context, machineId: String, sessionId: String) {

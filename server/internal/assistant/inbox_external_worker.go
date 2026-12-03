@@ -110,6 +110,16 @@ func (s *Service) routeReadyExternalInbox(ctx context.Context, store externalInb
 			continue
 		}
 		ready.selection = selection
+		if len(selection.watches) > 0 {
+			if err := s.deliverExternalWatches(ctx, store, now, ev, selection.watches); err != nil {
+				failures = append(failures, err, store.SaveExternalInboxProgress(ctx, ev.Key, now.Add(externalInboxRetry), ev.Plan, false))
+				continue
+			}
+		}
+		if ev.WatchOnly {
+			failures = append(failures, store.SaveExternalInboxProgress(ctx, ev.Key, now, nil, true))
+			continue
+		}
 		if ev.Plan != nil {
 			ready.plan = *ev.Plan
 			failures = append(failures, s.deliverExternalPlan(ctx, store, now, ready))
@@ -162,8 +172,11 @@ func (s *Service) externalSelection(ctx context.Context, store externalInboxStor
 	if err != nil {
 		return externalSelection{}, err
 	}
-	if len(config.Bindings) == 0 && len(config.Policies) == 0 {
+	if len(config.Bindings) == 0 && len(config.Policies) == 0 && len(config.Watches) == 0 {
 		return externalSelection{}, nil
+	}
+	if work.WatchOnly {
+		return selectExternalCandidates(work, config, nil)
 	}
 	briefs, err := s.externalTargetBriefs(ctx, config)
 	if err != nil {

@@ -22,6 +22,7 @@ func legacyRuntimeItemsPipeline(n *Node, sessionID string, raw json.RawMessage, 
 	allowBind := p.BeforeSeq == 0 && p.ThroughSeq == 0
 	out = n.toolViews.attachRaw(sessionID, out, "items", allowBind)
 	out = n.ttft.annotateRaw(sessionID, out, "items", allowBind)
+	out = markTextLangRaw(out, "items") // the reply's language, as each batch to the hub carries it (text_lang.go)
 	if !p.FoldWork || p.AfterSeq != nil || p.ThroughSeq > 0 {
 		return out
 	}

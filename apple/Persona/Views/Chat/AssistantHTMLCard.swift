@@ -48,36 +48,49 @@ nonisolated enum AssistantViewLink {
 
     /// Inspect the original spelling before URL normalizes malformed percent escapes or control characters.
     static func allowed(_ raw: String) -> Bool {
+        if let components = validatedComponents(raw), components.scheme?.lowercased() == "https" {
+            return components.url?.host()?.isEmpty == false
+        }
+        return parseInternal(raw) != nil
+    }
+
+    /// Parses an internal `persona://` (or legacy-scheme) target once with full structural validation.
+    static func parseInternal(_ raw: String, caseSensitiveHost: Bool = false) -> (host: String, parts: [String])? {
+        guard !raw.contains("?"), !raw.contains("#"),
+              let components = validatedComponents(raw),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "persona" || scheme == LegacyNames.urlScheme,
+              let rawHost = components.host,
+              components.port == nil, components.query == nil, components.fragment == nil else { return nil }
+        let host = caseSensitiveHost ? rawHost : rawHost.lowercased()
+        guard places.contains(host) else { return nil }
+        let path = components.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false)
+        guard path.first == "" else { return nil }
+        let parts = path.dropFirst().compactMap { String($0).removingPercentEncoding }
+        guard parts.count == path.count - 1,
+              parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("\\") }) else { return nil }
+        if host == "file" {
+            // The hub's wire format is machine plus one percent-encoded absolute path, not many URL segments.
+            return parts.count == 2 && !parts[0].contains("/") && parts[1].hasPrefix("/") ? (host, parts) : nil
+        }
+        guard parts.allSatisfy({ !$0.contains("/") }) else { return nil }
+        switch host {
+        case "session" where parts.count == 2,
+             "task" where parts.count == 1,
+             "kb" where !parts.isEmpty:
+            return (host, parts)
+        default:
+            return nil
+        }
+    }
+
+    private static func validatedComponents(_ raw: String) -> URLComponents? {
         guard raw.count <= HTMLCardRequest.maxURL, !raw.contains("\\"), validEscapes(raw),
               let decoded = raw.removingPercentEncoding,
               !decoded.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
-              let components = URLComponents(string: raw), let url = components.url,
-              components.user == nil, components.password == nil else { return false }
-        switch components.scheme?.lowercased() {
-        case "https":
-            return url.host()?.isEmpty == false
-        case "persona", LegacyNames.urlScheme:
-            guard let host = components.host?.lowercased(), places.contains(host),
-                  components.port == nil, components.query == nil, components.fragment == nil else { return false }
-            let path = components.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false)
-            guard path.first == "" else { return false }
-            let parts = path.dropFirst().compactMap { String($0).removingPercentEncoding }
-            guard parts.count == path.count - 1,
-                  parts.allSatisfy({ !$0.isEmpty && !$0.contains("\\") }) else { return false }
-            if host == "file" {
-                // The hub's wire format is machine plus one percent-encoded absolute path, not many URL segments.
-                return parts.count == 2 && !parts[0].contains("/") && parts[1].hasPrefix("/")
-            }
-            guard parts.allSatisfy({ !$0.contains("/") }) else { return false }
-            switch host {
-            case "session": return parts.count == 2
-            case "task": return parts.count == 1
-            case "kb": return !parts.isEmpty && parts.allSatisfy { $0 != "." && $0 != ".." }
-            default: return false
-            }
-        default:
-            return false
-        }
+              let components = URLComponents(string: raw), components.url != nil,
+              components.user == nil, components.password == nil else { return nil }
+        return components
     }
 
     private static func validEscapes(_ text: String) -> Bool {

@@ -85,7 +85,7 @@ func (s *Service) askLaterStart(ctx context.Context, ix proto.Interaction) (stri
 	}
 	s.questions.m[ix.ID] = &question{ix: ix, later: true}
 	s.questions.mu.Unlock()
-	s.clearConversationReply(ctx, ix.MachineID, ix.SessionID)
+	s.noteFormalAsk(ctx, ix.MachineID, ix.SessionID)
 	s.publish(context.WithoutCancel(ctx))
 	s.logf("ask_user %s: asked without waiting (%s)", ix.ID, short(ix.SessionID))
 	return prompts.RenderQuestionAskedLater(prompts.QuestionAskedLater{ID: ix.ID,
@@ -223,7 +223,11 @@ func (s *Service) askLaterEnded(ctx context.Context, q *question, r proto.Resolu
 	// The owner's answer goes in though they are talking in the conversation (relayMsg.Owner); a card that closed or
 	// ran out is the system's to tell and waits for them as any late answer does (relay_presence.go).
 	answered := r.AnsweredBy == "" && !r.Cancel && !r.Dismiss && len(r.Answers) > 0
-	if err := s.relayToAsker(ctx, a, title, text, answered); err != nil {
+	msg := relayMsg{From: a.TodoID, FromTitle: title, Tool: askAnswerTool, Text: text, At: time.Now().UTC(), Owner: answered}
+	if answered {
+		msg.CardQuestion, msg.CardAnswer = askAnswerSummary(ix, r)
+	}
+	if err := s.relayToAskerMsg(ctx, a, msg); err != nil {
 		if time.Since(ix.ExpiresAt) < askLaterKeep {
 			return err
 		}

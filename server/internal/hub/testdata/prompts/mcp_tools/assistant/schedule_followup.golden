@@ -1,6 +1,6 @@
 {
   "name": "schedule_followup",
-  "description": "Wake yourself later with `prompt`; `new_conversation: true` uses its own chat. Wakes reset the message hop chain at most once per 10 minutes. `at` accepts RFC3339 or relative 30m/2h/1d. For repeats set `every` (5m-7d) once; never chain runs. Or use `cron` instead of at/every: 5 fields in the user's zone, at least 5m apart; @hourly/@daily/@weekly/@monthly/@yearly work. Day 0/7 is Sunday; restricted day fields match either. Inspect the reply's next runs. `until` cannot be a bare clock time.\n\nRuns inherit Main chat's launcher/model/effort; overrides require an own conversation, and permission mode stays the user's choice. `fresh_each_run: true` starts a new chat each run with its state note.\n\nFor approved recurring work advancing a supervised to-do, pass its explicit `todo_id`; do not guess from a title. Omission keeps an association; \"\" clears it; one-shots refuse it. From the second run, progress is new Agent answers or tool calls (not waits or repeats), criterion changes or progress reports; a long stall asks Change approach / Keep waiting, even with `push: asked`. Get owner consent before creating or changing recurring work.",
+  "description": "Wake yourself later with `prompt`; `new_conversation: true` uses its own chat. Wakes reset message hops \u003c=1/10m. `at`: RFC3339 or 30m/2h/1d. For repeats set `every` (5m-7d) once (never chain) or 5-field `cron` in user's zone (\u003e=5m; @hourly/@daily/@weekly/@monthly/@yearly; 0/7=Sun, day OR; check next runs). `until` cannot be a bare clock time.\n\nInherits Main launcher/model/effort; overrides need own chat; permission mode stays user's. `fresh_each_run: true` starts a new chat each run with state note.\n\nFor recurring work on a supervised to-do, pass `todo_id` (don't guess; omit keeps, \"\" clears; one-shots refuse). From run 2, progress is new Agent answers/tool calls (not waits/repeats), criterion changes or reports; long stalls ask Change approach / Keep waiting even with `push: asked`. Recurring paths (`every`, `cron`, promoting a one-off, or editing a repeating task) run directly only when owner explicitly asked this turn (`user_requested: true`, server-verified); inferred, unattended, or cross-turn calls show a phone confirmation card (75s wait, card stays pending). One-offs need no card.",
   "input_schema": {
     "type": "object",
     "required": [
@@ -13,32 +13,36 @@
       "fresh_each_run": {
         "type": "boolean"
       },
+      "user_requested": {
+        "type": "boolean",
+        "description": "true only when owner explicitly asked this turn; server-verified"
+      },
       "at": {
         "type": "string",
-        "description": "when; with every, the first run (default: one interval from now)"
+        "description": "when; with every, first run (default: one interval)"
       },
       "every": {
         "type": "string",
-        "description": "repeat this often, e.g. 30m"
+        "description": "repeat interval, e.g. 30m"
       },
       "cron": {
         "type": "string",
-        "description": "minute hour day-of-month month day-of-week, e.g. */30 9-18 * * 1-5"
+        "description": "5-field cron, e.g. */30 9-18 * * 1-5"
       },
       "prompt": {
         "type": "string",
-        "description": "what to do then, self-contained"
+        "description": "self-contained instructions"
       },
       "title": {
         "type": "string",
-        "description": "short label shown in the app"
+        "description": "short app label"
       },
       "new_conversation": {
         "type": "boolean"
       },
       "wake_on": {
         "type": "object",
-        "description": "one-off only: run as soon as someone else writes in the chat you wrote to; else at `at`",
+        "description": "one-off only: wake on reply in chat, else at `at`",
         "required": [
           "source",
           "chat"
@@ -63,7 +67,7 @@
             "items": {
               "type": "string"
             },
-            "description": "user ids or exact names; required in groups"
+            "description": "user ids/names; required in groups"
           }
         }
       },
@@ -73,7 +77,7 @@
           "every",
           "asked"
         ],
-        "description": "asked (default for new recurring tasks): only notify_user, watches/patrols (same chat skips push/channel; Main uses own); every (default for new one-shots): push every run (pass explicitly for briefings/reports). Omit keeps"
+        "description": "asked (default for new recurring tasks): notify_user only (watches); every (default for new one-shots): push every run (pass explicitly for briefings). Omit keeps"
       },
       "inbox": {
         "type": "string",
@@ -82,26 +86,26 @@
           "worthy",
           "every"
         ],
-        "description": "Inbox rows, independent of push, only when the user asked: off (default), worthy (the run's inbox_post when worth a look), every (a row after each run). Omit keeps"
+        "description": "Inbox rows if asked: off (default), worthy (inbox_post), every. Omit keeps"
       },
       "until": {
         "type": [
           "string",
           "null"
         ],
-        "description": "end time (RFC 3339 or 30m/2h/1d); after it the task turns off and records a skipped run. null clears, omit keeps; a one-off ignores it"
+        "description": "end time (RFC3339 or 30m/2h/1d); null clears, omit keeps; one-off ignores"
       },
       "tier": {
         "type": "string",
-        "description": "own chat's profile tier; replaces launcher/model/effort"
+        "description": "own chat profile tier; replaces launcher/model/effort"
       },
       "launcher": {
         "type": "string",
-        "description": "own chat's launcher; empty follows Main chat, omit keeps"
+        "description": "own launcher; empty=Main, omit keeps"
       },
       "model": {
         "type": "string",
-        "description": "model id for the launcher (without one, pins the current launcher); empty uses its default; omit keeps"
+        "description": "model id; empty=default, omit keeps"
       },
       "effort": {
         "type": "string",

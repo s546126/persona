@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1004,16 +1003,7 @@ func (s *Service) sendPreparedOutbound(ctx context.Context, chosen *assistantwir
 }
 
 func (s *Service) toolMessageSend(ctx context.Context, machine, session string, raw json.RawMessage) (string, error) {
-	var in struct {
-		Channel       string            `json:"channel"`
-		Target        string            `json:"target"`
-		Text          string            `json:"text"`
-		Mentions      []outboundMention `json:"mentions,omitempty"`
-		ReplyTo       string            `json:"reply_to,omitempty"`
-		ReplyInThread bool              `json:"reply_in_thread,omitempty"`
-		SourceAccount string            `json:"source_account,omitempty"`
-		Key           string            `json:"idempotency_key"`
-	}
+	var in messageSendInput
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&in); err != nil {
@@ -1417,22 +1407,21 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		applyFailure = err
 		applyMu.Unlock()
 	}
+	durableMeta := messageSendDurableMeta{
+		SendID:               sendID,
+		Identity:             identity,
+		Scenario:             a.Scenario,
+		PlainBotGroupRequest: plainBotGroupRequest,
+		NeedsPrivacyReview:   needsPrivacyReview,
+		PrepHasCapOutbound:   prepHasCapOutbound,
+		PrepErr:              prepErr != nil,
+		DefaultSender:        defaultSender,
+		PrepOptions:          prepOptions,
+		PrepCanonicalTargets: prepCanonicalTargets,
+	}
 	recordDecline := func(declineCtx context.Context) {
-		if !plainBotGroupRequest || needsPrivacyReview {
-			return
-		}
 		declineOnce.Do(func() {
-			reset := map[string]bool{in.Target: true}
-			for _, opt := range prepOptions {
-				if opt.Connector == "larkcli" && validMessageChat(opt.DispatchTarget) && opt.DispatchTarget == in.Target {
-					reset[opt.DispatchTarget] = true
-				}
-			}
-			for target := range reset {
-				// Declining any plain larkcli group card (even when default identity is "user")
-				// resets any pending bot streak for that chat without ever learning a user rule.
-				s.ownerMessageSendDecided(declineCtx, machine, session, "larkcli", target, a.Scenario, "bot", false, a.ID)
-			}
+			s.recordMessageSendDecline(declineCtx, machine, session, a.ID, in, durableMeta)
 		})
 	}
 
@@ -1472,231 +1461,28 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		CreatedAt:     now,
 		ExpiresAt:     now.Add(settingCardWait),
 	}
-	replacement := machine + "\x00" + session + "\x00message_send\x00" + in.Channel + "\x00" + in.Target + "\x00" + in.Key
-	if in.ReplyTo != "" || in.ReplyInThread || in.SourceAccount != "" {
-		replacement += "\x00" + in.ReplyTo + "\x00" + strconv.FormatBool(in.ReplyInThread) + "\x00" + in.SourceAccount
-	}
+	replacement := messageSendReplacementScope(machine, session, in)
+	deniedText := "the owner did not approve: nothing was sent."
+	unansweredText := "the approval was closed or unanswered before the owner decided: nothing was sent. Do not assume the owner declined and do not retry automatically."
 	op := approvalops.Operation{
 		Replacement: replacement,
-		Denied:      "the owner did not approve: nothing was sent.",
-		Unanswered:  "the approval was closed or unanswered before the owner decided: nothing was sent. Do not assume the owner declined and do not retry automatically.",
+		Denied:      deniedText,
+		Unanswered:  unansweredText,
+		Durable:     buildMessageSendDurable(machine, session, in, durableMeta, ix, replacement, deniedText, unansweredText),
 		Discard: func(discardCtx context.Context, status string) {
 			if status == "denied" {
 				recordDecline(discardCtx)
 			}
 		},
 		Apply: func(applyCtx context.Context, res proto.Resolution) (string, error) {
-			if s.outboundSendBlocked(applyCtx, machine, session) {
-				err := errors.New("this conversation cannot send outward messages")
-				recordFailure(err)
-				return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
-			}
-			if !res.UserAllowed() || needsPrivacyReview && res.Remembered {
-				err := errors.New("the owner did not approve: nothing was sent.")
-				recordFailure(err)
-				return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
-			}
-			var chosen *assistantwire.InboxOutboundOption
-			if len(prepOptions) == 0 {
-				if res.SelectedSender != "" {
-					recordFailure(errInvalidSenderSelection)
-					return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, errInvalidSenderSelection)
-				}
-			} else {
-				selectedKey := res.SelectedSender
-				if selectedKey == "" {
-					selectedKey = defaultSender
-				}
-				for i := range prepOptions {
-					if prepOptions[i].Key == selectedKey {
-						chosen = &prepOptions[i]
-						break
-					}
-				}
-				if chosen == nil || chosen.Disabled {
-					recordFailure(errInvalidSenderSelection)
-					return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, errInvalidSenderSelection)
-				}
-			}
-			// Re-check fresh visibility config on Apply to close TOCTOU exclusion gaps.
-			freshCfg, freshErr := s.inboxConfigFresh(applyCtx)
-			if freshErr != nil {
-				err := i18n.Err("assistant-outbound.prepare_failed")
-				recordFailure(err)
-				return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
-			}
-			excludedNow := outboundAnyAliasExcludedByChats(freshCfg.Visibility, in.Channel, in.Target, prepCanonicalTargets, prepOptions) ||
-				outboundAnyOptionReportsDM(freshCfg.Visibility, in.Channel, prepOptions)
-			if !excludedNow {
-				if chosen != nil {
-					excludedNow = outboundTargetExcludedByVisibility(freshCfg.Visibility, in.Channel, chosen.Connector, in.Target, chosen.DispatchTarget, chosen.ResolvedTarget, chosen.ChatScope)
-				} else {
-					excludedNow = outboundTargetExcludedByVisibility(freshCfg.Visibility, in.Channel, in.Channel, in.Target, in.Target, "", connectorwire.OutboundChatScopeUnknown)
-				}
-			}
-			if excludedNow {
-				err := i18n.Err("assistant-outbound.larkcli_chat_excluded")
-				recordFailure(err)
-				return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
-			}
-
-			finalWireText := prepared.wireText
-			finalEditableText := prepared.editableText
-			survivingMentions := preparedOutboundMentions(prepared.bindings)
-			edited := false
-			if res.EditedText != "" {
-				if res.Remembered || !res.PlainAllowWithEditedText() {
-					recordFailure(errInvalidEditedAnswer)
-					return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, errInvalidEditedAnswer)
-				}
-				if chosen != nil && chosen.Connector != "larkcli" {
-					if !utf8.ValidString(res.EditedText) {
-						recordFailure(errOutboundEditedUTF8)
-						return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, errOutboundEditedUTF8)
-					}
-					if strings.TrimSpace(res.EditedText) == "" {
-						recordFailure(errOutboundEditedEmpty)
-						return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, errOutboundEditedEmpty)
-					}
-					if len(res.EditedText) > maxOutboundMessageBytes {
-						recordFailure(errOutboundEditedLimit)
-						return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, errOutboundEditedLimit)
-					}
-					finalEditableText = res.EditedText
-					edited = finalEditableText != prepared.editableText
-					if edited {
-						survivingMentions = survivingOutboundMentions(res.EditedText, prepared.bindings)
-					}
-				} else {
-					wire, changed, editErr := applyEditedOutboundText(prepared, res.EditedText)
-					if editErr != nil {
-						recordFailure(editErr)
-						return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, editErr)
-					}
-					finalWireText = wire
-					finalEditableText = res.EditedText
-					if res.EditedText != prepared.editableText {
-						survivingMentions = survivingOutboundMentions(res.EditedText, prepared.bindings)
-					}
-					edited = changed
-				}
-			}
-			var (
-				already        bool
-				sendErr        error
-				actualChannel  = in.Channel
-				actualTarget   = in.Target
-				actualIdentity = identity
-			)
-			if len(prepOptions) == 0 {
-				sendApproval := a
-				if edited {
-					sendApproval.EditedFrom = prepared.wireText
-				}
-				// The owner approved the sender on this card, not a later default.
-				s.standingMu.Lock()
-				sendCtx := context.WithValue(applyCtx, outboundApprovalKey{}, sendApproval)
-				already, sendErr = s.connectorReply(sendCtx, in.Channel, connectorMessage(in.Target, finalWireText), sendID)
-				s.standingMu.Unlock()
-			} else {
-				if res.SelectedSender == "" {
-					// An older client relying on the card's default must fail closed if the
-					// owner's default outward-message identity changed while the card waited.
-					s.standingMu.Lock()
-					curIdentity, idErr := s.outboundIdentity(applyCtx)
-					s.standingMu.Unlock()
-					if idErr != nil {
-						if edited {
-							idErr = wrapEditedExecutionError(idErr, finalEditableText)
-						}
-						recordFailure(idErr)
-						return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, idErr)
-					}
-					if curIdentity != identity {
-						staleErr := i18n.Err("assistant-outbound.scope_changed")
-						if edited {
-							staleErr = wrapEditedExecutionError(staleErr, finalEditableText)
-						}
-						recordFailure(staleErr)
-						return "", fmt.Errorf("%w: %w", approvalops.ErrStale, staleErr)
-					}
-				}
-				sendReplyTo := ""
-				sendReplyInThread := false
-				if in.ReplyTo != "" {
-					if optionSupportsNativeReply(*chosen, in.Target, in.ReplyTo) {
-						sendReplyTo = in.ReplyTo
-						sendReplyInThread = in.ReplyInThread
-					} else if in.ReplyInThread {
-						err := i18n.Err("assistant-outbound.larkcli_cross_channel_thread_unsupported")
-						recordFailure(err)
-						return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
-					}
-				}
-				sendText := finalEditableText
-				auditText := finalEditableText
-				editedFrom := prepared.editableText
-				if chosen.Connector == "larkcli" {
-					sendText = finalWireText
-					auditText = finalWireText
-					editedFrom = prepared.wireText
-				}
-				sendApproval := a
-				sendApproval.Identity = string(chosen.Identity)
-				sendApproval.SelectedSender = string(chosen.Key)
-				sendApproval.ReplyTo = sendReplyTo
-				sendApproval.ReplyInThread = sendReplyInThread
-				if edited {
-					sendApproval.EditedFrom = editedFrom
-				}
-				// Scope both audit idempotency and transport request_key to the intent-level
-				// sendID (machine, session, idempotency_key) so retrying under a different
-				// sender or across standing-grant / prepare-fallback transitions can never
-				// double-send or bypass SendStateUnknown.
-				dispatchTarget := chosen.DispatchTarget
-				if dispatchTarget == "" {
-					dispatchTarget = in.Target
-				}
-				actualChannel = chosen.Connector
-				actualTarget = dispatchTarget
-				actualIdentity = string(chosen.Identity)
-				already, sendErr = s.sendPreparedOutbound(applyCtx, chosen, in.Channel, dispatchTarget, sendText, auditText, sendID, survivingMentions, sendReplyTo, sendReplyInThread, sendApproval)
-			}
-			if sendErr != nil {
-				if edited {
-					sendErr = wrapEditedExecutionError(sendErr, finalEditableText)
-				}
-				recordFailure(sendErr)
-				if isOutboundScopeChanged(sendErr) {
-					return "", fmt.Errorf("%w: %w", approvalops.ErrStale, sendErr)
-				}
-				if isOutboundPreTransportError(sendErr) {
-					return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, sendErr)
-				}
-				return "", sendErr
-			}
-			if already {
-				dupErr := i18n.Err("assistant-outbound.already_delivered")
-				recordFailure(dupErr)
-				return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, dupErr)
+			out, applyErr := s.applyPreparedMessageSend(applyCtx, machine, session, ix.ID, in, durableMeta, prepared, res, recordFailure)
+			if applyErr != nil {
+				return "", applyErr
 			}
 			applyMu.Lock()
 			appliedOK = true
 			applyMu.Unlock()
-			if plainBotGroupRequest && prepErr == nil && !needsPrivacyReview && !edited && res.EditedText == "" &&
-				actualChannel == "larkcli" && actualIdentity == "bot" && actualTarget == in.Target &&
-				((!prepHasCapOutbound && chosen == nil) || (chosen != nil && chosen.ChatScope == connectorwire.OutboundChatScopeGroup)) {
-				s.ownerMessageSendDecided(applyCtx, machine, session, actualChannel, actualTarget, a.Scenario, actualIdentity, true, ix.ID)
-			}
-			if edited {
-				out, _ := json.Marshal(struct {
-					Sent   bool   `json:"sent"`
-					Edited bool   `json:"edited"`
-					Text   string `json:"text"`
-				}{Sent: true, Edited: true, Text: res.EditedText})
-				return string(out), nil
-			}
-			return `{"sent":true}`, nil
+			return out, nil
 		},
 	}
 

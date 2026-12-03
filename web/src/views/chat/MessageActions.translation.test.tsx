@@ -44,13 +44,13 @@ async function settle(operation: () => void | Promise<void>) {
   });
 }
 
-async function draw({ assistant = true, text = "Original reply", isUser = false, bar = true } = {}) {
+async function draw({ assistant = true, text = "Original reply", isUser = false, bar = true, textLang = undefined as string | undefined } = {}) {
   const actions: ChatActions = { assistant, draftKey: "m/s", canCompose: true, speaker: "Persona", title: "Chat", images: () => [] };
   await settle(async () => {
     root.render(
       <LinkManager.Provider value="chosen-assistant">
         <ChatActionsContext.Provider value={actions}>
-          <MessageActions text={text} bar={bar} isUser={isUser} itemId="reply#0"><p data-original>{text}</p></MessageActions>
+          <MessageActions text={text} bar={bar} isUser={isUser} itemId="reply#0" textLang={textLang}><p data-original>{text}</p></MessageActions>
         </ChatActionsContext.Provider>
       </LinkManager.Provider>,
     );
@@ -187,4 +187,49 @@ describe("one-click reply translation", () => {
     await settle(async () => translationButton().click());
     expect(request.mock.calls[0][1].json.target).toBe(language);
   });
+});
+
+// #21695: the hub tells each reply's language (Item.text_lang); one already in the interface language has Translate in
+// its menus instead of a button under it, and the button comes back while the translation runs or shows.
+describe("a reply already in the interface language", () => {
+  const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === label);
+  const openMore = async (selector: string) => {
+    await settle(async () => {
+      host.querySelector(selector)!.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!.click();
+      await import("./ReplyBar");
+    });
+  };
+
+  it.each([false, true])("has no button, Translate in the ⋯ menu, and the button back once translating (touch=%s)", async (touch) => {
+    media.touch = touch;
+    await draw({ text: "中文回复", textLang: "zh" });
+    expect(host.querySelector("button[aria-pressed]")).toBeNull();
+    await openMore(touch ? "[data-reply-touch-bar]" : "[data-reply-bar]");
+    const item = menuItem(t("chat-messageactions.translate"));
+    expect(item).toBeTruthy();
+    await settle(async () => item!.click());
+    expect(request).toHaveBeenCalledExactlyOnceWith("/translate/message", expect.objectContaining({ json: { text: "中文回复", target: "zh-Hans", stream: true } }));
+    expect(translationButton().getAttribute("aria-pressed")).toBe("true");
+    await settle(async () => translationButton().click()); // back to the original: the button goes again
+    expect(host.querySelector("button[aria-pressed]")).toBeNull();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("has Translate in the right-click menu too", async () => {
+    await draw({ text: "中文回复", textLang: "zh" });
+    await settle(async () => {
+      host.querySelector("[data-original]")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }));
+      await import("./ReplyBar");
+    });
+    expect(menuItem(t("chat-messageactions.translate"))).toBeTruthy();
+  });
+
+  it.each([["en", undefined], ["ja", undefined], ["en", "zh"], ["zh-Hans", "en"], ["zh-Hans", "ja"]] as const)(
+    "keeps the button in %s for a reply in %s, and no Translate in the menu", async (language, textLang) => {
+      await initI18n(language);
+      await draw({ textLang });
+      expect(translationButton()).toBeTruthy();
+      await openMore("[data-reply-bar]");
+      expect(menuItem(t("chat-messageactions.translate"))).toBeUndefined();
+    });
 });

@@ -231,3 +231,144 @@ func TestClearSegmentRetireRechecksCardAfterRefreshingTasks(t *testing.T) {
 		t.Fatalf("retirement retry: %v", err)
 	}
 }
+
+func TestClearSegmentTurnAgyAndLocalIdleVsActive(t *testing.T) {
+	const agySession = "agy-" + agyTestID
+
+	setupAgy := func(t *testing.T, row proto.Session, lock agyLockState, runtimeID string) (*Node, *runtimeConn) {
+		t.Helper()
+		n, _, home := herdrNode(t)
+		t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", home)
+		prevProbe := agyPresenceLockProbe
+		agyPresenceLockProbe = func(string) agyLockState { return lock }
+		t.Cleanup(func() { agyPresenceLockProbe = prevProbe })
+
+		n.runtimes = newRuntimeRegistry()
+		h := n.runtimes.add(nil)
+		h.ready, h.hello.Runtime = true, runtimeID
+		row.SessionID = agySession
+		if runtimeID == agyRuntimeID {
+			row.Agent = agyAgent
+		} else {
+			row.Agent = "custom-runtime"
+		}
+		n.runtimes.setSessionList(h, []proto.Session{row}, agyRowExtras{}, nil)
+		return n, h
+	}
+
+	readTurn := func(t *testing.T, n *Node, id string) struct {
+		Status string `json:"status"`
+		Reason string `json:"reason"`
+	} {
+		t.Helper()
+		data, err := nodeCall(t, n, "assistant.segment.turn", map[string]any{"session_id": id})
+		if err != nil {
+			t.Fatalf("assistant.segment.turn(%s): %v", id, err)
+		}
+		var out struct {
+			Status string `json:"status"`
+			Reason string `json:"reason"`
+		}
+		if err := json.Unmarshal(data, &out); err != nil {
+			t.Fatalf("unmarshal %s: %v", data, err)
+		}
+		return out
+	}
+
+	t.Run("idle agy session with unknown list status and no external lock reports idle", func(t *testing.T) {
+		n, _ := setupAgy(t, proto.Session{Status: proto.StatusUnknown, Assistant: true}, agyLockFree, agyRuntimeID)
+		got := readTurn(t, n, agySession)
+		if got.Status != proto.StatusIdle || got.Reason != "" {
+			t.Fatalf("got %+v, want idle with empty reason", got)
+		}
+	})
+
+	t.Run("idle agy session with done list status clears unverified reason", func(t *testing.T) {
+		n, _ := setupAgy(t, proto.Session{Status: proto.StatusDone, Assistant: true}, agyLockMissing, agyRuntimeID)
+		got := readTurn(t, n, agySession)
+		if got.Status != proto.StatusDone || got.Reason != "" {
+			t.Fatalf("got %+v, want done with empty reason", got)
+		}
+	})
+
+	t.Run("working agy session stays working and unverified", func(t *testing.T) {
+		n, _ := setupAgy(t, proto.Session{Status: proto.StatusWorking, Assistant: true}, agyLockFree, agyRuntimeID)
+		got := readTurn(t, n, agySession)
+		if got.Status != proto.StatusWorking || got.Reason != "segment_turn_unverified" {
+			t.Fatalf("got %+v, want working + segment_turn_unverified", got)
+		}
+	})
+
+	t.Run("in-flight agy companion turn stays working even while list status is unknown", func(t *testing.T) {
+		n, h := setupAgy(t, proto.Session{Status: proto.StatusUnknown, Assistant: true}, agyLockFree, agyRuntimeID)
+		done := n.runtimes.agyWorkBegin(h, "session.send", agySession)
+		defer done(nil, false)
+		got := readTurn(t, n, agySession)
+		if got.Status != proto.StatusWorking || got.Reason != "segment_turn_unverified" {
+			t.Fatalf("got %+v, want working + segment_turn_unverified", got)
+		}
+	})
+
+	t.Run("external agy presence lock keeps unknown and unverified", func(t *testing.T) {
+		for _, status := range []string{proto.StatusUnknown, proto.StatusDone} {
+			t.Run(status, func(t *testing.T) {
+				n, _ := setupAgy(t, proto.Session{Status: status, Assistant: true}, agyLockHeld, agyRuntimeID)
+				got := readTurn(t, n, agySession)
+				if got.Status != proto.StatusUnknown || got.Reason != "segment_turn_unverified" {
+					t.Fatalf("got %+v, want unknown + segment_turn_unverified when presence lock held", got)
+				}
+			})
+		}
+	})
+
+	t.Run("agy queued, starting, and background work report busy or background refusal", func(t *testing.T) {
+		n, _ := setupAgy(t, proto.Session{Status: proto.StatusDone, Queued: []string{"pending"}}, agyLockFree, agyRuntimeID)
+		if got := readTurn(t, n, agySession); got.Reason != assistantwire.CodeConversationBusy {
+			t.Fatalf("queued got %+v, want busy", got)
+		}
+		n, _ = setupAgy(t, proto.Session{Status: proto.StatusDone, Starting: true}, agyLockFree, agyRuntimeID)
+		if got := readTurn(t, n, agySession); got.Reason != assistantwire.CodeConversationBusy {
+			t.Fatalf("starting got %+v, want busy", got)
+		}
+		n, _ = setupAgy(t, proto.Session{Status: proto.StatusDone, Background: []proto.BackgroundTask{{ID: "bg-1"}}}, agyLockFree, agyRuntimeID)
+		if got := readTurn(t, n, agySession); got.Reason != "segment_background_work" {
+			t.Fatalf("background got %+v, want segment_background_work", got)
+		}
+	})
+
+	t.Run("non-agy runtime unknown status stays fail-closed", func(t *testing.T) {
+		n, _ := setupAgy(t, proto.Session{Status: proto.StatusUnknown, Assistant: true}, agyLockFree, "other-runtime")
+		got := readTurn(t, n, agySession)
+		if got.Status != proto.StatusUnknown || got.Reason != "segment_turn_unverified" {
+			t.Fatalf("got %+v, want fail-closed unknown + segment_turn_unverified", got)
+		}
+	})
+
+	t.Run("known exited local native session reports idle while unknown session stays fail-closed", func(t *testing.T) {
+		n := codexTestNode(t)
+		n.state.put(testThread, sessionState{Launcher: "claude"})
+		if got := readTurn(t, n, testThread); got.Status != proto.StatusIdle || got.Reason != "" {
+			t.Fatalf("exited local session got %+v, want idle with empty reason", got)
+		}
+		if got := readTurn(t, n, "never-seen-session"); got.Status != proto.StatusUnknown || got.Reason != "segment_turn_unverified" {
+			t.Fatalf("unknown session got %+v, want unknown + segment_turn_unverified", got)
+		}
+	})
+
+	t.Run("disconnected runtime session and non-attributable local process stay fail-closed", func(t *testing.T) {
+		n := codexTestNode(t)
+		n.state.put(agySession, sessionState{Launcher: agyAgent})
+		if got := readTurn(t, n, agySession); got.Status != proto.StatusUnknown || got.Reason != "segment_turn_unverified" {
+			t.Fatalf("disconnected runtime session got %+v, want unknown + segment_turn_unverified", got)
+		}
+		n.state.put(testThread, sessionState{Launcher: "claude"})
+		proc := &assistantProc{id: testThread, agent: "claude"}
+		proc.reaped.Store(true)
+		n.mu.Lock()
+		n.procs[testThread] = proc
+		n.mu.Unlock()
+		if got := readTurn(t, n, testThread); got.Status != proto.StatusUnknown || got.Reason != "segment_turn_unverified" {
+			t.Fatalf("non-attributable local process got %+v, want unknown + segment_turn_unverified", got)
+		}
+	})
+}

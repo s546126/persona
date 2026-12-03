@@ -95,7 +95,7 @@ func TestCardCategoriesOfTheSixKinds(t *testing.T) {
 		cardDecisionOutward:   cardCatOutward, cardDecisionIrreversible: cardCatIrreversible,
 		cardAskEscalatedDirection: cardCatDirection, cardAskEscalatedOwnerKnows: cardCatOwnerKnows,
 		cardAskEscalatedOutward: cardCatOutward, cardAskEscalatedIrreversible: cardCatIrreversible,
-		cardTodoRemind: cardCatSubscribed, cardHealthWater: cardCatSubscribed, cardPageAlert: cardCatSubscribed, cardMinutesReady: cardCatSubscribed,
+		cardTodoRemind: cardCatSubscribed, cardHealthWater: cardCatSubscribed, cardPageAlert: cardCatSubscribed, cardExternalWatch: cardCatSubscribed, cardMinutesReady: cardCatSubscribed,
 		cardDayRecap: cardCatSubscribed, cardBriefFallback: cardCatSubscribed, cardAgentDone: cardCatSubscribed, cardAgentCardsToOwner: cardCatSubscribed,
 		cardConfirmOutbound: cardCatNone, cardSettingsChange: cardCatNone, cardAgentPermission: cardCatNone,
 		cardAgentPlan: cardCatNone, cardAgentQuestion: cardCatNone, cardPlanWaiting: cardCatNone, cardAskUser: cardCatNone,
@@ -205,6 +205,71 @@ func TestInputCardSource(t *testing.T) {
 		if _, ok := cardCategories[got]; !ok {
 			t.Errorf("source %s has no kind in cardCategories", got)
 		}
+	}
+}
+
+// Card push level follows decision ownership: non-owner and subscribed cards wait as P1, while the six owner classes
+// interrupt as P0. For ask_user, only priority is P1; internal execution questions are also P1.
+func TestCardPushLevel(t *testing.T) {
+	ask := func(input string) proto.Interaction {
+		return proto.Interaction{ID: "ix_ask", Kind: proto.IxQuestion, ToolName: cardAskUser, ToolInput: json.RawMessage(input)}
+	}
+	cases := []struct {
+		name string
+		ix   proto.Interaction
+		want string
+	}{
+		{"agent permission is non-owner", proto.Interaction{ID: "ix_perm", Kind: proto.IxPermission, ToolName: "Bash"}, assistantwire.LevelP1},
+		{"agent question is non-owner", proto.Interaction{ID: "ix_question", Kind: proto.IxQuestion, ToolName: "work_card"}, assistantwire.LevelP1},
+		{"agent plan is non-owner", proto.Interaction{ID: "ix_plan", Kind: proto.IxPlan}, assistantwire.LevelP1},
+		{"internal ask_user", ask(`{"decision_scope":"internal"}`), assistantwire.LevelP1},
+		{"priority ask_user", ask(`{"why_owner":"priority"}`), assistantwire.LevelP1},
+		{"acceptance ask_user", ask(`{"why_owner":"acceptance"}`), assistantwire.LevelP0},
+		{"owner knowledge ask_user", ask(`{"why_owner":"only_owner_knows"}`), assistantwire.LevelP0},
+		{"outward ask_user", ask(`{"why_owner":"visible_to_others"}`), assistantwire.LevelP0},
+		{"irreversible ask_user", ask(`{"why_owner":"irreversible"}`), assistantwire.LevelP0},
+		{"personal unlock owner action", ask(`{"owner_action":"personal_unlock"}`), assistantwire.LevelP0},
+		{"login owner action", ask(`{"owner_action":"login"}`), assistantwire.LevelP0},
+		{"second factor owner action", ask(`{"owner_action":"second_factor"}`), assistantwire.LevelP0},
+		{"experience check owner action", ask(`{"owner_action":"experience_check"}`), assistantwire.LevelP0},
+		{"spending owner action", ask(`{"owner_action":"spending"}`), assistantwire.LevelP0},
+		{"a secret or form is in person", proto.Interaction{ID: "ix_secret", Kind: proto.IxQuestion, Secret: true}, assistantwire.LevelP0},
+		{"an outward write is owner's", proto.Interaction{ID: "ix_out", Kind: proto.IxPermission, OutwardWrite: true}, assistantwire.LevelP0},
+		{"a trusted direction card", proto.Interaction{ID: "ix_direction", Kind: proto.IxPermission, ToolName: "persona_settings",
+			SessionTitle: "Persona", DecisionClass: proto.DecisionDirection}, assistantwire.LevelP0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cardPushLevel(tc.ix); got != tc.want {
+				t.Fatalf("cardPushLevel() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	sourceCases := []struct {
+		name   string
+		source string
+		want   string
+	}{
+		{"unknown source fails safe to P1", "unknown_source", assistantwire.LevelP1},
+	}
+	for source := range cardCategories {
+		want := assistantwire.LevelP1
+		if cat := cardCategoryOf(source); cat >= cardCatDirection && cat <= cardCatInPerson {
+			want = assistantwire.LevelP0
+		}
+		sourceCases = append(sourceCases, struct {
+			name   string
+			source string
+			want   string
+		}{source, source, want})
+	}
+	for _, tc := range sourceCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cardPushLevelForSource(tc.source, proto.Interaction{}); got != tc.want {
+				t.Fatalf("cardPushLevelForSource(%q) = %q, want %q", tc.source, got, tc.want)
+			}
+		})
 	}
 }
 

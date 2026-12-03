@@ -1,15 +1,22 @@
 package persona.feature.chat
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,8 +39,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import java.net.URI
 import java.time.Instant
 import java.time.ZoneId
@@ -152,7 +163,7 @@ private fun ParkedTaskGroupCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(palette.sunken.copy(alpha = 0.45f))
+                    .background(if (palette.dark) palette.sunken.copy(alpha = 0.45f) else palette.sunken)
                     .padding(start = Tokens.Space.l)
                     .testTag("assistant-parked-subtasks-${parentTodo.id}"),
             ) {
@@ -188,7 +199,6 @@ private fun ParkedTaskRow(
     waitDetailsExpanded: Boolean,
     onToggleWaitDetails: () -> Unit,
 ) {
-    val palette = PersonaTheme.palette
     val nowInstant = Instant.ofEpochMilli(nowMs)
     val zone = ZoneId.systemDefault()
     val locale = LocalConfiguration.current.locales[0]
@@ -206,93 +216,35 @@ private fun ParkedTaskRow(
         formatParkedWaitAge(startMs, nowMs)
     }
     val hasDetails = hasParkedWaitDetails(wait, summaryText)
+    val onOpenTask = { openTask(host, todo) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("assistant-parked-row-${todo.id}")
             .padding(horizontal = Tokens.Space.m, vertical = Tokens.Space.xs),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
-        ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = Tokens.MinTouch.android)
-                    .clip(PersonaTheme.shapes.controlShape)
-                    .clickable(role = Role.Button) { openTask(host, todo) }
-                    .padding(vertical = Tokens.Space.xs),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
-            ) {
-                Box(Modifier.size(Tokens.Size.iconXS), contentAlignment = Alignment.Center) {
-                    JIcon(
-                        if (isPr) PersonaIcons.gitBranch else PersonaIcons.backgroundWaiting,
-                        decorative = true,
-                        size = Tokens.Size.markS,
-                        tint = if (overdue) palette.cautionText else palette.ink3,
-                    )
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
-                    ) {
-                        Text(
-                            text = todo.title,
-                            modifier = Modifier.weight(1f, fill = false),
-                            style = PersonaTheme.type.bodyStrong,
-                            color = palette.ink,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (prNumber != null) {
-                            Text(
-                                text = stringResource(R.string.chat_tray_pr_number, prNumber),
-                                modifier = Modifier.testTag("assistant-parked-pr-${todo.id}"),
-                                style = PersonaTheme.type.micro,
-                                color = palette.ink3,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                    val metaParts = buildList {
-                        add(summaryText)
-                        if (ageText != null) add(ageText)
-                        if (overdue) add(stringResource(R.string.chat_tray_parked_follow_up_due))
-                    }
-                    Text(
-                        text = metaParts.joinToString(ParkedWaitSeparator),
-                        modifier = Modifier.testTag("assistant-parked-summary-${todo.id}"),
-                        style = PersonaTheme.type.caption,
-                        color = if (overdue) palette.cautionText else palette.ink2,
-                        maxLines = if (waitDetailsExpanded) 3 else 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            if (subtaskCount > 0 && onToggleSubtasks != null) {
-                ParkedSubtasksToggleChip(
-                    todoId = todo.id,
-                    subtaskCount = subtaskCount,
-                    expanded = subtasksExpanded,
-                    onClick = onToggleSubtasks,
-                )
-            }
-            if (hasDetails) {
-                ParkedWaitDetailsToggle(
-                    todoId = todo.id,
-                    expanded = waitDetailsExpanded,
-                    onClick = onToggleWaitDetails,
-                )
-            }
-        }
+        ParkedTaskTitleRow(
+            todo = todo,
+            isPr = isPr,
+            prNumber = prNumber,
+            overdue = overdue,
+            subtaskCount = subtaskCount,
+            subtasksExpanded = subtasksExpanded,
+            onOpenTask = onOpenTask,
+            onToggleSubtasks = onToggleSubtasks,
+        )
+        ParkedTaskSummaryRow(
+            todoId = todo.id,
+            summaryText = summaryText,
+            ageText = ageText,
+            overdue = overdue,
+            hasDetails = hasDetails,
+            waitDetailsExpanded = waitDetailsExpanded,
+            onOpenTask = onOpenTask,
+            onToggleWaitDetails = onToggleWaitDetails,
+        )
         if (waitDetailsExpanded && wait != null && hasDetails) {
             ParkedWaitDetailsBlock(
                 todoId = todo.id,
@@ -309,6 +261,157 @@ private fun ParkedTaskRow(
 }
 
 @Composable
+private fun ParkedTaskTitleRow(
+    todo: Todo,
+    isPr: Boolean,
+    prNumber: String?,
+    overdue: Boolean,
+    subtaskCount: Int,
+    subtasksExpanded: Boolean,
+    onOpenTask: () -> Unit,
+    onToggleSubtasks: (() -> Unit)?,
+) {
+    val palette = PersonaTheme.palette
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(PersonaTheme.shapes.controlShape)
+                .clickable(role = Role.Button, onClick = onOpenTask)
+                .padding(vertical = Tokens.Space.xxs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+        ) {
+            Box(Modifier.size(Tokens.Size.iconXS), contentAlignment = Alignment.Center) {
+                JIcon(
+                    if (isPr) PersonaIcons.gitBranch else PersonaIcons.backgroundWaiting,
+                    decorative = true,
+                    size = Tokens.Size.markS,
+                    tint = if (overdue) palette.cautionText else palette.ink3,
+                )
+            }
+            Text(
+                text = todo.title,
+                modifier = Modifier.weight(1f, fill = false),
+                style = PersonaTheme.type.bodyStrong,
+                color = palette.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (prNumber != null) {
+                Text(
+                    text = stringResource(R.string.chat_tray_pr_number, prNumber),
+                    modifier = Modifier.testTag("assistant-parked-pr-${todo.id}"),
+                    style = PersonaTheme.type.micro,
+                    color = palette.ink3,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+        if (subtaskCount > 0 && onToggleSubtasks != null) {
+            ParkedSubtasksToggleChip(
+                todoId = todo.id,
+                subtaskCount = subtaskCount,
+                expanded = subtasksExpanded,
+                onClick = onToggleSubtasks,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ParkedTaskSummaryRow(
+    todoId: String,
+    summaryText: String,
+    ageText: String?,
+    overdue: Boolean,
+    hasDetails: Boolean,
+    waitDetailsExpanded: Boolean,
+    onOpenTask: () -> Unit,
+    onToggleWaitDetails: () -> Unit,
+) {
+    val palette = PersonaTheme.palette
+    val suffixParts = buildList {
+        if (ageText != null) add(ageText)
+        if (overdue) add(stringResource(R.string.chat_tray_parked_follow_up_due))
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = Tokens.Size.wellXS),
+        verticalAlignment = if (waitDetailsExpanded) Alignment.Top else Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+    ) {
+        if (waitDetailsExpanded) {
+            val suffixColor = if (overdue) palette.cautionText else palette.ink3
+            val expandedText = buildAnnotatedString {
+                append(summaryText)
+                if (suffixParts.isNotEmpty()) {
+                    withStyle(SpanStyle(color = suffixColor)) {
+                        append(ParkedWaitSeparator)
+                        append(suffixParts.joinToString(ParkedWaitSeparator))
+                    }
+                }
+            }
+            Text(
+                text = expandedText,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(PersonaTheme.shapes.controlShape)
+                    .clickable(role = Role.Button, onClick = onOpenTask)
+                    .padding(vertical = Tokens.Space.xxs)
+                    .testTag("assistant-parked-summary-$todoId"),
+                style = PersonaTheme.type.caption,
+                color = if (overdue) palette.cautionText else palette.ink2,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(PersonaTheme.shapes.controlShape)
+                    .clickable(role = Role.Button, onClick = onOpenTask)
+                    .padding(vertical = Tokens.Space.xxs)
+                    .testTag("assistant-parked-summary-$todoId"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = summaryText,
+                    modifier = Modifier.weight(1f, fill = false),
+                    style = PersonaTheme.type.caption,
+                    color = if (overdue) palette.cautionText else palette.ink2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (suffixParts.isNotEmpty()) {
+                    Text(
+                        text = ParkedWaitSeparator + suffixParts.joinToString(ParkedWaitSeparator),
+                        modifier = Modifier.testTag("assistant-parked-age-$todoId"),
+                        style = PersonaTheme.type.caption,
+                        color = if (overdue) palette.cautionText else palette.ink3,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+        if (hasDetails) {
+            ParkedWaitDetailsToggle(
+                todoId = todoId,
+                expanded = waitDetailsExpanded,
+                onClick = onToggleWaitDetails,
+            )
+        }
+    }
+}
+
+@Composable
 private fun ParkedSubtasksToggleChip(
     todoId: String,
     subtaskCount: Int,
@@ -318,11 +421,16 @@ private fun ParkedSubtasksToggleChip(
     val palette = PersonaTheme.palette
     val stateDesc = stringResource(if (expanded) R.string.chat_tray_expanded else R.string.chat_tray_collapsed)
     val shape = RoundedCornerShape(PersonaTheme.shapes.chip)
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .heightIn(min = Tokens.MinTouch.android)
-            .clip(shape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .semantics { stateDescription = stateDesc }
             .testTag("assistant-parked-subtasks-toggle-$todoId"),
         contentAlignment = Alignment.Center,
@@ -331,6 +439,7 @@ private fun ParkedSubtasksToggleChip(
             modifier = Modifier
                 .clip(shape)
                 .background(palette.sunken)
+                .indication(interactionSource, LocalIndication.current)
                 .padding(horizontal = Tokens.Space.s, vertical = Tokens.Space.xxs),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
@@ -360,30 +469,42 @@ private fun ParkedWaitDetailsToggle(
 ) {
     val palette = PersonaTheme.palette
     val stateDesc = stringResource(if (expanded) R.string.chat_tray_expanded else R.string.chat_tray_collapsed)
-    Row(
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
         modifier = Modifier
-            .heightIn(min = Tokens.MinTouch.android)
-            .clip(PersonaTheme.shapes.controlShape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = Tokens.Size.wellXS + Tokens.Space.xs)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .semantics { stateDescription = stateDesc }
-            .testTag("assistant-parked-wait-toggle-$todoId")
-            .padding(horizontal = Tokens.Space.xs),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
+            .testTag("assistant-parked-wait-toggle-$todoId"),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = stringResource(if (expanded) R.string.chat_tray_parked_hide_details else R.string.chat_tray_parked_details),
-            style = PersonaTheme.type.micro,
-            color = palette.ink3,
-            maxLines = 1,
-            softWrap = false,
-        )
-        JIcon(
-            if (expanded) PersonaIcons.collapse else PersonaIcons.expand,
-            null,
-            size = Tokens.Size.markXS,
-            tint = palette.ink3,
-        )
+        Row(
+            modifier = Modifier
+                .clip(PersonaTheme.shapes.controlShape)
+                .indication(interactionSource, LocalIndication.current)
+                .padding(horizontal = Tokens.Space.xs, vertical = Tokens.Space.xxs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
+        ) {
+            Text(
+                text = stringResource(if (expanded) R.string.chat_tray_parked_hide_details else R.string.chat_tray_parked_details),
+                style = PersonaTheme.type.micro,
+                color = palette.ink3,
+                maxLines = 1,
+                softWrap = false,
+            )
+            JIcon(
+                if (expanded) PersonaIcons.collapse else PersonaIcons.expand,
+                null,
+                size = Tokens.Size.markXS,
+                tint = palette.ink3,
+            )
+        }
     }
 }
 
@@ -424,113 +545,129 @@ private fun ParkedWaitDetailsBlock(
     val handoffTodo = handoffId?.let { todoById[it] }
     val watch = wait.watch
 
-    Column(
+    val detailsFill = if (palette.dark) palette.sunken.copy(alpha = 0.55f) else palette.sunken
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = Tokens.Space.l, bottom = Tokens.Space.xs)
+            .padding(start = Tokens.Size.wellXS, top = Tokens.Space.xxs, bottom = Tokens.Space.xxs)
+            .clip(PersonaTheme.shapes.controlShape)
+            .background(detailsFill)
+            .height(IntrinsicSize.Min)
             .testTag("assistant-parked-wait-details-$todoId"),
-        verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
     ) {
-        step?.let {
-            Text(
-                text = stringResource(R.string.chat_tray_parked_from_step, it),
-                style = PersonaTheme.type.caption,
-                color = palette.ink3,
-            )
-        }
-        blockers?.let {
-            Text(
-                text = it,
-                style = PersonaTheme.type.caption,
-                color = palette.ink2,
-            )
-        }
-        wakeCondition?.let {
-            Text(
-                text = stringResource(R.string.chat_tray_parked_wake_when, it),
-                style = PersonaTheme.type.caption,
-                color = palette.ink2,
-            )
-        }
-        wakeAt?.let {
-            val resId = if (wait.kind == TodoWaitKind.UsageLimit) R.string.chat_tray_parked_resets else R.string.chat_tray_parked_recheck
-            Text(
-                text = stringResource(resId, it),
-                style = PersonaTheme.type.caption,
-                color = palette.ink2,
-            )
-        }
-        reason?.let {
-            Text(
-                text = it,
-                style = PersonaTheme.type.caption,
-                color = palette.ink2,
-            )
-        }
-        untilText?.let {
-            Text(
-                text = stringResource(if (untilDue) R.string.chat_tray_parked_check_in_due else R.string.chat_tray_parked_deadline, it),
-                style = PersonaTheme.type.caption,
-                color = if (untilDue) palette.cautionText else palette.ink3,
-            )
-        }
-        watch?.let { w ->
-            val machine = w.machine.trim()
-            if (machine.isNotEmpty() && w.intervalS > 0) {
+        Box(
+            modifier = Modifier
+                .width(Tokens.Size.bar)
+                .fillMaxHeight()
+                .background(palette.line),
+        )
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = Tokens.Space.s, vertical = Tokens.Space.xs),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
+        ) {
+            step?.let {
                 Text(
-                    text = stringResource(R.string.chat_tray_parked_watch_machine, machine, w.intervalS),
+                    text = stringResource(R.string.chat_tray_parked_from_step, it),
                     style = PersonaTheme.type.caption,
                     color = palette.ink3,
                 )
             }
-            w.observation?.failure?.message?.trim()?.takeIf(String::isNotEmpty)?.let { msg ->
+            blockers?.let {
                 Text(
-                    text = msg,
-                    style = PersonaTheme.type.caption,
-                    color = palette.cautionText,
-                )
-            }
-        }
-        contact?.channel?.trim()?.takeIf(String::isNotEmpty)?.let { channel ->
-            val sentTime = contact.sentAt?.trim()?.takeIf(String::isNotEmpty)?.let { raw ->
-                parseAndFormatWaitDateTarget(raw, nowInstant, zone, locale) ?: raw
-            }
-            val meta = listOfNotNull(contact.sender?.trim()?.takeIf(String::isNotEmpty), sentTime)
-                .joinToString(ParkedWaitSeparator)
-            Text(
-                text = if (meta.isEmpty()) stringResource(R.string.chat_tray_parked_sent_via, channel)
-                else stringResource(R.string.chat_tray_parked_sent_via_meta, channel, meta),
-                style = PersonaTheme.type.caption,
-                color = palette.ink3,
-            )
-            contact.request?.trim()?.takeIf(String::isNotEmpty)?.let { req ->
-                Text(
-                    text = req,
+                    text = it,
                     style = PersonaTheme.type.caption,
                     color = palette.ink2,
                 )
             }
-            contactUrl?.let { url ->
+            wakeCondition?.let {
+                Text(
+                    text = stringResource(R.string.chat_tray_parked_wake_when, it),
+                    style = PersonaTheme.type.caption,
+                    color = palette.ink2,
+                )
+            }
+            wakeAt?.let {
+                val resId = if (wait.kind == TodoWaitKind.UsageLimit) R.string.chat_tray_parked_resets else R.string.chat_tray_parked_recheck
+                Text(
+                    text = stringResource(resId, it),
+                    style = PersonaTheme.type.caption,
+                    color = palette.ink2,
+                )
+            }
+            reason?.let {
+                Text(
+                    text = it,
+                    style = PersonaTheme.type.caption,
+                    color = palette.ink2,
+                )
+            }
+            untilText?.let {
+                Text(
+                    text = stringResource(if (untilDue) R.string.chat_tray_parked_check_in_due else R.string.chat_tray_parked_deadline, it),
+                    style = PersonaTheme.type.caption,
+                    color = if (untilDue) palette.cautionText else palette.ink3,
+                )
+            }
+            watch?.let { w ->
+                val machine = w.machine.trim()
+                if (machine.isNotEmpty() && w.intervalS > 0) {
+                    Text(
+                        text = stringResource(R.string.chat_tray_parked_watch_machine, machine, w.intervalS),
+                        style = PersonaTheme.type.caption,
+                        color = palette.ink3,
+                    )
+                }
+                w.observation?.failure?.message?.trim()?.takeIf(String::isNotEmpty)?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = PersonaTheme.type.caption,
+                        color = palette.cautionText,
+                    )
+                }
+            }
+            contact?.channel?.trim()?.takeIf(String::isNotEmpty)?.let { channel ->
+                val sentTime = contact.sentAt?.trim()?.takeIf(String::isNotEmpty)?.let { raw ->
+                    parseAndFormatWaitDateTarget(raw, nowInstant, zone, locale) ?: raw
+                }
+                val meta = listOfNotNull(contact.sender?.trim()?.takeIf(String::isNotEmpty), sentTime)
+                    .joinToString(ParkedWaitSeparator)
+                Text(
+                    text = if (meta.isEmpty()) stringResource(R.string.chat_tray_parked_sent_via, channel)
+                    else stringResource(R.string.chat_tray_parked_sent_via_meta, channel, meta),
+                    style = PersonaTheme.type.caption,
+                    color = palette.ink3,
+                )
+                contact.request?.trim()?.takeIf(String::isNotEmpty)?.let { req ->
+                    Text(
+                        text = req,
+                        style = PersonaTheme.type.caption,
+                        color = palette.ink2,
+                    )
+                }
+                contactUrl?.let { url ->
+                    JTextButton(
+                        stringResource(R.string.chat_tray_parked_open_message),
+                        { val _ = runCatching { links.openUri(url) } },
+                        icon = PersonaIcons.openDocument,
+                    )
+                }
+            }
+            handoffTodo?.let { targetTodo ->
                 JTextButton(
-                    stringResource(R.string.chat_tray_parked_open_message),
+                    targetTodo.title.ifBlank { targetTodo.id },
+                    { openTask(host, targetTodo) },
+                    icon = PersonaIcons.openDocument,
+                )
+            }
+            sourceUrl?.let { url ->
+                JTextButton(
+                    stringResource(if (isPr) R.string.chat_tray_parked_view_pr else R.string.chat_tray_parked_open_source),
                     { val _ = runCatching { links.openUri(url) } },
                     icon = PersonaIcons.openDocument,
                 )
             }
-        }
-        handoffTodo?.let { targetTodo ->
-            JTextButton(
-                targetTodo.title.ifBlank { targetTodo.id },
-                { openTask(host, targetTodo) },
-                icon = PersonaIcons.openDocument,
-            )
-        }
-        sourceUrl?.let { url ->
-            JTextButton(
-                stringResource(if (isPr) R.string.chat_tray_parked_view_pr else R.string.chat_tray_parked_open_source),
-                { val _ = runCatching { links.openUri(url) } },
-                icon = PersonaIcons.openDocument,
-            )
         }
     }
 }

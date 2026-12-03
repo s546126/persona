@@ -39,6 +39,10 @@ describe("legacyOf", () => {
       done: "done",
     });
     expect(legacyOf(view("todo", "rest", inactive))).toBe("shelved");
+    // finished work seen over a day ago, still open: Check and close, as the web's rule 9a files it (#19378)
+    expect(legacyOf(view("todo", "finished_seen"))).toBe("check");
+    expect(legacyOf(view("todo", "finished_seen", inactive))).toBe("shelved");
+    expect(classify(local("check", "seen"), view("todo", "finished_seen"), facts(), NOW)).toEqual({ kind: "same" });
   });
 
   it("keeps #5732 closes and cancellations in their own sections, and live delivery awaiting review", () => {
@@ -164,7 +168,7 @@ describe("the decided differences: each case, and look-alikes that are not one",
     // the web reads as no wait at all
     {
       why: "finished_recent",
-      is: { local: local("done", "seen"), view: view("just_finished", "finished_recent") },
+      is: { local: local("check", "seen"), view: view("just_finished", "finished_recent") },
       not: [
         { local: local("done", "closed"), view: view("just_finished", "finished_recent") },
         { local: local("other", "rest"), view: view("just_finished", "finished_recent") },
@@ -172,10 +176,11 @@ describe("the decided differences: each case, and look-alikes that are not one",
     },
     { why: "finished_recent", is: { local: local("parked", "pr_open"), view: view("just_finished", "finished_recent") }, not: [] },
     { why: "finished_recent", is: { local: local("other", "rest"), view: view("just_finished", "finished_recent"), facts: facts({ prOpen: true }) }, not: [] },
-    // row 11, rule 9a: seen over a day ago and open is a To do; an open PR comes first
+    // row 11, rule 9a: seen over a day ago and open is a To do, which the web draws in Check and close as its own rule
+    // 9a files it (#19378); only accepted work, Done on the web, differs; an open PR comes first
     {
       why: "finished_seen",
-      is: { local: local("done", "seen"), view: view("todo", "finished_seen") },
+      is: { local: local("done", "accepted"), view: view("todo", "finished_seen") },
       not: [
         { local: local("done", "closed"), view: view("todo", "finished_seen") },
         { local: local("parked", "pr_open"), view: view("todo", "finished_seen") },

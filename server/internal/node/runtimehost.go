@@ -1086,7 +1086,7 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 			return
 		}
 		var moved []string
-		var agyPaneBackground map[string][]proto.BackgroundTask
+		var agy agyRowExtras
 		var waits map[runtimeInputKey]runtimeInputReport
 		if !h.isDaemon() { // a daemon's offline sessions are not resumed in this machine's terminal engine
 			if h.reportsInput() {
@@ -1094,7 +1094,7 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 			}
 			x := runtimeRowExtras(params, len(p.Sessions))
 			if h.id() == agyRuntimeID {
-				agyPaneBackground = agyPaneBackgroundFromRows(params)
+				agy = agyRowExtrasFrom(params)
 			}
 			h.setResume(x.resume)
 			// …nor read from this machine's transcripts: a daemon names none (runtimetranscript.go).
@@ -1112,7 +1112,7 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 		if cap(list) > 2*len(list)+8 { // the list shrank: keep no array of the old size
 			list = append(make([]proto.Session, 0, len(list)), list...)
 		}
-		rewatch, driven := rh.reg.setSessionList(h, list, agyPaneBackground, waits)
+		rewatch, driven := rh.reg.setSessionList(h, list, agy, waits)
 		for _, id := range driven { // started for the hub by another runtime: its cards go to the phone first here too
 			if h.peer != nil {
 				_ = h.peer.Notify("runtime.driven", map[string]any{"session_id": id})
@@ -1351,36 +1351,101 @@ func (rh *RuntimeHost) attestSessionOrigin(h *runtimeConn, params json.RawMessag
 			return nil, &rpc.Error{Code: "session_conflict", Message: "session_id already exists in session state"}
 		}
 	}
-	if err := rh.reg.bindAttestedAssistantWorker(h, p.SessionID, p.WorkerPID, requireFresh); err != nil {
+	if !requireFresh && n.guestOf(p.SessionID) != nil {
+		return nil, &rpc.Error{Code: "invalid_origin_token", Message: "guest session cannot attest inbox origin"}
+	}
+	if !requireFresh && !rec.allowTransition && n.assistantOrigin(p.SessionID) != originInbox {
+		return nil, &rpc.Error{Code: "invalid_origin_token", Message: "session is no longer origin inbox"}
+	}
+	if err := rh.reg.bindAttestedAssistantWorkerWithEpoch(h, p.SessionID, p.WorkerPID, requireFresh, !requireFresh, rec.epoch); err != nil {
 		if errors.Is(err, errAttestedSessionConflict) {
 			return nil, &rpc.Error{Code: "session_conflict", Message: err.Error()}
+		}
+		if errors.Is(err, errOriginTokenRevoked) {
+			return nil, &rpc.Error{Code: "invalid_origin_token", Message: err.Error()}
 		}
 		return nil, &rpc.Error{Code: "invalid_worker_pid", Message: err.Error()}
 	}
 	if n.state != nil {
-		st, exists := n.state.get(p.SessionID)
-		if !exists {
-			st = sessionState{
+		if !requireFresh && !rec.allowTransition {
+			stateValid := false
+			found := n.state.update(p.SessionID, func(st *sessionState) bool {
+				if st.Origin != originInbox || len(st.Guest) > 0 {
+					return false
+				}
+				stateValid = true
+				changed := false
+				if st.Launcher == "" && rec.launcher != "" {
+					st.Launcher = rec.launcher
+					changed = true
+				}
+				if st.Cwd == "" && rec.cwd != "" {
+					st.Cwd = rec.cwd
+					changed = true
+				}
+				if st.StartedAt.IsZero() {
+					st.StartedAt = time.Now().UTC()
+					changed = true
+				}
+				if !st.RuntimeAssistant {
+					st.RuntimeAssistant = true
+					changed = true
+				}
+				if !st.OriginKnown {
+					st.OriginKnown = true
+					changed = true
+				}
+				return changed
+			})
+			if !found || !stateValid || !rh.reg.originEpochMatches(p.SessionID, rec.epoch) {
+				rh.reg.clearAttestedWorkerPID(h, p.SessionID, p.WorkerPID)
+				return nil, &rpc.Error{Code: "invalid_origin_token", Message: "session is no longer origin inbox"}
+			}
+		} else if !requireFresh && rec.allowTransition {
+			guestBlocked := false
+			found := n.state.update(p.SessionID, func(st *sessionState) bool {
+				if len(st.Guest) > 0 {
+					guestBlocked = true
+					return false
+				}
+				if st.Launcher == "" {
+					st.Launcher = rec.launcher
+				}
+				if st.Cwd == "" {
+					st.Cwd = rec.cwd
+				}
+				if st.StartedAt.IsZero() {
+					st.StartedAt = time.Now().UTC()
+				}
+				st.RuntimeAssistant = true
+				st.Origin = originInbox
+				st.OriginKnown = true
+				return true
+			})
+			if guestBlocked || !rh.reg.originEpochMatches(p.SessionID, rec.epoch) {
+				rh.reg.clearAttestedWorkerPID(h, p.SessionID, p.WorkerPID)
+				return nil, &rpc.Error{Code: "invalid_origin_token", Message: "session cannot attest inbox origin"}
+			}
+			if !found {
+				n.state.put(p.SessionID, sessionState{
+					Launcher:         rec.launcher,
+					Cwd:              rec.cwd,
+					StartedAt:        time.Now().UTC(),
+					RuntimeAssistant: true,
+					Origin:           originInbox,
+					OriginKnown:      true,
+				})
+			}
+		} else {
+			n.state.put(p.SessionID, sessionState{
 				Launcher:         rec.launcher,
 				Cwd:              rec.cwd,
 				StartedAt:        time.Now().UTC(),
 				RuntimeAssistant: true,
-			}
-		} else {
-			if st.Launcher == "" {
-				st.Launcher = rec.launcher
-			}
-			if st.Cwd == "" {
-				st.Cwd = rec.cwd
-			}
-			if st.StartedAt.IsZero() {
-				st.StartedAt = time.Now().UTC()
-			}
-			st.RuntimeAssistant = true
+				Origin:           originInbox,
+				OriginKnown:      true,
+			})
 		}
-		st.Origin = originInbox
-		st.OriginKnown = true
-		n.state.put(p.SessionID, st)
 	}
 	rh.reg.recordOriginAttested(rec, p.SessionID)
 	return map[string]any{"ok": true}, nil

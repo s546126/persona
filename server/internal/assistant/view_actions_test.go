@@ -3,15 +3,24 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func TestViewReplyValidatedByServer(t *testing.T) {
@@ -140,4 +149,477 @@ func TestViewActionRouteUsesStoredReplyAndPreservesOutbox(t *testing.T) {
 	if f.sent() != 0 {
 		t.Fatal("missing source conversation received a message")
 	}
+}
+
+type memViewActionStore struct {
+	feedScopeViewsStore
+	mu      sync.Mutex
+	rows    map[string]*db.AssistantViewActionRow
+	settled chan db.AssistantViewActionRow
+}
+
+func newMemViewActionStore(rows ...db.AssistantViewActionRow) *memViewActionStore {
+	st := &memViewActionStore{
+		rows:    map[string]*db.AssistantViewActionRow{},
+		settled: make(chan db.AssistantViewActionRow, 16),
+	}
+	for _, r := range rows {
+		cp := r
+		if cp.Status == "" {
+			cp.Status = "pending"
+		}
+		st.rows[cp.Conversation+"\x00"+cp.Key] = &cp
+	}
+	return st
+}
+
+func (m *memViewActionStore) AssistantViewAction(_ context.Context, conversation, key string) (*db.AssistantViewActionRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.rows[conversation+"\x00"+key]
+	if !ok {
+		return nil, nil
+	}
+	cp := *r
+	return &cp, nil
+}
+
+func (m *memViewActionStore) AssistantViewActions(_ context.Context, conversation string) ([]db.AssistantViewActionRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []db.AssistantViewActionRow
+	for _, r := range m.rows {
+		if r.Conversation == conversation {
+			out = append(out, *r)
+		}
+	}
+	return out, nil
+}
+
+func (m *memViewActionStore) ClaimAssistantViewDelivery(_ context.Context, conversation, key string, until time.Time) (*db.AssistantViewActionRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.rows[conversation+"\x00"+key]
+	if !ok || r.Status != "pending" {
+		return nil, nil
+	}
+	now := time.Now().UTC()
+	if !r.LeaseUntil.IsZero() && !r.LeaseUntil.Before(now) {
+		return nil, nil
+	}
+	r.LeaseUntil = until.UTC().Truncate(time.Microsecond)
+	r.UpdatedAt = now
+	cp := *r
+	return &cp, nil
+}
+
+func (m *memViewActionStore) SettleAssistantViewDelivery(_ context.Context, conversation, key string, lease time.Time, status, reason string) error {
+	m.mu.Lock()
+	r, ok := m.rows[conversation+"\x00"+key]
+	if !ok || r.Status != "pending" || !r.LeaseUntil.Equal(lease) {
+		m.mu.Unlock()
+		return errors.New("assistant action delivery lease changed")
+	}
+	r.Status = status
+	r.Error = reason
+	r.Revision++
+	r.LeaseUntil = time.Time{}
+	r.UpdatedAt = time.Now().UTC()
+	cp := *r
+	m.mu.Unlock()
+	select {
+	case m.settled <- cp:
+	default:
+	}
+	return nil
+}
+
+func (m *memViewActionStore) PendingAssistantViewActions(_ context.Context, limit int) ([]db.AssistantViewActionRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now().UTC()
+	var out []db.AssistantViewActionRow
+	for _, r := range m.rows {
+		if r.Status != "pending" {
+			continue
+		}
+		if !r.LeaseUntil.IsZero() && !r.LeaseUntil.Before(now) {
+			continue
+		}
+		out = append(out, *r)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func TestDeliverViewActionRetriesBusyAndCompacting(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		err        error
+		wantReason string
+	}{
+		{
+			name:       "busy rpc error",
+			err:        &rpc.Error{Code: assistantwire.CodeConversationBusy, Message: "conversation is busy"},
+			wantReason: i18n.T(i18n.ZhHans, "assistant-undelivered.busy"),
+		},
+		{
+			name:       "wrapped busy rpc error",
+			err:        fmt.Errorf("send once: %w", &rpc.Error{Code: assistantwire.CodeConversationBusy, Message: "busy"}),
+			wantReason: i18n.T(i18n.ZhHans, "assistant-undelivered.busy"),
+		},
+		{
+			name: "logical switching busy",
+			err: &rpc.Error{
+				Code:    assistantwire.CodeConversationBusy,
+				Message: "switching",
+				Data:    json.RawMessage(`{"reason":"` + logicalSwitchingReason + `"}`),
+			},
+			wantReason: i18n.T(i18n.ZhHans, "assistant-undelivered.switch_pending"),
+		},
+		{
+			name:       "compacting rpc error",
+			err:        &rpc.Error{Code: assistantwire.CodeConversationCompacting, Message: "conversation is compacting"},
+			wantReason: i18n.T(i18n.ZhHans, "assistant-undelivered.compacting"),
+		},
+		{
+			name:       "wrapped compacting rpc error",
+			err:        fmt.Errorf("relay: %w", &rpc.Error{Code: assistantwire.CodeConversationCompacting, Message: "compacting"}),
+			wantReason: i18n.T(i18n.ZhHans, "assistant-undelivered.compacting"),
+		},
+		{
+			name:       "undelivered ahead rpc error",
+			err:        &rpc.Error{Code: assistantwire.CodeUndeliveredAhead, Message: "older messages waiting"},
+			wantReason: i18n.T(i18n.ZhHans, "assistant-undelivered.behind"),
+		},
+		{
+			name:       "adapter busy rpc error",
+			err:        &rpc.Error{Code: "adapter_busy", Message: "adapter busy"},
+			wantReason: i18n.T(i18n.ZhHans, "assistant-undelivered.busy"),
+		},
+		{
+			name:       "node reconnecting rpc error",
+			err:        &rpc.Error{Code: devicewire.CodeNodeReconnecting, Message: "reconnecting"},
+			wantReason: i18n.T(i18n.ZhHans, "assistant-view_actions.waiting_machine"),
+		},
+		{
+			name:       "direct apierr offline",
+			err:        apierr.ErrOffline,
+			wantReason: i18n.T(i18n.ZhHans, "assistant-view_actions.waiting_machine"),
+		},
+		{
+			name:       "bus wrapped offline codedError",
+			err:        busError(&rpc.Error{Code: assistantwire.CodeMachineOffline, Message: "offline"}),
+			wantReason: i18n.T(i18n.ZhHans, "assistant-view_actions.waiting_machine"),
+		},
+		{
+			name:       "bus wrapped no device codedError",
+			err:        busError(&rpc.Error{Code: assistantwire.CodeNoDevice, Message: "no device"}),
+			wantReason: i18n.T(i18n.ZhHans, "assistant-view_actions.waiting_machine"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			conv := "main-1"
+			key := "view_busy"
+			msgID := "view-reply-" + randomHex(8)
+			row := db.AssistantViewActionRow{
+				Conversation: conv,
+				Key:          key,
+				Action:       "yes",
+				ClientMsgID:  "client-1",
+				MessageID:    msgID,
+				MachineID:    "server",
+				Text:         "Trusted reply",
+				Status:       "pending",
+				At:           time.Now().UTC(),
+			}
+			st := newMemViewActionStore(row)
+			f := newFakeHub().withMachine()
+			f.setSessions("server", proto.Session{SessionID: conv, MachineID: "server", Assistant: true, Status: proto.StatusWorking})
+
+			var mu sync.Mutex
+			sendErr := tc.err
+			var sentIDs []string
+			f.answerNode(DeviceSessionSendOnce, func(_ string, raw json.RawMessage) (any, error) {
+				var p map[string]any
+				_ = json.Unmarshal(raw, &p)
+				mu.Lock()
+				id, _ := p["client_msg_id"].(string)
+				sentIDs = append(sentIDs, id)
+				err := sendErr
+				mu.Unlock()
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{}, nil
+			})
+
+			s := newServiceOn(t, f, st)
+			s.deliverViewAction(ctx, conv, key)
+
+			got, err := st.AssistantViewAction(ctx, conv, key)
+			if err != nil || got == nil {
+				t.Fatalf("AssistantViewAction: %+v %v", got, err)
+			}
+			if got.Status != "pending" {
+				t.Fatalf("status after retryable error = %q (error=%q), want pending", got.Status, got.Error)
+			}
+			if got.Error != tc.wantReason {
+				t.Fatalf("waiting reason = %q, want %q", got.Error, tc.wantReason)
+			}
+
+			mu.Lock()
+			sendErr = nil
+			mu.Unlock()
+
+			s.deliverViewAction(ctx, conv, key)
+
+			got, err = st.AssistantViewAction(ctx, conv, key)
+			if err != nil || got == nil {
+				t.Fatalf("AssistantViewAction after retry: %+v %v", got, err)
+			}
+			if got.Status != "sent" || got.Error != "" {
+				t.Fatalf("after retry got status=%q error=%q, want sent with empty error", got.Status, got.Error)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(sentIDs) != 2 || sentIDs[0] != msgID || sentIDs[1] != msgID {
+				t.Fatalf("sent client_msg_ids = %v, want [%s %s]", sentIDs, msgID, msgID)
+			}
+		})
+	}
+}
+
+func TestViewActionLoopWakesOnIdleAndCompactionSettled(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		firstErr   error
+		stillBusy  proto.Session
+		settledSes proto.Session
+	}{
+		{
+			name:       "busy_to_idle",
+			firstErr:   &rpc.Error{Code: assistantwire.CodeConversationBusy, Message: "busy"},
+			stillBusy:  proto.Session{SessionID: "main-wake", MachineID: "server", Assistant: true, Status: proto.StatusWorking},
+			settledSes: proto.Session{SessionID: "main-wake", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
+		},
+		{
+			name:     "compacting_to_done",
+			firstErr: &rpc.Error{Code: assistantwire.CodeConversationCompacting, Message: "compacting"},
+			stillBusy: proto.Session{
+				SessionID:  "main-wake",
+				MachineID:  "server",
+				Assistant:  true,
+				Status:     proto.StatusIdle,
+				Compaction: &proto.Compaction{State: proto.CompactionRunning},
+			},
+			settledSes: proto.Session{
+				SessionID:  "main-wake",
+				MachineID:  "server",
+				Assistant:  true,
+				Status:     proto.StatusIdle,
+				Compaction: &proto.Compaction{State: proto.CompactionDone},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			oldTick := viewActionTick
+			viewActionTick = time.Hour
+			t.Cleanup(func() { viewActionTick = oldTick })
+
+			conv := "main-wake"
+			key := "view_wake"
+			st := newMemViewActionStore(db.AssistantViewActionRow{
+				Conversation: conv,
+				Key:          key,
+				Action:       "go",
+				ClientMsgID:  "client-wake",
+				MessageID:    "view-reply-wake",
+				MachineID:    "server",
+				Text:         "Proceed",
+				Status:       "pending",
+				At:           time.Now().UTC(),
+			})
+			f := newFakeHub().withMachine()
+			f.setSessions("server", tc.stillBusy)
+
+			var mu sync.Mutex
+			sendErr := tc.firstErr
+			calls := 0
+			f.answerNode(DeviceSessionSendOnce, func(_ string, _ json.RawMessage) (any, error) {
+				mu.Lock()
+				calls++
+				err := sendErr
+				mu.Unlock()
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{}, nil
+			})
+
+			s := newServiceOn(t, f, st)
+			loopCtx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				s.viewActionLoop(loopCtx)
+			}()
+			t.Cleanup(func() {
+				cancel()
+				<-done
+			})
+
+			// Wait for initial pass to observe busy/compacting and settle as pending.
+			select {
+			case first := <-st.settled:
+				if first.Status != "pending" {
+					t.Fatalf("initial status = %q, want pending", first.Status)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("timed out waiting for initial viewActionLoop pass")
+			}
+
+			// Reporting the conversation as still busy/compacting must not wake the loop.
+			s.SessionsChanged(context.Background(), DeviceSessions{MachineID: "server", Sessions: []proto.Session{tc.stillBusy}})
+
+			// Conversation settles and node accepts the message: SessionsChanged wakes viewActionLoop immediately.
+			mu.Lock()
+			sendErr = nil
+			mu.Unlock()
+			f.setSessions("server", tc.settledSes)
+			s.SessionsChanged(context.Background(), DeviceSessions{MachineID: "server", Sessions: []proto.Session{tc.settledSes}})
+
+			select {
+			case second := <-st.settled:
+				if second.Status != "sent" || second.Error != "" {
+					t.Fatalf("settled status = %q error = %q, want sent with empty error", second.Status, second.Error)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("timed out waiting for viewActionLoop wake-on-idle retry")
+			}
+
+			mu.Lock()
+			gotCalls := calls
+			mu.Unlock()
+			if gotCalls != 2 {
+				t.Fatalf("sendOnce calls = %d, want 2", gotCalls)
+			}
+		})
+	}
+}
+
+func TestDeliverViewActionTerminalFailuresAndGiveUp(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"permission denied", &rpc.Error{Code: "permission_denied", Message: "forbidden"}},
+		{"session not found", &rpc.Error{Code: codeSessionNotFound, Message: "session not found"}},
+		{"bad request", &rpc.Error{Code: CodeBadRequest, Message: "invalid params"}},
+		{"uncoded uncertain error", errors.New("delivery interrupted")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			conv := "main-fail"
+			key := "view_fail"
+			st := newMemViewActionStore(db.AssistantViewActionRow{
+				Conversation: conv,
+				Key:          key,
+				Action:       "yes",
+				ClientMsgID:  "client-fail",
+				MessageID:    "view-reply-fail",
+				MachineID:    "server",
+				Text:         "Trusted reply",
+				Status:       "pending",
+				At:           time.Now().UTC(),
+			})
+			f := newFakeHub().withMachine()
+			f.setSessions("server", proto.Session{SessionID: conv, MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+
+			calls := 0
+			f.answerNode(DeviceSessionSendOnce, func(_ string, _ json.RawMessage) (any, error) {
+				calls++
+				return nil, tc.err
+			})
+
+			s := newServiceOn(t, f, st)
+			s.deliverViewAction(ctx, conv, key)
+			s.deliverViewAction(ctx, conv, key)
+
+			got, err := st.AssistantViewAction(ctx, conv, key)
+			if err != nil || got == nil {
+				t.Fatalf("AssistantViewAction: %+v %v", got, err)
+			}
+			if got.Status != "failed" || !strings.Contains(got.Error, tc.err.Error()) {
+				t.Fatalf("got status=%q error=%q, want failed containing %q", got.Status, got.Error, tc.err.Error())
+			}
+			if calls != 1 {
+				t.Fatalf("sendOnce calls = %d, want 1", calls)
+			}
+		})
+	}
+
+	t.Run("give up after retry TTL expires on busy", func(t *testing.T) {
+		ctx := context.Background()
+		conv := "main-expired"
+		key := "view_expired"
+		st := newMemViewActionStore(db.AssistantViewActionRow{
+			Conversation: conv,
+			Key:          key,
+			Action:       "yes",
+			ClientMsgID:  "client-exp",
+			MessageID:    "view-reply-exp",
+			MachineID:    "server",
+			Text:         "Trusted reply",
+			Status:       "pending",
+			At:           time.Now().UTC().Add(-viewActionGiveUp - time.Minute),
+		})
+		f := newFakeHub().withMachine()
+		f.setSessions("server", proto.Session{SessionID: conv, MachineID: "server", Assistant: true, Status: proto.StatusWorking})
+		f.answerNode(DeviceSessionSendOnce, func(_ string, _ json.RawMessage) (any, error) {
+			return nil, &rpc.Error{Code: assistantwire.CodeConversationBusy, Message: "still busy"}
+		})
+
+		s := newServiceOn(t, f, st)
+		s.deliverViewAction(ctx, conv, key)
+
+		got, err := st.AssistantViewAction(ctx, conv, key)
+		if err != nil || got == nil {
+			t.Fatalf("AssistantViewAction: %+v %v", got, err)
+		}
+		if got.Status != "failed" || !strings.Contains(got.Error, "still busy") {
+			t.Fatalf("expired busy got status=%q error=%q, want failed", got.Status, got.Error)
+		}
+	})
+
+	t.Run("give up after retry TTL expires when session offline", func(t *testing.T) {
+		ctx := context.Background()
+		conv := "main-expired-offline"
+		key := "view_expired_offline"
+		st := newMemViewActionStore(db.AssistantViewActionRow{
+			Conversation: conv,
+			Key:          key,
+			Action:       "yes",
+			ClientMsgID:  "client-exp-off",
+			MessageID:    "view-reply-exp-off",
+			MachineID:    "server",
+			Text:         "Trusted reply",
+			Status:       "pending",
+			At:           time.Now().UTC().Add(-viewActionGiveUp - time.Minute),
+		})
+		f := newFakeHub().withMachine()
+		s := newServiceOn(t, f, st)
+		s.deliverViewAction(ctx, conv, key)
+
+		got, err := st.AssistantViewAction(ctx, conv, key)
+		if err != nil || got == nil {
+			t.Fatalf("AssistantViewAction: %+v %v", got, err)
+		}
+		if got.Status != "failed" {
+			t.Fatalf("expired offline got status=%q error=%q, want failed", got.Status, got.Error)
+		}
+	})
 }

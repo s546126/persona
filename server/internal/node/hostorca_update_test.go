@@ -256,6 +256,19 @@ func TestOrcaUpdateInventoryWithTheRunningBridge(t *testing.T) {
 	orcaClient = func() *orcart.Client { return &orcart.Client{MetaPath: o.MetaPath} }
 	orcaBridgePoll = 50 * time.Millisecond
 	n, _ := runtimeNode(t)
+	n.machineID, n.uid = "fixture-machine", "fixture-uid"
+	n.stateReady = make(chan struct{})
+	close(n.stateReady)
+	n.codices = newCodexRegistry()
+	n.codices.scan = func() []codexProcess { return nil }
+	n.codices.checked = func() ([]codexProcess, bool) { return nil, true }
+	n.configureCodex(proto.CodexConfig{})
+	n.configured()
+	off := false
+	n.eng.botmux = &off
+	h := newOrcaHost(&orcart.Client{MetaPath: o.MetaPath})
+	h.scan = (&fakeProcs{}).scan
+	n.hosts = host.NewRegistry(h)
 	n.runtimeHost.setOrcaBridge(true)
 	t.Cleanup(func() {
 		n.runtimeHost.setOrcaBridge(false)
@@ -275,19 +288,6 @@ func TestOrcaUpdateInventoryWithTheRunningBridge(t *testing.T) {
 		}
 		return false
 	})
-	n.machineID, n.uid = "fixture-machine", "fixture-uid"
-	n.stateReady = make(chan struct{})
-	close(n.stateReady)
-	n.codices = newCodexRegistry()
-	n.codices.scan = func() []codexProcess { return nil }
-	n.codices.checked = func() ([]codexProcess, bool) { return nil, true }
-	n.configureCodex(proto.CodexConfig{})
-	n.configured()
-	off := false
-	n.eng.botmux = &off
-	h := newOrcaHost(&orcart.Client{MetaPath: o.MetaPath})
-	h.scan = (&fakeProcs{}).scan
-	n.hosts = host.NewRegistry(h)
 	target := nodeclient.UpdateInventoryTarget{Manager: "m-fixture", Main: remoteRaw, Machine: n.machineID, MachineUID: n.uid,
 		AuthorityRevision: strings.Repeat("a", 64)}
 	out, err := n.collectUpdateInventory(context.Background(), target, emptyUpdateCensus)

@@ -245,7 +245,7 @@ func (s *Service) scopedLedgerUserDecisions(ctx context.Context, machine, sessio
 		if e.By != "user" || e.Status != "active" {
 			continue
 		}
-		if e.ExpiresAt != nil && !e.ExpiresAt.After(now) {
+		if !e.ExpiresAt.IsZero() && !e.ExpiresAt.After(now) {
 			continue
 		}
 		if main {

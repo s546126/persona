@@ -231,8 +231,12 @@ var goTypes = map[string]any{
 
 	// The manager asks a routine_facts contribution with the generated wire params and reads its answer into the
 	// generated result (extmgr/routine_contributions.go), re-checking it before the routine uses it.
-	"RoutineFactsParams": wire.RoutineFactsParams{},
-	"RoutineFactsResult": wire.RoutineFactsResult{},
+	"RoutineFactsParams":       wire.RoutineFactsParams{},
+	"RoutineFactsResult":       wire.RoutineFactsResult{},
+	"InboxScopeListParams":     wire.InboxScopeListParams{},
+	"InboxScopeListResult":     wire.InboxScopeListResult{},
+	"InboxScopeChannelsParams": wire.InboxScopeChannelsParams{},
+	"InboxScopeChannelsResult": wire.InboxScopeChannelsResult{},
 
 	// The manager asks a model_channels contribution with the generated wire params and reads its live spec into
 	// the generated result (extmgr/extension_model_channels.go), validating before applying to stored channels.

@@ -139,8 +139,10 @@ export const register: Register = on => {
     try {
       return await next(e)
     } finally {
-      compacting = false
-      compactionReport = queueCompactionReport($, compactionReport, 'end', compactTrigger)
+      if (compacting) {
+        compacting = false
+        compactionReport = queueCompactionReport($, compactionReport, 'end', compactTrigger)
+      }
     }
   })
 

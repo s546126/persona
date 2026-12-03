@@ -427,6 +427,9 @@ func (s *Service) workerRefusal(ctx context.Context, machine, self string) error
 // ---- assistant.leaders ----
 
 func (s *Service) getLeaders(ctx context.Context) (string, error) {
+	if err := s.repairDirectionLeaders(ctx); err != nil {
+		return "", err
+	}
 	list := s.settings(ctx).Leaders
 	if len(list) == 0 {
 		return "[] (none: only the main conversation supervises)", nil
@@ -477,6 +480,9 @@ func (s *Service) leadersChange(ctx context.Context, cfg Settings, in []string) 
 				if !sameLeaders(v.Leaders, before) {
 					return fmt.Errorf("assistant.leaders changed after the card was shown, so nothing was saved: get it and set it again for a new card (%w)", approvalops.ErrStale)
 				}
+				if err := s.checkDirectionsAvailable(ctx, list); err != nil {
+					return fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
+				}
 				v.Leaders = list
 				s.directionRolesChanged(ctx, before, list)
 				return nil
@@ -510,7 +516,7 @@ func (s *Service) leaderCandidateSession(ctx context.Context, cfg Settings, id s
 			return proto.Session{}, false
 		}
 		c, ok := s.session(ctx, machine, id)
-		if !ok || !c.Assistant || c.IsDeleted() {
+		if !ok || !c.Assistant || c.Archived || c.IsDeleted() {
 			return proto.Session{}, false
 		}
 		if c.Origin == OriginMeeting || isMeetingRoomCwd(c.Cwd) || s.isGuest(ctx, machine, id) {
@@ -554,10 +560,14 @@ func (s *Service) leaderCandidateSession(ctx context.Context, cfg Settings, id s
 // non-guest Persona conversation on any computer owned by this manager other than the main one and the background
 // supervisor, at most leadersMost.
 func (s *Service) leaderList(ctx context.Context, cfg Settings, in []string) ([]string, error) {
+	inactive, err := s.inactiveDirectionLeaders(ctx, cfg.Leaders)
+	if err != nil {
+		return nil, err
+	}
 	list := []string{}
 	for _, id := range in {
 		id = strings.TrimSpace(id)
-		if id == "" || slices.Contains(list, id) {
+		if id == "" || slices.Contains(list, id) || slices.Contains(inactive, id) {
 			continue
 		}
 		if id == cfg.Main {
@@ -568,6 +578,10 @@ func (s *Service) leaderList(ctx context.Context, cfg Settings, in []string) ([]
 		}
 		if d := s.directionOf(id); d != nil && d.Outside != nil {
 			list = append(list, id) // a created conversationless direction survives whole-list edits
+			continue
+		}
+		if slices.Contains(cfg.Leaders, id) {
+			list = append(list, id)
 			continue
 		}
 		if _, _, ok := s.leaderCandidateSession(ctx, cfg, id); !ok {

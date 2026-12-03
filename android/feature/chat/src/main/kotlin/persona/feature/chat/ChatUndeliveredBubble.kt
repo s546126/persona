@@ -58,6 +58,7 @@ internal fun UndeliveredBubble(
     nowMillis: Long? = null,
 ) {
     val failed = message.gaveUp
+    val queued = message.isQueued
     val expired = message.isReceiptExpired
     val canRetry = message.canRetry && canSend
     val canDelete = message.canDelete
@@ -68,7 +69,7 @@ internal fun UndeliveredBubble(
     val deleteLabel = stringResource(if (expired) R.string.chat_undelivered_ignore else R.string.chat_delivery_delete)
     val spoken = when {
         expired && canRetry && onAction != null -> stringResource(R.string.chat_undelivered_expired_spoken)
-        message.hasDeliveryReason -> status
+        message.hasDeliveryReason || queued -> status
         !failed -> stringResource(R.string.chat_undelivered_waiting_spoken)
         canRetry && onAction != null -> stringResource(R.string.chat_undelivered_failed_spoken)
         else -> status
@@ -85,6 +86,7 @@ internal fun UndeliveredBubble(
             leading = if (glass) ({
                 UndeliveredMarkButton(
                     failed = failed,
+                    queued = queued,
                     canRetry = canRetry,
                     canDelete = canDelete,
                     retryLabel = retryLabel,
@@ -99,7 +101,11 @@ internal fun UndeliveredBubble(
             status,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             style = PersonaTheme.type.caption,
-            color = if (failed) PersonaTheme.palette.danger.text else PersonaTheme.palette.cautionText,
+            color = when {
+                failed -> PersonaTheme.palette.danger.text
+                queued -> PersonaTheme.palette.ink2
+                else -> PersonaTheme.palette.cautionText
+            },
             textAlign = TextAlign.End,
         )
         message.images.takeIf { it > 0 }?.let { count ->
@@ -154,6 +160,9 @@ internal fun undeliveredStatusText(message: UndeliveredMessage, failed: Boolean,
         return if (left == null) base
         else stringResource(R.string.chat_undelivered_status_with_countdown, base, stringResource(R.string.chat_undelivered_time_left, left))
     }
+    if (message.isQueued) {
+        return message.error?.takeIf(String::isNotBlank) ?: stringResource(R.string.chat_undelivered_queued_default)
+    }
     if (message.deleteOnly && !message.error.isNullOrBlank()) return message.error.orEmpty()
     val reason = message.error?.takeIf(String::isNotBlank) ?: stringResource(R.string.chat_undelivered_default_reason)
     return stringResource(if (failed) R.string.chat_undelivered_failed else R.string.chat_undelivered_waiting, reason)
@@ -162,6 +171,7 @@ internal fun undeliveredStatusText(message: UndeliveredMessage, failed: Boolean,
 @Composable
 private fun UndeliveredMarkButton(
     failed: Boolean,
+    queued: Boolean,
     canRetry: Boolean,
     canDelete: Boolean,
     retryLabel: String,
@@ -193,7 +203,11 @@ private fun UndeliveredMarkButton(
             if (failed) PersonaIcons.errorFilled else PersonaIcons.time,
             null,
             size = if (failed) Tokens.Size.iconXS else Tokens.Size.markS,
-            tint = if (failed) palette.danger.dot else palette.cautionText,
+            tint = when {
+                failed -> palette.danger.dot
+                queued -> palette.ink2
+                else -> palette.cautionText
+            },
             decorative = true,
         )
         if (actions.isNotEmpty()) {

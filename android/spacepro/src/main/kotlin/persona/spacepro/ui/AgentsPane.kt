@@ -1,6 +1,5 @@
 package persona.spacepro.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,135 +9,140 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonDefaults
-import com.pico.spatial.ui.design.Chip
+import com.pico.spatial.ui.design.Divider
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
-import persona.core.contracts.Machine
+import kotlinx.coroutines.CancellationException
+import persona.core.contracts.AgentState
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
+import persona.core.contracts.api.AgentLauncher
+import persona.core.contracts.api.ConnectionState
 import persona.spacepro.R
 import persona.spacepro.state.AgentQuickFilter
 import persona.spacepro.state.SpatialUiState
 import persona.spacepro.state.WorkspaceMode
 
-/**
- * Agents workspace (Super Rule 4): designed for people collaborating directly with Claude Code,
- * Codex, Orca, and herdr. Launches live companion Subwindows, detached Agent WindowContainers,
- * and floating spatial Remote Screen windows.
- * Enforces max 1 primary filled CTA per panel (CE-010/CE-014), >=60dp hit targets, and >=16dp gaps.
- */
 @Composable
 fun AgentsPane(
     state: SpatialUiState,
     onSelectFilter: (AgentQuickFilter) -> Unit,
     onInspectSession: (SessionKey) -> Unit,
-    onPopOutSession: (SessionKey) -> Unit,
-    onOpenRemoteScreen: (Machine) -> Unit,
-    onEnterDemo: () -> Unit,
+    loadLaunchers: suspend (String) -> List<AgentLauncher>,
+    onStartQuickAgent: (String, AgentLauncher) -> Unit,
+    onOpenConnectionSettings: () -> Unit,
 ) {
-    if (state.workspaceMode == WorkspaceMode.Unpaired) {
-        Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
-            ) {
-                Text(
-                    text = stringResource(R.string.spacepro_no_agents),
-                    style = spatialSubtitleStyle(),
-                    color = PicoTheme.colorScheme.labelSecondary,
-                )
-                Button(
-                    onClick = onEnterDemo,
-                    size = ButtonDefaults.Regular,
-                    modifier = Modifier.spatialHitTarget(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PicoTheme.colorScheme.fillPrimary,
-                        contentColor = PicoTheme.colorScheme.labelPrimaryLight,
-                    ),
-                ) {
-                    Text(text = stringResource(R.string.spacepro_try_demo), style = spatialBodyStyle(), maxLines = 1)
-                }
-            }
-        }
-        return
+    val sessions = remember(state.sessions, state.selectedMachineFilterId, state.agentFilter) {
+        state.filteredAgentSessions
     }
-
-    val machineLookup = state.machines.associateBy { it.id }
-    val sessions = state.filteredAgentSessions
+    val machines = remember(state.machines) { state.machines.associateBy { it.id } }
+    val target = if (state.selectedMachineFilterId == null) state.machines.firstOrNull { it.online } else machines[state.selectedMachineFilterId]
+    val live = state.workspaceMode as? WorkspaceMode.Live
+    var choosingLauncher by remember(live?.hubId, target?.id, live?.connectionState) { mutableStateOf(false) }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
         ) {
-            FilterChipButton(
-                label = stringResource(R.string.spacepro_filter_all),
-                selected = state.agentFilter == AgentQuickFilter.All,
-                onClick = { onSelectFilter(AgentQuickFilter.All) },
-            )
-            FilterChipButton(
-                label = stringResource(R.string.spacepro_filter_needs_you),
-                selected = state.agentFilter == AgentQuickFilter.NeedsYou,
-                onClick = { onSelectFilter(AgentQuickFilter.NeedsYou) },
-            )
-            FilterChipButton(
-                label = stringResource(R.string.spacepro_filter_working),
-                selected = state.agentFilter == AgentQuickFilter.Working,
-                onClick = { onSelectFilter(AgentQuickFilter.Working) },
-            )
+            Row(
+                modifier = Modifier.glassCardSurface(radius = SpatialTokens.PillRadius).padding(3.dp),
+            ) {
+                AgentQuickFilter.entries.forEach { filter ->
+                    val title = when (filter) {
+                        AgentQuickFilter.All -> R.string.spacepro_filter_all
+                        AgentQuickFilter.NeedsYou -> R.string.spacepro_filter_needs_you
+                        AgentQuickFilter.Working -> R.string.spacepro_filter_working
+                    }
+                    SpatialSegment(stringResource(title), selected = state.agentFilter == filter) {
+                        onSelectFilter(filter)
+                    }
+                }
+            }
             Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = stringResource(R.string.spacepro_sessions_count, sessions.size),
-                style = spatialMetaStyle(),
-                color = PicoTheme.colorScheme.labelTertiary,
-            )
+            if (live?.connectionState == ConnectionState.Online && target?.online == true) {
+                Button(
+                    onClick = { choosingLauncher = !choosingLauncher },
+                    enabled = !state.startingQuickAgent,
+                    size = ButtonDefaults.Regular,
+                    modifier = Modifier.spatialHitTarget(),
+                    leadingIcon = { SpatialLeadingIcon(R.drawable.ic_spacepro_add) },
+                ) {
+                    Text(stringResource(
+                        if (state.startingQuickAgent) R.string.spacepro_starting_agent_session
+                        else R.string.spacepro_new_agent_session,
+                    ), style = spatialBodyStyle(), maxLines = 1)
+                }
+            }
         }
 
-        if (sessions.isEmpty()) {
+        if (choosingLauncher && target != null) {
+            LauncherPicker(target.id, target.displayName, loadLaunchers) { launcher ->
+                choosingLauncher = false
+                onStartQuickAgent(target.id, launcher)
+            }
+        } else if (sessions.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = stringResource(R.string.spacepro_no_agents),
-                    style = spatialBodyStyle(),
-                    color = PicoTheme.colorScheme.labelSecondary,
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
+                ) {
+                    val message = when {
+                        live != null && live.connectionState == ConnectionState.Connecting -> R.string.spacepro_connecting_badge
+                        live != null && live.connectionState != ConnectionState.Online -> R.string.spacepro_sessions_offline
+                        state.agentFilter != AgentQuickFilter.All -> R.string.spacepro_no_agents
+                        else -> R.string.spacepro_no_sessions_yet
+                    }
+                    SessionMark(R.drawable.ic_lucide_messages_square)
+                    Text(stringResource(message), style = spatialSubtitleStyle(), color = PicoTheme.colorScheme.labelPrimary)
+                    if (live != null && live.connectionState != ConnectionState.Online) {
+                        Button(onClick = onOpenConnectionSettings, modifier = Modifier.spatialHitTarget()) {
+                            Text(stringResource(R.string.spacepro_settings_connection), maxLines = 1)
+                        }
+                    } else if (state.agentFilter != AgentQuickFilter.All) {
+                        Button(onClick = { onSelectFilter(AgentQuickFilter.All) }, modifier = Modifier.spatialHitTarget()) {
+                            Text(stringResource(R.string.spacepro_all_sessions), maxLines = 1)
+                        }
+                    }
+                }
             }
         } else {
-            val primaryCardKey = state.selectedAgentSessionKey ?: sessions.firstOrNull()?.key
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
-            ) {
-                itemsIndexed(sessions, key = { _, it -> it.key.path }) { _, session ->
-                    val machine = machineLookup[session.machineId]
-                    AgentSessionCard(
-                        session = session,
-                        machine = machine,
-                        selected = state.selectedAgentSessionKey == session.key,
-                        isPrimaryCta = session.key == primaryCardKey,
-                        onInspect = { onInspectSession(session.key) },
-                        onPopOut = { onPopOutSession(session.key) },
-                        onOpenRemoteScreen = machine?.let { m -> { onOpenRemoteScreen(m) } },
-                    )
+            val waiting = sessions.count { it.foldedState == AgentState.NeedsYou }
+            val split = state.agentFilter == AgentQuickFilter.All && waiting in 1 until sessions.size
+            LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                itemsIndexed(sessions, key = { _, session -> session.key.path }) { index, session ->
+                    if (split && (index == 0 || index == waiting)) {
+                        val label = if (session.foldedState == AgentState.NeedsYou) R.string.spacepro_filter_needs_you
+                            else R.string.spacepro_more_sessions
+                        Text(stringResource(label), style = spatialMetaStyle(), color = PicoTheme.colorScheme.labelSecondary,
+                            modifier = Modifier.padding(horizontal = SpatialTokens.GapCozy, vertical = SpatialTokens.GapCozy))
+                    }
+                    AgentSessionRow(session, machines[session.machineId]?.displayName) { onInspectSession(session.key) }
+                    Divider(modifier = Modifier.fillMaxWidth())
                 }
             }
         }
@@ -146,139 +150,86 @@ fun AgentsPane(
 }
 
 @Composable
-private fun FilterChipButton(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Chip(
-        label = { Text(text = label, style = spatialBodyStyle(), maxLines = 1) },
-        onClick = onClick,
-        modifier = Modifier
-            .spatialHitTarget()
-            .then(
-                if (selected) {
-                    Modifier.clip(RoundedCornerShape(SpatialTokens.ControlRadius)).background(PicoTheme.colorScheme.fillSecondary)
-                } else {
-                    Modifier
-                },
-            ),
-    )
+private fun AgentSessionRow(session: Session, machineName: String?, onOpen: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(SpatialTokens.ControlRadius))
+            .spatialControlFocus().spatialHoverEffect().clickable(role = Role.Button, onClick = onOpen)
+            .padding(horizontal = SpatialTokens.GapCozy, vertical = SpatialTokens.GapMin),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
+    ) {
+        SessionMark(R.drawable.ic_lucide_terminal)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(session.displayTitle, style = spatialSubtitleStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val context = listOfNotNull(
+                session.agentLabel.takeIf(String::isNotBlank),
+                machineName,
+                session.folderName.takeIf(String::isNotBlank),
+                session.branch?.takeIf(String::isNotBlank),
+            ).distinct().joinToString(" · ")
+            if (context.isNotBlank()) {
+                Text(context, style = spatialMetaStyle(), color = PicoTheme.colorScheme.labelSecondary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        StatusDot(color = agentStateColor(session.foldedState), size = 7.dp)
+        Text(stringResource(agentStateLabelRes(session.foldedState)), style = spatialMetaStyle(),
+            color = PicoTheme.colorScheme.labelSecondary, maxLines = 1)
+        SpatialLeadingIcon(R.drawable.ic_spacepro_arrow_right, tint = PicoTheme.colorScheme.labelTertiary)
+    }
 }
 
 @Composable
-private fun AgentSessionCard(
-    session: Session,
-    machine: Machine?,
-    selected: Boolean,
-    isPrimaryCta: Boolean,
-    onInspect: () -> Unit,
-    onPopOut: () -> Unit,
-    onOpenRemoteScreen: (() -> Unit)?,
+private fun LauncherPicker(
+    machineId: String,
+    machineName: String,
+    loadLaunchers: suspend (String) -> List<AgentLauncher>,
+    onSelect: (AgentLauncher) -> Unit,
 ) {
-    val stateColor = agentStateColor(session.foldedState)
-    val surfaceColor = if (selected) PicoTheme.colorScheme.fillSecondary else SpatialAccents.NeutralSurface
+    var launchers by remember(machineId) { mutableStateOf<List<AgentLauncher>?>(null) }
+    var failed by remember(machineId) { mutableStateOf(false) }
+    var attempt by remember(machineId) { mutableStateOf(0) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(SpatialTokens.CardRadius))
-            .background(surfaceColor)
-            .spatialHoverEffect()
-            .clickable(onClick = onInspect)
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(stateColor),
-            )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = session.displayTitle,
-                    style = spatialSubtitleStyle(),
-                    color = PicoTheme.colorScheme.labelPrimary,
-                    maxLines = 1,
-                )
-                val subtitle = listOfNotNull(
-                    machine?.displayName,
-                    session.agentLabel.takeIf(String::isNotBlank),
-                    session.folderName.takeIf(String::isNotBlank),
-                ).joinToString(" · ")
-                if (subtitle.isNotEmpty()) {
-                    Text(
-                        text = subtitle,
-                        style = spatialMetaStyle(),
-                        color = PicoTheme.colorScheme.labelTertiary,
-                        maxLines = 1,
-                    )
+    LaunchedEffect(machineId, attempt) {
+        try {
+            failed = false
+            launchers = null
+            launchers = loadLaunchers(machineId).distinctBy { it.name }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item {
+            Text(stringResource(R.string.spacepro_choose_launcher, machineName), style = spatialSubtitleStyle(),
+                modifier = Modifier.padding(vertical = SpatialTokens.GapMin))
+        }
+        val available = launchers
+        when {
+            failed -> item {
+                Button(onClick = { attempt++ }, modifier = Modifier.spatialHitTarget()) {
+                    Text(stringResource(R.string.spacepro_retry_launchers), maxLines = 1)
                 }
             }
-            Text(
-                text = stringResource(agentStateLabelRes(session.foldedState)),
-                style = spatialMetaStyle(),
-                color = stateColor,
-                maxLines = 1,
-            )
-        }
-
-        val preview = session.reasonPreview ?: session.lastText?.trim()?.take(140)
-        if (!preview.isNullOrBlank()) {
-            Text(
-                text = preview,
-                style = spatialBodyStyle(),
-                color = PicoTheme.colorScheme.labelSecondary,
-                maxLines = 2,
-            )
-        }
-
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // Max 1 primary filled CTA per panel (CE-010/CE-014)
-            Button(
-                onClick = onInspect,
-                size = ButtonDefaults.Regular,
-                modifier = Modifier.spatialHitTarget(),
-                colors = if (isPrimaryCta) {
-                    ButtonDefaults.buttonColors(
-                        containerColor = PicoTheme.colorScheme.fillPrimary,
-                        contentColor = PicoTheme.colorScheme.labelPrimaryLight,
-                    )
-                } else {
-                    ButtonDefaults.buttonColors(
-                        containerColor = PicoTheme.colorScheme.fillSecondary,
-                        contentColor = PicoTheme.colorScheme.labelPrimary,
-                    )
-                },
-            ) {
-                Text(text = stringResource(R.string.spacepro_inspect_subwindow), style = spatialBodyStyle(), maxLines = 1)
+            available == null || available.isEmpty() -> item {
+                Text(stringResource(if (available == null) R.string.spacepro_loading_launchers else R.string.spacepro_no_launchers),
+                    style = spatialBodyStyle(), color = PicoTheme.colorScheme.labelSecondary)
             }
-            Button(
-                onClick = onPopOut,
-                size = ButtonDefaults.Regular,
-                modifier = Modifier.spatialHitTarget(),
-                leadingIcon = { SpatialLeadingIcon(R.drawable.ic_spacepro_popout) },
-            ) {
-                Text(text = stringResource(R.string.spacepro_popout_window), style = spatialBodyStyle(), maxLines = 1)
-            }
-            if (onOpenRemoteScreen != null) {
-                Button(
-                    onClick = onOpenRemoteScreen,
-                    size = ButtonDefaults.Regular,
-                    modifier = Modifier.spatialHitTarget(),
-                    leadingIcon = { SpatialLeadingIcon(R.drawable.ic_spacepro_screen) },
+            else -> items(available, key = { it.name }) { launcher ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(SpatialTokens.ControlRadius))
+                        .spatialControlFocus().spatialHoverEffect().clickable(role = Role.Button) { onSelect(launcher) }
+                        .padding(SpatialTokens.GapRelaxed),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(text = stringResource(R.string.spacepro_open_remote_screen), style = spatialBodyStyle(), maxLines = 1)
+                    Text(launcher.title, style = spatialBodyStyle(), modifier = Modifier.weight(1f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    SpatialLeadingIcon(R.drawable.ic_spacepro_arrow_right, tint = PicoTheme.colorScheme.labelTertiary)
                 }
+                Divider(modifier = Modifier.fillMaxWidth())
             }
         }
     }

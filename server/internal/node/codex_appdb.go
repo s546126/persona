@@ -129,6 +129,16 @@ func codexAppThreads(home string) map[string]codexAppThread {
 	return rows
 }
 
+// cachedCodexAppThreads returns the last indexed App threads for home without touching the filesystem.
+func cachedCodexAppThreads(home string) map[string]codexAppThread {
+	codexAppDBs.Lock()
+	defer codexAppDBs.Unlock()
+	if c := codexAppDBs.byHome[home]; c != nil {
+		return c.byID
+	}
+	return nil
+}
+
 func codexAppThreadsWithCursor(home string) (map[string]codexAppThread, codexAppThreadsCursor) {
 	codexAppDBs.Lock()
 	c := codexAppDBs.byHome[home]
@@ -304,13 +314,29 @@ func readCodexThreads(ctx context.Context, db, where string) (map[string]codexAp
 
 // linkCodexSides maps the App's explicit attachment edge into the same public session namespace as subagents.
 func (n *Node) linkCodexSides(list []proto.Session) {
+	n.linkCodexSidesIn(list, nil)
+}
+
+func (n *Node) linkCodexSidesIn(list []proto.Session, pass *codexListPass) {
 	if n.codices == nil || len(list) == 0 {
 		return
 	}
 	cfg := n.codexInventory()
+	deadline := time.Now().Add(n.codexHomeListBudget())
 	var parents map[string]string
 	for _, home := range cfg.Homes {
-		for id, row := range codexAppThreads(home) {
+		if pass.homeUnavailable(home) {
+			continue
+		}
+		ok, absent := n.codexHomeStatus(home, deadline)
+		if !ok {
+			pass.markHomeUnavailable(home)
+			continue
+		}
+		if absent {
+			continue
+		}
+		for id, row := range cachedCodexAppThreads(home) {
 			if !validID(row.AttachedParent) || row.AttachedParent == id {
 				continue
 			}

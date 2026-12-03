@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
@@ -17,6 +18,12 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
+
+type taskReadProjection struct {
+	summary      assistantwire.TaskSummary
+	nextChangeAt time.Time
+	listed       bool
+}
 
 func (s *Service) taskReadRoutes() {
 	routes.Register(s.handle, s.tasksKernelEnabled, s.readTaskList, s.readTaskRevision, s.readTaskDetail, s.readTaskTimeline, s.todoImageHandler(writeTaskNotFound))
@@ -31,6 +38,28 @@ func (s *Service) taskManagerID() assistantwire.TaskManagerID {
 	return assistantwire.TaskManagerID(cmp.Or(s.id, assistantwire.AssistantID))
 }
 
+func (s *Service) readTaskListProjection(ctx context.Context, cfg Settings) ([]listedTodo, todoProjection, error) {
+	rows, err := s.collectTodoReadRows(ctx, false, false, nil, zoneOf(cfg.Timezone))
+	if err != nil {
+		return nil, todoProjection{}, err
+	}
+	p := s.projectTodoReads(ctx, rows, s.todoViewNow(), nil, cfg, false, false)
+	if p.err != nil {
+		return nil, todoProjection{}, p.err
+	}
+	if p.taskListErr != nil {
+		return nil, todoProjection{}, p.taskListErr
+	}
+	applyTodoProjection(rows, p)
+	tasks := rows[:0]
+	for i, row := range rows {
+		if p.tasks[i].listed {
+			tasks = append(tasks, row)
+		}
+	}
+	return tasks, p, nil
+}
+
 func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 	page, err := assistantwire.ReadTaskPage(r.URL.Query())
 	if err != nil {
@@ -40,17 +69,11 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	cfg, _ := s.settingsLastGood(ctx)
 	gen, writes := s.todoViewGen(), s.trevision.writes.Load()
-	rows, err := s.collectTodoReadRows(ctx, false, false, nil, zoneOf(cfg.Timezone))
+	rows, p, err := s.readTaskListProjection(ctx, cfg)
 	if err != nil {
 		apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
 		return
 	}
-	p := s.projectTodoReads(ctx, rows, s.todoViewNow(), nil, cfg, false, false)
-	if p.err != nil {
-		apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
-		return
-	}
-	applyTodoProjection(rows, p)
 	var revision string
 	if r.Header.Get(RoleHeader) == roleExtension {
 		var partial bool
@@ -72,7 +95,7 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 	tasks := make([]assistantwire.TaskSummary, 0, len(rows))
 	counts := assistantwire.TaskListCounts{}
 	for _, row := range rows {
-		summary := s.taskSummary(row)
+		summary := *row.taskSummary
 		taskview.Count(&counts, summary.Phase)
 		if page.Matches(summary.Phase) {
 			tasks = append(tasks, summary)
@@ -82,25 +105,11 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 	routes.List(w, r, assistantwire.TaskList{Tasks: tasks, Counts: counts, NextCursor: next}, revision)
 }
 
-func (s *Service) taskSummary(row listedTodo) assistantwire.TaskSummary {
-	return taskview.Summary(s.taskManagerID(), assistantwire.TaskID(row.ID), assistantwire.TaskTitle(row.Title),
-		row.UpdatedAt, *row.View, row.stateSection, row.Wait, row.PrimaryWait != nil && row.PrimaryWait.BlockerID != "", row.taskGateWait)
-}
-
 // With the legacy view disabled, persisted gates supply a Core wait for rows
-// that the shared projection would otherwise place in the idle section.
-func (s *Service) readTaskGateWaits(ctx context.Context, p todoProjection) map[string]*assistantwire.CoreTaskWait {
+// whose own view is idle.
+func (s *Service) readTaskGateWaits(ctx context.Context, ids []string) map[string]*assistantwire.CoreTaskWait {
 	st := s.todoBlockerDB()
 	if st == nil {
-		return nil
-	}
-	var ids []string
-	for i, fact := range p.facts {
-		if p.views[i].Section == assistantwire.TodoListSectionTodo {
-			ids = append(ids, fact.ID)
-		}
-	}
-	if len(ids) == 0 {
 		return nil
 	}
 	edges, err := st.ListTodoReadinessBlockers(ctx, ids)
@@ -126,10 +135,7 @@ func (s *Service) readTaskGateWaits(ctx context.Context, p todoProjection) map[s
 // The revision shares the write counter and the existing live and clock-driven
 // view checks. Each row contributes a digest of its Core summary and its
 // contribution to the list counts.
-func (s *Service) taskFingerprint(p todoProjection, i int) [32]byte {
-	f, v := p.facts[i], p.views[i]
-	task := taskview.Summary(s.taskManagerID(), assistantwire.TaskID(f.ID), assistantwire.TaskTitle(f.Title),
-		f.UpdatedAt, v, p.sections[i], p.waits[i], p.primaryWaits[i] != nil && p.primaryWaits[i].BlockerID != "", p.taskGateWaits[f.ID])
+func taskFingerprint(task assistantwire.TaskSummary) [32]byte {
 	var counts assistantwire.TaskListCounts
 	taskview.Count(&counts, task.Phase)
 	raw, _ := json.Marshal(struct {
@@ -161,14 +167,14 @@ func (s *Service) currentTaskRevision(cfg Settings) string {
 	writes := s.trevision.writes.Load()
 	views := make([][32]byte, 0, len(b.listed))
 	stale := b.listed == nil || len(b.machines) != 0 || b.rechecking
-	for _, row := range b.listed {
-		views = append(views, row.task)
-	}
 	now := b.clock()
-	for _, at := range b.next {
-		if !now.Before(at) {
+	for _, row := range b.listed {
+		if row.task == ([32]byte{}) {
+			continue
+		}
+		views = append(views, row.task)
+		if !row.taskNextChangeAt.IsZero() && !now.Before(row.taskNextChangeAt) {
 			stale = true
-			break
 		}
 	}
 	b.mu.Unlock()
@@ -179,9 +185,11 @@ func (s *Service) taskListRevision(cfg Settings, p todoProjection, writes uint64
 	if writes != s.trevision.writes.Load() {
 		return ""
 	}
-	views := make([][32]byte, len(p.facts))
-	for i := range p.facts {
-		views[i] = s.taskFingerprint(p, i)
+	views := make([][32]byte, 0, len(p.tasks))
+	for _, task := range p.tasks {
+		if task.listed {
+			views = append(views, taskFingerprint(task.summary))
+		}
 	}
 	tag := s.taskRevision(cfg, writes, views, false)
 	if tag == s.currentTaskRevision(cfg) && writes == s.trevision.writes.Load() {

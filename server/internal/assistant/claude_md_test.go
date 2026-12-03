@@ -395,7 +395,7 @@ func TestExternalContentMarkedAsDataNotInstructions(t *testing.T) {
 func TestRecurringPushAskedDefaultDocumentedInPromptsAndTools(t *testing.T) {
 	for _, locale := range []string{"", "zh-Hans", "en", "ja"} {
 		md := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{Language: answerLanguage(locale)})
-		for _, want := range []string{`新建周期任务默认 ` + "`push: \"asked\"`", `push: "every"`} {
+		for _, want := range []string{`周期任务默认 ` + "`push: \"asked\"`", `push: "every"`} {
 			if !strings.Contains(md, want) {
 				t.Errorf("claude_md/%q missing %q", locale, want)
 			}

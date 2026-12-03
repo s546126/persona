@@ -328,9 +328,13 @@ describe("the task-workspace module", () => {
 
     expect(catalog).toHaveBeenCalledTimes(1);
     expect(chunk).toHaveBeenCalledTimes(1);
-    expect(host.querySelector('[data-tw-bucket="needs_you"]')?.textContent).toContain("Ship task workspace board");
+    expect(
+      host.querySelector('[data-testid="tw-direction-section"][data-direction-id="dir_arch"]')?.textContent,
+    ).toContain("Ship task workspace board");
+    // Direction is elevated to TaskDetailView's sticky top bar breadcrumb; repositories integrate natively.
+    expect(host.querySelector('[data-testid="task-detail-breadcrumb"]')?.textContent).toContain("Tasks Architecture");
     expect(host.querySelector('[data-testid="task-workspace-detail-context"]')?.textContent).toContain(
-      "Tasks Architecture",
+      "nwverse/persona",
     );
 
     // Switch back to minimalist Core flat list, then return to Workspace Board

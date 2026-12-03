@@ -395,6 +395,9 @@ func (s *Service) acceptTryAsDismissalLocked(ctx context.Context, id, card strin
 	}
 	if findingErr != nil && ownerCheck && !decideAsk(a) && !a.Conclusion {
 		b.mu.Unlock()
+		if !byDefault {
+			s.notifySupervisorInvestigationReviewBlocked(ctx, t, findingErr)
+		}
 		return acceptResult{}, findingErr
 	}
 	completeDismissal := func() {}
@@ -486,6 +489,11 @@ func (s *Service) acceptTryAsDismissalLocked(ctx context.Context, id, card strin
 					b.mu.Unlock()
 					s.askChanged(ctx)
 					if isInvestigationGuardError(err) {
+						if !byDefault {
+							if cur, ok := s.todoNow(id); ok {
+								s.notifySupervisorInvestigationReviewBlocked(ctx, cur, err)
+							}
+						}
 						return acceptResult{}, err
 					}
 					return acceptResult{}, fmt.Errorf("%w: %w", errAcceptStore, err)

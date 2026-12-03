@@ -188,14 +188,6 @@ func (s *Service) idleRotationSession(ctx context.Context, ref SessionRef, now t
 // previous handoff intact. Called under main.mu with a reservation on the old chat's writes.
 func (s *Service) putAwayIdleMain(ctx context.Context, rotation *idleMainRotation) error {
 	ref := rotation.ref
-	b := &s.archived
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.archivedLocked(ctx) {
-		return errors.New("archived conversations could not be read")
-	}
-	archived := maps.Clone(b.m)
-	archived[ref.SessionID] = &convArchived{MachineID: ref.MachineID, At: rotation.handoff.Until, By: titleByUser}
 	_, err := s.updateSettingsSave(ctx, func(v *Settings) error {
 		*v = s.effective(ctx, *v)
 		if !isMainSession(*v, ref.MachineID, ref.SessionID) {
@@ -214,10 +206,19 @@ func (s *Service) putAwayIdleMain(ctx context.Context, rotation *idleMainRotatio
 		if !ok {
 			return errors.New("main chat rotation needs atomic settings storage")
 		}
-		return batch.PutSettings(ctx, map[string]any{settingsKey: v, archivedKey: archived, mainHandoffKey: rotation.handoff})
-	})
-	if err == nil {
+		b := &s.archived
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if !s.archivedLocked(ctx) {
+			return errors.New("archived conversations could not be read")
+		}
+		archived := maps.Clone(b.m)
+		archived[ref.SessionID] = &convArchived{MachineID: ref.MachineID, At: rotation.handoff.Until, By: titleByUser}
+		if err := batch.PutSettings(ctx, map[string]any{settingsKey: v, archivedKey: archived, mainHandoffKey: rotation.handoff}); err != nil {
+			return err
+		}
 		b.m = archived
-	}
+		return nil
+	})
 	return err
 }

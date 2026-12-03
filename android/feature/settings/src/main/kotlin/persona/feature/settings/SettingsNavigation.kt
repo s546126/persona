@@ -64,7 +64,7 @@ private val assistantPages = setOf(SettingsPage.Providers, SettingsPage.ModelCon
 
 /** Whether [page] (an in-place page key, [SettingsPage.toInitialPage]) is one of the current assistant's settings pages. */
 internal fun isAssistantSettingsPage(page: String): Boolean =
-    page.startsWith("connector/") || page == "mail-add" || settingsPageFromInitialPage(page)?.let { it in assistantPages } == true
+    page.startsWith("connector/") || page == "mail-add" || page == "external-sources" || settingsPageFromInitialPage(page)?.let { it in assistantPages } == true
 
 /** Whether the settings destination [key] is one of the current assistant's (its pages and what they open). */
 fun isAssistantSettingsDestination(key: androidx.navigation3.runtime.NavKey): Boolean = when (key) {

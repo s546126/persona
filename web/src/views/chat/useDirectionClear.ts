@@ -18,11 +18,19 @@ type ClearResult = Partial<DirectionClearReceipt> & { operation_id: string; phas
 const attempts = new Map<string, { request: ClearRequest; running: boolean }>();
 const POLL_LIMIT_MS = 60_000;
 
+function clearErrorText(e: unknown): string {
+  if (e instanceof ApiError && typeof e.body.message === "string" && e.body.message.trim()) {
+    return e.body.message.trim();
+  }
+  return errorText(e);
+}
+
 export function useDirectionClear(mid: string, sid: string, enabled: boolean, history: string | undefined,
   onCleared: (receipt: DirectionClearReceipt) => void, onRefresh: () => void) {
   const key = JSON.stringify([conversationDeletionScope(), mid, sid]);
   const [ready, setReady] = useState<{ scope: string; epoch?: number }>();
   const [busy, setBusy] = useState<string>();
+  const [error, setError] = useState<{ scope: string; text: string; id: number }>();
   const [refresh, setRefresh] = useState(0);
   const eligibility = JSON.stringify([key, history, refresh]);
   const current = useRef({ key, enabled, onCleared, onRefresh });
@@ -39,6 +47,7 @@ export function useDirectionClear(mid: string, sid: string, enabled: boolean, hi
     return () => ctl.abort();
   }, [mid, sid, enabled, eligibility]);
   const epoch = enabled && ready?.scope === eligibility ? ready.epoch : undefined;
+  const dismissError = () => setError((cur) => (cur?.scope === key ? undefined : cur));
 
   const clear = async (): Promise<boolean> => {
     if (epoch === undefined) return false;
@@ -49,6 +58,7 @@ export function useDirectionClear(mid: string, sid: string, enabled: boolean, hi
     attempt.running = true;
     attempts.set(key, attempt);
     setBusy(key);
+    dismissError();
     const scope = mainActionScope();
     const here = () => scope.current() && scope.samePage() && current.current.key === key && current.current.enabled;
     const refreshChat = (refreshTranscript = true) => {
@@ -57,6 +67,10 @@ export function useDirectionClear(mid: string, sid: string, enabled: boolean, hi
       if (refreshTranscript) current.current.onRefresh();
     };
     const notify = (message: string, tone: "ok" | "error" | "info") => { if (here()) toast(message, tone); };
+    const fail = (message: string) => {
+      if (!here()) return;
+      setError((prev) => ({ scope: key, text: message, id: (prev?.id ?? 0) + 1 }));
+    };
     const until = Date.now() + POLL_LIMIT_MS;
     try {
       const { conversationAPIPath } = await import("../../lib/conversation-switch");
@@ -79,6 +93,7 @@ export function useDirectionClear(mid: string, sid: string, enabled: boolean, hi
             throw new Error(t("assistant-assistantchat.direction_clear_check"));
           }
           attempts.delete(key);
+          dismissError();
           onCleared({ epoch, history, clear_floor_seq, clear_floor_at: clear_floor_at! });
           refreshChat(false);
           notify(t("assistant-assistantchat.direction_clear_done"), "ok");
@@ -98,33 +113,41 @@ export function useDirectionClear(mid: string, sid: string, enabled: boolean, hi
             continue;
           }
           attempts.delete(key);
-          refreshChat();
           const turn = state?.status === "working" && state.turn_id
             ? " " + t("assistant-assistantchat.direction_clear_current_turn", { turn: state.turn_id }) : "";
           switch (e.code) {
             case "segment_confirmation_expired":
-              notify(t("assistant-assistantchat.direction_clear_expired") + turn, "error");
+              fail(t("assistant-assistantchat.direction_clear_expired") + turn);
               break;
             case "segment_turn_changed":
-              notify(t("assistant-assistantchat.direction_clear_turn_changed") + turn, "error");
+              fail(t("assistant-assistantchat.direction_clear_turn_changed") + turn);
               break;
             case "segment_interaction_pending":
-              notify(t("assistant-assistantchat.direction_clear_pending"), "error");
+              fail(t("assistant-assistantchat.direction_clear_pending"));
               break;
             default:
-              notify(t("assistant-assistantchat.clear_failed", { error: typeof e.body.message === "string" ? e.body.message : errorText(e) }), "error");
+              fail(t("assistant-assistantchat.clear_failed", { error: clearErrorText(e) }));
           }
+          refreshChat();
           return false;
         }
       }
     } catch (e) {
       if (e instanceof ApiError && e.status >= 400 && e.status < 500) attempts.delete(key);
-      notify(t("assistant-assistantchat.clear_failed", { error: errorText(e) }), "error");
+      fail(t("assistant-assistantchat.clear_failed", { error: clearErrorText(e) }));
     } finally {
       attempt.running = false;
       if (current.current.key === key) setBusy(undefined);
     }
     return false;
   };
-  return { available: epoch !== undefined, checking: enabled && ready?.scope !== eligibility, busy: busy === key, clear };
+  return {
+    available: epoch !== undefined,
+    checking: enabled && ready?.scope !== eligibility,
+    busy: busy === key,
+    error: enabled && error?.scope === key ? error.text : undefined,
+    errorId: enabled && error?.scope === key ? error.id : 0,
+    dismissError,
+    clear,
+  };
 }

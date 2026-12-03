@@ -122,6 +122,8 @@ var funcs = template.FuncMap{
 	"ctx": ContextBody,
 	// output is an agent's words for inside an <agent_output> block, unable to open or close one (AgentOutput).
 	"output": AgentOutput,
+	// styleSample makes an untrusted owner style sample safe inside an isolated delimiter block (StyleSampleBody).
+	"styleSample": func(tag, s string) string { return StyleSampleBody(s, tag) },
 	// indent puts by before every line and ends with one newline.
 	"indent": func(by, s string) string {
 		lines := strings.Split(strings.TrimRight(s, "\n"), "\n")

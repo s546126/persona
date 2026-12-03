@@ -184,7 +184,8 @@ func (s *Service) recordTaskHandoff(ctx context.Context, h *preparedHandoff) err
 			return false
 		}
 		r := TaskReview{At: recordedAt, Verdict: reviewParked, WaitingOn: parkTodoHandoff, Reason: reason,
-			Until: h.until, Parks: 1, Handoff: &h.taskHandoff}
+			Until: h.until, Parks: 1, Handoff: &h.taskHandoff,
+			WaitReading: v.captureParkReading(Parked{Reason: reason, Evidence: &ParkEvidence{Kind: parkTodoHandoff, Target: h.Target.TodoID}}, nil)}
 		v.State = reviewParked
 		v.Reviews = append(v.Reviews, r)
 		if len(v.Reviews) > 20 {

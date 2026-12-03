@@ -851,6 +851,7 @@ func TestCompletionUnheardOnATaskCancelledByReviewAndOpenAgain(t *testing.T) {
 		return n.receipts == 1 && n.judgments == 1
 	})
 	wantTurns(t, "cancelled by its review, open again", oneEach, s, todo.ID, f) // done: it waits for review again (#5892)
+	settledDigests(t, s)
 	turnsQuiet(t, s, todo.ID)
 	handled := reads.Load()
 	sweeps(t, s, todo.ID, 5)

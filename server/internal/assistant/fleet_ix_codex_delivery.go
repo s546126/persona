@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -22,7 +23,9 @@ const codexAnswerRetry = time.Second
 
 func (p *pending) displayInteraction() proto.Interaction {
 	ix := p.ix
-	ix.AnswerDelivery = p.answerDelivery
+	ix.AnswerState = p.answerDelivery
+	ix.AnswerWaitReason = p.answerWaitReason
+	ix.CanInterruptAnswer = ix.CanInterruptAnswer && p.answerDelivery.IsQueued() && !p.answerInterruptRequested
 	return ix
 }
 
@@ -49,6 +52,9 @@ func (s *Service) deliverCodexAnswer(ctx context.Context, p *pending, r proto.Re
 		"session_id": ix.SessionID, "id": ix.ID, "created_at": ix.CreatedAt,
 		"resolution": r, "wait_until_idle": true,
 	}
+	if ix.CanAnswerWorking || ix.CanInterruptAnswer {
+		params["allow_native_question"] = true
+	}
 	for {
 		s.fleet.mu.Lock()
 		current := s.fleet.interactions[ix.ID] == p
@@ -74,9 +80,34 @@ func (s *Service) deliverCodexAnswer(ctx context.Context, p *pending, r proto.Re
 		}
 		switch code {
 		case proto.CodexAnswerBusy:
+			reason := "busy"
+			if !ix.CanAnswerWorking {
+				reason = "older_peer"
+			}
+			if re != nil {
+				var detail struct {
+					Reason string `json:"reason"`
+				}
+				_ = json.Unmarshal(re.Data, &detail)
+				if detail.Reason != "" {
+					reason = detail.Reason
+				}
+			}
+			s.fleet.mu.Lock()
+			changed := p.answerWaitReason != reason
+			p.answerWaitReason = reason
+			s.fleet.mu.Unlock()
+			if changed {
+				s.logf("Codex answer waiting session=%s card=%s reason=%s", ix.SessionID, ix.ID, reason)
+				s.showCodexAnswer(p)
+			}
 			select {
 			case <-ctx.Done():
 			case <-time.After(codexAnswerRetry):
+			case <-p.answerInterrupt:
+				r.Action = "interrupt_and_deliver"
+				params["resolution"] = r
+				s.showCodexAnswer(p)
 			}
 		case proto.CodexAnswerGone, screen.PromptChanged:
 			s.finishCodexAnswer(p, r, by, proto.CodexAnswerGone)
@@ -87,7 +118,7 @@ func (s *Service) deliverCodexAnswer(ctx context.Context, p *pending, r proto.Re
 			}
 			s.fleet.mu.Lock()
 			if s.fleet.interactions[ix.ID] == p {
-				p.answerDelivery = code
+				p.answerDelivery = p.answerDelivery.AfterAttempt(code)
 			}
 			s.fleet.mu.Unlock()
 			s.showCodexAnswer(p)
@@ -114,7 +145,7 @@ func (s *Service) finishCodexAnswer(p *pending, r proto.Resolution, by, failure 
 		return
 	}
 	delete(s.fleet.interactions, ix.ID)
-	p.answerDelivery = failure
+	p.answerDelivery = p.answerDelivery.AfterAttempt(failure)
 	status := "failed"
 	var kept *proto.Resolution
 	if failure == "" {

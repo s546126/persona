@@ -67,13 +67,13 @@ func TestTaskWorkspaceRelayFollowsTheSelectedManager(t *testing.T) {
 			t.Errorf("module on for the selected manager for %s: %d %v", path, code, out)
 		}
 	}
-	const filters = "direction=dir_release&repository=repo_web&stale=true"
+	const filters = "direction=dir_release&repository=repo_web&stale=true&include_open_children=true"
 	path := assistantwire.TaskWorkspacePath + "/board"
 	code, out := call(t, mux, http.MethodGet, path+"?manager="+enabled+"&"+filters, h.cfg.Token, "")
 	raw, _ := out["query"].(string)
 	query, err := url.ParseQuery(raw)
 	if code != http.StatusOK || err != nil || query.Get("direction") != "dir_release" ||
-		query.Get("repository") != "repo_web" || query.Get("stale") != "true" {
+		query.Get("repository") != "repo_web" || query.Get("stale") != "true" || query.Get("include_open_children") != "true" {
 		t.Fatalf("relayed board filters = %d %v (%v)", code, out, err)
 	}
 	const edit = `{"digest_window_minutes":30}`

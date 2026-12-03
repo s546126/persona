@@ -299,6 +299,10 @@ internal fun ExtensionGraph(
         ExtensionGraphLayout.layout(graph).order.firstOrNull()?.let { id -> graph.nodes.firstOrNull { it.id == id }?.title }
             ?.takeIf { it.isNotBlank() }
     }
+    val closeFullScreen = {
+        fullScreen = false
+        if (compact) ui.touched = false
+    }
     val open = {
         // Pages keep exactly this position; a still preview takes a legal interactive opening view in the dialog.
         ui.touched = !compact
@@ -315,15 +319,9 @@ internal fun ExtensionGraph(
         suspended = fullScreen,
         onFullScreen = open,
     )
-    if (fullScreen) JFullScreen(onDismiss = {
-        fullScreen = false
-        if (compact) ui.touched = false
-    }) {
+    if (fullScreen) JFullScreen(onDismiss = closeFullScreen) {
         Column(Modifier.fillMaxSize().testTag("graph-full-screen")) {
-            JTopBar(item.title?.takeIf { it.isNotBlank() } ?: firstNodeTitle ?: stringResource(R.string.settings_ext_graph), onBack = {
-                fullScreen = false
-                if (compact) ui.touched = false
-            })
+            JTopBar(item.title?.takeIf { it.isNotBlank() } ?: firstNodeTitle ?: stringResource(R.string.settings_ext_graph), onBack = closeFullScreen)
             ExtensionGraphCanvas(
                 graph, state, handle, ui,
                 Modifier.fillMaxWidth().weight(1f),
@@ -331,6 +329,7 @@ internal fun ExtensionGraph(
                 fullScreen = true,
                 suspended = false,
                 onFullScreen = {},
+                onBeforeNavigation = closeFullScreen,
             )
         }
     }
@@ -347,6 +346,7 @@ private fun ExtensionGraphCanvas(
     fullScreen: Boolean,
     suspended: Boolean,
     onFullScreen: () -> Unit,
+    onBeforeNavigation: () -> Unit = {},
 ) {
     val folded = remember(graph.folded, ui.foldOn, ui.foldOff) {
         graph.folded.orEmpty().toSet() - ui.foldOff.toSet() + ui.foldOn.toSet()
@@ -431,6 +431,7 @@ private fun ExtensionGraphCanvas(
                 selected = graph.selected == id,
                 readingIndex = index * 2f,
                 modifier = Modifier.graphPlacement(rect, ui, density).zIndex(2f),
+                onBeforeNavigation = onBeforeNavigation,
             )
             if (id in layout.folds && interactive) {
                 GraphFold(
@@ -545,13 +546,14 @@ private fun GraphNode(
     selected: Boolean,
     readingIndex: Float,
     modifier: Modifier,
+    onBeforeNavigation: () -> Unit = {},
 ) {
     val palette = PersonaTheme.palette
     val hue = ExtensionViewText.hue(node.color)
     val tone = ExtensionViewText.tone(node.tone).takeIf { it != Tone.Neutral }
     val role = hue?.let(palette::hue)?.dot ?: tone?.let(palette::tone)?.dot
     val action = node.action?.toViewAction()?.takeIf {
-        it.id.isNotEmpty() || it.push != null || it.open != null || it.pop
+        it.hasTarget() || it.pop
     }
     val parent = graph.edges.orEmpty().firstOrNull { it.to == node.id }?.from?.let { parentId ->
         graph.nodes.firstOrNull { it.id == parentId }?.title
@@ -559,6 +561,9 @@ private fun GraphNode(
     val readout = graphNodeReadout(node, parent)
     val feedback = LocalAppFeedback.current
     val press: (() -> Unit)? = if (interactive && action != null && !viewState.busy) ({
+        if (!action.confirm.isNullOrBlank() || action.push != null || !action.open.isNullOrEmpty() || action.pop) {
+            onBeforeNavigation()
+        }
         handle.press(ExtensionViewItem(type = "row", title = node.title, key = "${graph.key.orEmpty()}/${node.id}"), action)
     }) else null
     val showReadout = { feedback?.notice(readout); Unit }

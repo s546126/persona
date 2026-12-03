@@ -4,6 +4,7 @@ import { fileIo, fileUri } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { HttpFailure } from '../platform/HubTransport';
 import { LocalStore } from '../platform/LocalStore';
+import { Haptics } from '../platform/Haptics';
 import type { HubRepository } from './HubRepository';
 import { Wire } from './Wire';
 import type { ClientModel } from './ClientModel';
@@ -57,6 +58,7 @@ export class DeviceLook {
   @Trace phoneNavigation: string = 'separate';
   @Trace composerGlow: boolean = false;
   @Trace returnSends: boolean = false;
+  @Trace hapticsEnabled: boolean = true;
   @Trace avatars: DeviceLookAvatar[] = [new DeviceLookAvatar(BUILTIN_ID, 'Mochi')];
   @Trace busy: boolean = false;
   @Trace error: string = '';
@@ -100,6 +102,8 @@ export class DeviceLook {
     await this.restore();
     this.composerGlow = await store.get('ui.composerGlow').catch(() => '') === 'true';
     this.returnSends = await store.get('ui.returnSends').catch(() => '') === 'true';
+    this.hapticsEnabled = (await store.get('ui.hapticsEnabled').catch(() => '')) !== 'false';
+    Haptics.setEnabled(this.hapticsEnabled);
   }
 
   /** Binds to the current Hub. An older Hub uses its documented `/personas` list after `/looks` returns 404. */
@@ -255,26 +259,46 @@ export class DeviceLook {
     return this.commitSelection(undefined,undefined,undefined,undefined,display);
   }
 
+  async setHapticsEnabled(on: boolean): Promise<boolean> {
+    return this.setChatInteraction('ui.hapticsEnabled', on);
+  }
+
   async setChatInteraction(key: string, value: boolean): Promise<boolean> {
-    if (!this.ready || (key!=='ui.composerGlow' && key!=='ui.returnSends')) return false;
+    if (!this.ready || (key !== 'ui.composerGlow' && key !== 'ui.returnSends' && key !== 'ui.hapticsEnabled')) return false;
     const task = this.commitTail.then(async (): Promise<boolean> => {
-      const store=this.storage;
+      const store = this.storage;
       if (!store) return false;
-      const glow=key==='ui.composerGlow';
-      const prior=glow ? this.composerGlow : this.returnSends;
-      if (prior===value) return true;
-      if (glow) this.composerGlow=value; else this.returnSends=value;
+      const prior = key === 'ui.composerGlow'
+        ? this.composerGlow
+        : key === 'ui.returnSends'
+          ? this.returnSends
+          : this.hapticsEnabled;
+      if (prior === value) {
+        if (key === 'ui.hapticsEnabled') Haptics.setEnabled(value);
+        return true;
+      }
+      if (key === 'ui.composerGlow') this.composerGlow = value;
+      else if (key === 'ui.returnSends') this.returnSends = value;
+      else {
+        this.hapticsEnabled = value;
+        Haptics.setEnabled(value);
+      }
       try {
-        await store.put(key,String(value));
-        this.error='';
+        await store.put(key, String(value));
+        this.error = '';
         return true;
       } catch (_) {
-        if (glow) this.composerGlow=prior; else this.returnSends=prior;
-        this.error='device_look_storage_failed';
+        if (key === 'ui.composerGlow') this.composerGlow = prior;
+        else if (key === 'ui.returnSends') this.returnSends = prior;
+        else {
+          this.hapticsEnabled = prior;
+          Haptics.setEnabled(prior);
+        }
+        this.error = 'device_look_storage_failed';
         return false;
       }
     });
-    this.commitTail=task.then(() => {}).catch(() => {});
+    this.commitTail = task.then(() => {}).catch(() => {});
     return task;
   }
 

@@ -724,6 +724,12 @@ func (p *Peer) writeLine(b []byte) error {
 // Call sends a request and decodes the result into out (if non-nil). Params that are Appended are written straight
 // into the request's line.
 func (p *Peer) Call(ctx context.Context, method string, params any, out any) error {
+	return p.CallWithCancelGrace(ctx, method, params, out, 0)
+}
+
+// CallWithCancelGrace sends cancellation as usual. A caller journaling a side
+// effect may briefly wait for the peer to confirm what happened after dispatch.
+func (p *Peer) CallWithCancelGrace(ctx context.Context, method string, params any, out any, grace time.Duration) error {
 	if err := ctx.Err(); err != nil {
 		return NotSent(err)
 	}
@@ -791,6 +797,20 @@ func (p *Peer) Call(ctx context.Context, method string, params any, out any) err
 		if p.Cancels[method] {
 			params, _ := json.Marshal(map[string]string{"id": id})
 			_ = p.write(message{Event: cancelEvent, Params: params}, controlRoute)
+			if grace > 0 {
+				select {
+				case m = <-ch:
+				case <-p.closed:
+					select {
+					case m = <-ch:
+					default:
+						return ctx.Err()
+					}
+				case <-time.After(grace):
+					return ctx.Err()
+				}
+				break
+			}
 		}
 		if deadline, ok := ctx.Deadline(); ok && method == "ping" && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			writeObservation.observePingDrain(deadline)

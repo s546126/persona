@@ -163,7 +163,9 @@ func TestRemedyToolsAnswerAndRetryInTheSameTab(t *testing.T) {
 	if err != nil || !strings.Contains(res, "the same tab") {
 		t.Fatalf("retry %q, %v", res, err)
 	}
-	waitFor(t, "the start in the kept tab", func() bool { return len(todoNow(s, todo.ID).Agents) == 1 })
+	waitFor(t, "the start in the kept tab", func() bool {
+		return !s.taskStartOnWay(todo.ID) && len(todoNow(s, todo.ID).Agents) == 1
+	})
 	f.mu.Lock()
 	last := f.starts[len(f.starts)-1]
 	f.mu.Unlock()
@@ -312,7 +314,9 @@ func TestARetryThatFailsWithoutATabFailsForGood(t *testing.T) {
 	if _, err := s.runTool(ctx, "server", "conv1", "task_retry", raw); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the failure", func() bool { return todoNow(s, todo.ID).DoneAt != nil })
+	waitFor(t, "the failure", func() bool {
+		return !s.taskStartOnWay(todo.ID) && todoNow(s, todo.ID).DoneAt != nil
+	})
 	if r := remedyState(t, s, p.ID); r == nil || r.State != remedyFailed || r.Attempt != 1 {
 		t.Errorf("start %+v", r)
 	}

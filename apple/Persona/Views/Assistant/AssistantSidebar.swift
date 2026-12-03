@@ -814,6 +814,7 @@ struct AssistantSidebar: View {
     /// it is turned on; nil leaves it out.
     var openMessages: (() -> Void)? = nil
     var openStarred: (() -> Void)? = nil
+    var openNotifications: (() -> Void)? = nil
     private var isShell: Bool { openInbox != nil }
     /// Which part this draws (#6332): the whole sidebar, or one piece of the Sidebar layout's column, which lays the
     /// rows inside the Agents list and puts the head, the main conversation and the foot around it
@@ -1412,6 +1413,7 @@ extension AssistantSidebar {
                     action(String(localized: "Inbox"), Theme.Icon.inbox, id: "sidebar-inbox", count: InboxStore.shared.unreadCount,
                            badgeLook: .needs, place: .inbox, run: openInbox)
                 }
+                notificationsRow
                 if let openMessages {
                     action(String(localized: "Messages [Quote Views 4da199]"), Theme.Icon.messages, id: "sidebar-messages", place: .messages, run: openMessages)
                 }
@@ -1436,6 +1438,7 @@ extension AssistantSidebar {
         VStack(alignment: .leading, spacing: 0) {
             action(String(localized: "New Chat [Quick Actions ea4b29]"), Theme.Icon.conversation, id: "sidebar-new", run: newConversation)
             meetingRow
+            notificationsRow
             starredRow
             if showsRoutines {
                 action(String(localized: "Scheduled Tasks"), Theme.Icon.schedule, run: openRoutines)
@@ -1444,6 +1447,18 @@ extension AssistantSidebar {
             if let openHealth, hasHealth { action(String(localized: "Health"), Theme.Icon.health, id: "sidebar-health", run: openHealth) }
             extensionRows
         }
+    }
+
+    @ViewBuilder private var notificationsRow: some View {
+        #if os(iOS)
+        if let openNotifications {
+            let selected = shownPlace == .notifications
+            actionWithBadge(String(localized: "Notifications"), Theme.Icon.notification, id: "sidebar-notifications",
+                            selected: selected, run: openNotifications) {
+                AssistantNotificationsSidebarBadge()
+            }
+        }
+        #endif
     }
 
     @ViewBuilder private var starredRow: some View {
@@ -1654,20 +1669,36 @@ extension AssistantSidebar {
                                      badgeLook: CountBadge.Look = .neutral, place: ShellPage? = nil,
                                      run: @escaping () -> Void) -> some View {
         let selected = place != nil && place == shownPlace
+        actionWithBadge(title, symbol, id: id, selected: selected, run: run) {
+            if count > 0 { CountBadge(count: count, look: badgeLook) }
+        }
+    }
+
+    @ViewBuilder private func actionWithBadge<Badge: View>(_ title: String, _ symbol: String, id: String? = nil,
+                                                           selected: Bool = false, run: @escaping () -> Void,
+                                                           @ViewBuilder badge: () -> Badge) -> some View {
         if AppStyle.current.usesBeautifulUI {
             // SidebarNav's primary items.
             BUISidebarRow(title, symbol: Theme.Icon.styled(symbol), isActive: selected, action: run) {
-                if count > 0 { CountBadge(count: count, look: badgeLook) }
+                badge()
             }
             .accessibilityIdentifier(id ?? "sidebar-" + title)
         } else {
-            plainAction(title, symbol, id: id, count: count, badgeLook: badgeLook, selected: selected, run: run)
+            plainActionWithBadge(title, symbol, id: id, selected: selected, run: run, badge: badge)
         }
     }
 
     private func plainAction(_ title: String, _ symbol: String, id: String? = nil, count: Int = 0,
                              badgeLook: CountBadge.Look, selected: Bool = false,
                              run: @escaping () -> Void) -> some View {
+        plainActionWithBadge(title, symbol, id: id, selected: selected, run: run) {
+            if count > 0 { CountBadge(count: count, look: badgeLook) }
+        }
+    }
+
+    private func plainActionWithBadge<Badge: View>(_ title: String, _ symbol: String, id: String? = nil,
+                                                   selected: Bool = false, run: @escaping () -> Void,
+                                                   @ViewBuilder badge: () -> Badge) -> some View {
         Button(action: run) {
             HStack(spacing: Theme.Sidebar.gap) {
                 // One box for every symbol: a wide one (Knowledge's books) scales down into it instead of pushing its words.
@@ -1676,7 +1707,7 @@ extension AssistantSidebar {
                     .scaledFrame(width: Theme.Sidebar.glyphColumn)
                 Text(title).font(Theme.Font.body).foregroundStyle(Color.primary).lineLimit(1)
                 Spacer(minLength: 0)
-                if count > 0 { CountBadge(count: count, look: badgeLook) }
+                badge()
             }
             .padding(.horizontal, Theme.Space.m)
             .padding(.vertical, Theme.Sidebar.rowPadding)

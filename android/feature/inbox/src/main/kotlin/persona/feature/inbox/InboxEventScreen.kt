@@ -54,7 +54,12 @@ import persona.core.inbox.*
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun InboxEventScreen(repository: InboxRepository, route: InboxEventRoute, navigator: Navigator) {
+fun InboxEventScreen(
+    repository: InboxRepository,
+    route: InboxEventRoute,
+    navigator: Navigator,
+    externalSources: persona.core.contracts.api.ExternalSourcesApi? = null,
+) {
     val inbox by repository.snapshot.collectAsStateWithLifecycle()
     val listedRecord = inbox.records.inboxRecord(route.itemId)
     var lookup by remember(route.itemId) { mutableStateOf<InboxItemLookupResult?>(null) }
@@ -151,7 +156,7 @@ fun InboxEventScreen(repository: InboxRepository, route: InboxEventRoute, naviga
                         finally { markingDone = false }
                     }
                 })
-            if (record != null) InboxSameMatterMenu(repository, record, onLinked = { lineageRevision++ })
+            if (record != null) InboxSameMatterMenu(repository, record, onLinked = { lineageRevision++ }, externalSources = externalSources)
         },
         bottomBar = if (record == null || handOff == null) null else ({
             InboxHandOffBar(

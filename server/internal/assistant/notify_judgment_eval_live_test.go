@@ -45,7 +45,32 @@ func TestNotifyJudgmentLiveEval(t *testing.T) {
 	}
 	tools := behaviourTools(t)
 	client := ai.New(cfg)
-	for _, s := range loadNotifyEvalSets(t) {
+	// A filter that names nothing that exists is a mistake, not an empty pass.
+	sets := loadNotifyEvalSets(t)
+	known := map[string]bool{}
+	for _, s := range sets {
+		known[s.Name] = true
+	}
+	for _, name := range strings.FieldsFunc(only, func(r rune) bool { return r == ',' }) {
+		if !known[name] {
+			t.Fatalf("NOTIFY_EVAL_SETS names %q: the sets are %s", name, strings.Join(notifyEvalSetNames, ", "))
+		}
+	}
+	matched := 0
+	for _, s := range sets {
+		if only != "" && !strings.Contains(","+only+",", ","+s.Name+",") {
+			continue
+		}
+		for _, id := range s.ids() {
+			if wanted(id) {
+				matched++
+			}
+		}
+	}
+	if matched == 0 {
+		t.Fatalf("NOTIFY_EVAL_SETS=%q NOTIFY_EVAL_CASES=%q matched no case", only, os.Getenv("NOTIFY_EVAL_CASES"))
+	}
+	for _, s := range sets {
 		if only != "" && !strings.Contains(","+only+",", ","+s.Name+",") {
 			continue
 		}
@@ -107,7 +132,7 @@ func TestNotifyJudgmentLiveEval(t *testing.T) {
 					delete(expect, id)
 				}
 			}
-			rep := scoreNotifyEval(expect, boundary, preds)
+			rep := scoreNotifyEval(expect, boundary, preds, runs)
 			t.Logf("model=%s runs=%d elapsed=%s\n%s", model, runs, time.Since(started).Round(time.Second), formatNotifyEvalReport(s.Name, rep))
 			for _, m := range rep.Misses {
 				t.Logf("  miss %s", m)

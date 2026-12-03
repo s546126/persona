@@ -141,6 +141,7 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 		if p := current.Supervision.parking(); p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" {
 			return // A reply is not an observation of the watched condition.
 		}
+		t = current
 	}
 	if s.closedSince(t.ID, work) {
 		s.logf("task %s: closed since the work judged began: judged %s, dropped", t.ID, cmp.Or(c.Verdict, "with an error"))
@@ -152,31 +153,46 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 	}
 	key := work.UTC().Format(time.RFC3339Nano)
 	if err == nil && c.Verdict == verdictDone {
-		if s.autoReviewBegin(ctx, t, work, c.Reason) {
-			return // the independent review first; it ends in rework or the wait for review (supervise_autoreview.go)
-		}
 		detail := c.Reason
+		guard := db.TodoSupervisionGuard{Run: c.run}
+		if s.reviewConfig(ctx).On() && t.Supervision != nil {
+			skip := whyReviewParked
+			if st != reviewParked {
+				var started bool
+				started, skip = s.autoReviewBegin(ctx, t, work, c.Reason, guard)
+				if started {
+					return // the independent review owns this judgment until it ends
+				}
+			}
+			if skip != "" {
+				detail = strings.TrimSpace(detail + "\n" + whyReviewSkip + skip)
+			}
+		}
 		closed := false
-		watchHeld := false
+		reviewHeld := false
 		v, _, uerr := s.updateSupervisionGuarded(ctx, t.ID, nil, func(v *Supervision) bool {
 			if p := v.parking(); p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" {
-				watchHeld = true
+				reviewHeld = true
 				return false
 			}
 			if closed = s.closedSince(t.ID, work) || reviewClosedSince(v, work); closed {
 				return false // accepted or cancelled meanwhile: with the ledger's lock, so no review is undone
+			}
+			if v.State == reviewUserCheck {
+				reviewHeld = true
+				return false // An owner check may have started while evaluating review eligibility.
 			}
 			if v.state(t) == reviewPending && v.Waits == nil {
 				return false
 			}
 			v.State, v.Waits = reviewPending, nil
 			return true
-		}, db.TodoSupervisionGuard{Run: c.run})
+		}, guard)
 		if uerr != nil {
 			s.logf("task %s: pending review: %v", t.ID, uerr)
 			return
 		}
-		if watchHeld {
+		if reviewHeld {
 			return
 		}
 		if closed {

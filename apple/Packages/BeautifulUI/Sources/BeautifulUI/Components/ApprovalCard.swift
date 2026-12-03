@@ -115,6 +115,8 @@ public struct ApprovalCardOptions: Sendable {
     public var allowsStartOver = true
     /// The send button shows a spinner and the card takes no input (the host is submitting).
     public var isSending = false
+    /// The host owns the delivery status. Keep the form and its answers instead of showing a sent receipt.
+    public var keepsQuestions = false
 
     public init() {}
 }
@@ -196,13 +198,16 @@ public struct ApprovalCard<Context: View>: View {
                     withAnimation(BUIMotion.popIn) { open = true }
                 }
                 .buttonStyle(.bui(.secondary, fontSize: 12.5))
-            } else if sent {
+            } else if sent && !options.keepsQuestions {
                 sentView
             } else {
                 card
             }
         }
         .frame(maxWidth: options.maxWidth ?? .infinity)
+        .onChange(of: options.keepsQuestions) { _, keepsQuestions in
+            if keepsQuestions { sent = false }
+        }
     }
 
     private var sentView: some View {
@@ -466,7 +471,7 @@ public struct ApprovalCard<Context: View>: View {
         if isLast {
             advanceTask?.cancel()
             customFocused = false
-            withAnimation(BUIMotion.popIn) { sent = true }
+            if !options.keepsQuestions { withAnimation(BUIMotion.popIn) { sent = true } }
             onSubmit?(answers)
         } else {
             go(to: index + 1)

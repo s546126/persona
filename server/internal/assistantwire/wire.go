@@ -373,6 +373,10 @@ type Notification struct {
 	// carries it as `interaction_id`, and once the manager says the card is over (EventFleetResolved with it) the hub
 	// takes the push back from the devices it went to, as an interaction's (#4349). Older hubs drop it.
 	CardID string `json:"card_id,omitempty"`
+	// GateClass is the server-determined decision-rights class used when push grading is off (default):
+	// decision, subscribed, urgent, or silent. Older hubs drop it; newer hubs ignore it when push grading
+	// or an owner attention mode is active.
+	GateClass PushGateClass `json:"gate_class,omitempty"`
 }
 
 // Push levels a Notification may carry (hub low-distraction mode, docs/server/server.md "Push policy").

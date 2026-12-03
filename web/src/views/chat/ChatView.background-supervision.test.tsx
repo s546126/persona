@@ -118,4 +118,29 @@ describe("Assistant background supervision composer (#21177)", () => {
     expect(fetchMock.mock.calls.some((args) => String(args[0]).endsWith("/interrupt"))).toBe(true);
   });
 
+  it("keeps the previous finished reply's action bar while a supervision round runs (#todo)", async () => {
+    transcript.items = [
+      { id: "u1#0", seq: 1, role: "user", kind: "text", text: "Explain the deployment layers", ts: "2026-12-03T12:00:00Z" },
+      { id: "a2#0", seq: 2, role: "assistant", kind: "text", text: "REPLY_BAR_MARKER the hub routes and the node runs.", ts: "2026-12-03T12:00:30Z" },
+      { id: "u3#0", seq: 3, role: "user", kind: "text", text: "Running background inspection.", injected: { kind: "system", state: "supervise", level: "triage", line: "@supervision-inspection" }, ts: "2026-12-03T12:01:00Z" } as Item,
+      { id: "t4#0", seq: 4, role: "assistant", kind: "tool_use", tool_use_id: "call4", tool_name: "Exec", tool_input: {}, ts: "2026-12-03T12:01:05Z" } as Item,
+    ];
+    transcript.streaming = "";
+    captured.session = {
+      machine_id: "hub", session_id: "c1", title: "Conversation", cwd: "/code",
+      status: "working", state: "working", assistant: true,
+      capabilities: { send: true, interrupt: true },
+    } as Session;
+    act(() => root.render(<ChatView mid="hub" sid="c1" assistant />));
+    await flush();
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await flush();
+
+    // The finished reply keeps its whole action row (copy, translate, more) even though the session is working:
+    // that work belongs to the folded background supervision round, not to this reply's exchange.
+    const bar = host.querySelector("[data-reply-bar]");
+    expect(bar, "previous reply action bar").not.toBeNull();
+    expect(bar?.querySelector("button[aria-pressed]"), "translate button").not.toBeNull();
+  });
+
 });

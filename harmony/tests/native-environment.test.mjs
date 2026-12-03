@@ -245,3 +245,46 @@ test('windowWidthVp and isCompactSlab reflect display init, refreshWindow, and s
     screen.width = prevWidth;
   }
 });
+
+test('keyboardWillShow/keyboardWillHide populate animation metrics and unsubscribe cleanly with keyboardHeightChange fallback', () => {
+  const env = new NativeEnvironment();
+  const events = new Map();
+  const win = {
+    getWindowProperties: () => ({ windowRect: { top: 0, width: 1260, height: 2720 } }),
+    getWindowAvoidArea: () => ({ topRect: { height: 0 }, bottomRect: { height: 0 } }),
+    on: (name, fn) => events.set(name, fn),
+    off: (name, fn) => {
+      if (events.get(name) === fn) events.delete(name);
+    }
+  };
+  env.bindWindow(win);
+  assert.ok(events.has('keyboardWillShow'));
+  assert.ok(events.has('keyboardWillHide'));
+  assert.ok(events.has('keyboardHeightChange'));
+
+  events.get('keyboardWillShow')({
+    beginRect: { left: 0, top: 2720, width: 1260, height: 0 },
+    endRect: { left: 0, top: 1820, width: 1260, height: 900 },
+    animated: true,
+    config: { curve: 2, duration: 280, param: [0.2, 0.0, 0.0, 1.0] }
+  });
+  assert.equal(env.keyboardTargetHeightPx, 900);
+  assert.equal(env.keyboardAnimDurationMs, 280);
+  assert.equal(env.keyboardAnimCurve, 2);
+  assert.deepEqual(env.keyboardAnimParams, [0.2, 0.0, 0.0, 1.0]);
+
+  events.get('keyboardWillHide')({
+    beginRect: { left: 0, top: 1820, width: 1260, height: 900 },
+    endRect: { left: 0, top: 2720, width: 1260, height: 0 },
+    animated: false
+  });
+  assert.equal(env.keyboardTargetHeightPx, 0);
+  assert.equal(env.keyboardAnimDurationMs, 0);
+  assert.equal(env.keyboardAnimCurve, -1);
+  assert.deepEqual(env.keyboardAnimParams, []);
+
+  env.unbindWindow();
+  assert.equal(events.has('keyboardWillShow'), false);
+  assert.equal(events.has('keyboardWillHide'), false);
+  assert.equal(events.has('keyboardHeightChange'), false);
+});

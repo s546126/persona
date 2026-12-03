@@ -1367,7 +1367,7 @@
     },
     {
       "name": "finished_lists_the_last_day_seen_or_not",
-      "description": "Finished (#10922) lists the tasks handed out (by this or, in the main conversation, any conversation) that finished in the last 24 hours, seen or not, newest finished first. A task finished when the To-dos triage says: its close (t-new, t-seen, t-other, t-almost), its accepting review (t-accepted), else its last move for a finished turn the owner has already seen (t-read, which the To-dos page files under Done). Seeing a task changes only whether it is new (finished_new: the To-dos page's Just finished). Exactly 24 hours ago is out (t-day), one second less is in (t-almost); older ones (t-old), a to-do made by hand (t-by-hand) and an old failed start (t-failed) are not listed. Finished rows are not open work.",
+      "description": "Finished (#10922) lists the tasks handed out (by this or, in the main conversation, any conversation) that finished in the last 24 hours, seen or not, newest finished first. A task finished when the To-dos triage says: its close (t-new, t-seen, t-other, t-almost) or its accepting review (t-accepted). Seeing a task changes only whether it is new (finished_new: the To-dos page's Just finished). Exactly 24 hours ago is out (t-day), one second less is in (t-almost); older ones (t-old), a to-do made by hand (t-by-hand) and an old failed start (t-failed) are not listed. Finished rows are not open work. A finished turn the owner has seen on a to-do nobody closed (t-read) is open work, Check and close on the To-dos page, so it is In progress, not Finished (#19378).",
       "source": [
         "web/src/lib/assistant-entries.ts assistantEntries",
         "web/src/lib/todo-triage.ts finishedAt",
@@ -1509,12 +1509,13 @@
       },
       "expected": {
         "needs_you": [],
-        "running": [],
+        "running": [
+          "task:t-read"
+        ],
         "shelved": [],
         "finished": [
           "task:t-other",
           "task:t-new",
-          "task:t-read",
           "task:t-seen",
           "task:t-accepted",
           "task:t-almost"

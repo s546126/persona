@@ -133,6 +133,10 @@ data class TodoBoardEntry(
     @SerialName("folded_count") val foldedCount: Int? = null,
     @SerialName("child_summary") val childSummary: TodoChildSummary? = null,
     @SerialName("parent_title") val parentTitle: String? = null,
+    /**
+     * The visible open parent in the same direction, supplied by the Task Workspace tree query.
+     */
+    @SerialName("part_of") val partOf: TodoID? = null,
 )
 
 /**

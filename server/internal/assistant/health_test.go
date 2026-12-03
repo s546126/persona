@@ -153,7 +153,8 @@ func TestHealthSpaceTasksAndRefusals(t *testing.T) {
 	if out, isErr := spaceTool(t, s, "sleep-000-0000", "schedule_followup", `{"at":"1h","prompt":"看看昨晚睡得怎么样","new_conversation":true}`); isErr {
 		t.Fatalf("schedule_followup: %s", out)
 	}
-	if out, isErr := spaceTool(t, s, "sleep-000-0000", "schedule_routine", `{"title":"睡眠周报","prompt":"总结这周睡眠","time":"09:00"}`); isErr {
+	attestScheduleOwner(t, s, "server", "sleep-000-0000")
+	if out, isErr := spaceTool(t, s, "sleep-000-0000", "schedule_routine", `{"title":"睡眠周报","prompt":"总结这周睡眠","time":"09:00","user_requested":true}`); isErr {
 		t.Fatalf("schedule_routine: %s", out)
 	}
 	if out, isErr := spaceTool(t, s, "work-0000-0000", "schedule_followup", `{"at":"1h","prompt":"看看 CI","new_conversation":true}`); isErr {
@@ -256,10 +257,12 @@ func TestHealthSpaceOutbound(t *testing.T) {
 		t.Fatalf("declined agent_start: %s, starts %v", out, f.starts)
 	}
 
-	if _, isErr := spaceTool(t, s, "sleep-000-0000", "schedule_routine", `{"title":"睡眠周报","prompt":"总结这周睡眠","time":"09:00"}`); isErr {
+	attestScheduleOwner(t, s, "server", "sleep-000-0000")
+	if _, isErr := spaceTool(t, s, "sleep-000-0000", "schedule_routine", `{"title":"睡眠周报","prompt":"总结这周睡眠","time":"09:00","user_requested":true}`); isErr {
 		t.Fatal("health routine")
 	}
-	if _, isErr := spaceTool(t, s, "work-0000-0000", "schedule_routine", `{"title":"CI 日报","prompt":"总结 CI","time":"10:00"}`); isErr {
+	attestScheduleOwner(t, s, "server", "work-0000-0000")
+	if _, isErr := spaceTool(t, s, "work-0000-0000", "schedule_routine", `{"title":"CI 日报","prompt":"总结 CI","time":"10:00","user_requested":true}`); isErr {
 		t.Fatal("assistant routine")
 	}
 	var healthID, ownID string
@@ -303,19 +306,25 @@ func testHealthPhoneNotify(t *testing.T) {
 			setSettings(t, s, func(v *Settings) { v.MachineID = "server" })
 			for _, tc := range []struct {
 				name, session, tool, args string
-				assistant, redact         bool
+				assistant, redact, held   bool
 			}{
-				{"health space", "sleep-000-0000", "phone_notify", `{"title":"Blood pressure","body":"150/95 today"}`, true, true},
-				{"health directory delayed", "steps-000-0000", "phone_notify", `{"title":"Blood pressure","body":"150/95 today","delay_seconds":60}`, true, true},
-				{"health without assistant flag", "sleep-000-0000", "phone_notify", `{"title":"Blood pressure","body":"150/95 today"}`, false, true},
-				{"null arguments", "sleep-000-0000", "phone_notify", `null`, true, false},
-				{"main space", "work-0000-0000", "phone_notify", `{"title":"Blood pressure","body":"150/95 today","delay_seconds":60}`, true, false},
-				{"no conversation", "", "phone_notify", `{"title":"Build finished","body":"All checks passed"}`, false, false},
-				{"explicit reminder", "sleep-000-0000", "phone_reminders_create", `{"title":"Take medication","notes":"After breakfast"}`, true, false},
+				{"health space", "sleep-000-0000", "phone_notify", `{"title":"Blood pressure","body":"150/95 today","push_level":"P0"}`, true, true, false},
+				{"health directory delayed", "steps-000-0000", "phone_notify", `{"title":"Blood pressure","body":"150/95 today","delay_seconds":60,"push_level":"P0"}`, true, true, false},
+				{"health without assistant flag", "sleep-000-0000", "phone_notify", `{"title":"Blood pressure","body":"150/95 today","push_level":"P0"}`, false, true, false},
+				{"null arguments", "sleep-000-0000", "phone_notify", `null`, true, false, true},
+				{"main space", "work-0000-0000", "phone_notify", `{"title":"Blood pressure","body":"150/95 today","delay_seconds":60,"push_level":"P0"}`, true, false, false},
+				{"no conversation", "", "phone_notify", `{"title":"Build finished","body":"All checks passed","push_level":"P0"}`, false, false, false},
+				{"explicit reminder", "sleep-000-0000", "phone_reminders_create", `{"title":"Take medication","notes":"After breakfast"}`, true, false, false},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					before := len(f.appParams(assistantwire.AppPhone, assistantwire.PhoneCall))
 					res := s.mcpCall(context.Background(), "server", tc.session, tc.tool, json.RawMessage(tc.args), tc.assistant)
+					if tc.held {
+						if res.IsError || len(f.appParams(assistantwire.AppPhone, assistantwire.PhoneCall)) != before {
+							t.Fatalf("held null phone_notify: res=%+v calls=%d", res, len(f.appParams(assistantwire.AppPhone, assistantwire.PhoneCall)))
+						}
+						return
+					}
 					if res.IsError || len(res.Content) != 1 || res.Content[0].Text != phoneResult.Content[0].Text {
 						t.Fatalf("phone result: %+v", res)
 					}
@@ -331,6 +340,7 @@ func testHealthPhoneNotify(t *testing.T) {
 					if err := json.Unmarshal([]byte(tc.args), &want); err != nil {
 						t.Fatal(err)
 					}
+					delete(want, "push_level")
 					if tc.redact {
 						want["title"], want["body"] = spaceNotice(i18n.Lang(locale))
 					}

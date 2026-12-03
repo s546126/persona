@@ -2,7 +2,9 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 
@@ -11,19 +13,23 @@ import (
 )
 
 // The provider and model a thread Persona starts in T3 Code runs with (docs/integrations/engines.md "T3 Code"). T3
-// Code starts a thread with the model its caller passes, else its project's default model, and refuses a start in a
-// project that has none ("Pass modelSelection: the project has no default model"). A project made with `t3 project`,
-// the MCP tools or a folder opened in the desktop app has none until the user sets one, so the bridge picks the provider
-// and the model itself and passes them (`t3 thread start --provider --model`, t3_thread_launch's modelSelection), from
-// the launcher and model the start asked for and what T3 Code offers (orchestrator_capabilities):
+// Code starts a thread with the model its caller passes, else its default model for that project (the project's own,
+// else the default for all projects: Settings › Threads › New threads › Model), options and all, and refuses a start
+// when it has neither ("Pass modelSelection: the project has no default model"). That default may be unset, and a
+// start with a launcher must run that launcher's kind of agent, so the bridge picks the provider and the model itself
+// and passes them (`t3 thread start --provider --model`, t3_thread_launch's modelSelection), from the launcher and
+// model the start asked for, T3 Code's default model (t3codeDefault) and what T3 Code offers (orchestrator_capabilities):
 //
 //   - The provider: T3 Code's provider instance named as the launcher; else the usable ones of the kind of agent the
-//     launcher starts (t3codeDrivers): the project's default model's instance when it is one of them, else the one
-//     named after the driver (the instance T3 Code makes by default), else the first T3 Code lists. Usable is enabled,
-//     installed and signed in: no constraint listed.
-//   - The model: the one picked for the start when that provider offers it; else the project's default model when it
-//     is that provider's; else the first model T3 Code lists for it, the top of its model picker (the user's order).
-//   - A start that names neither a launcher nor a model in a project with a default model leaves both to T3 Code.
+//     launcher starts (t3codeDrivers): the default model's instance when it is one of them, else the one named after
+//     the driver (the instance T3 Code makes by default), else the first T3 Code lists. Usable is enabled, installed
+//     and signed in: no constraint listed.
+//   - The model: the one picked for the start when that provider offers it; else the default model when it is that
+//     provider's; else the first model T3 Code lists for it, the top of its model picker (the user's order).
+//   - A start that names neither a launcher nor a model while T3 Code has a default model leaves both to T3 Code.
+//   - A thread that runs the default's provider and model starts with the default's options, the thinking effort
+//     among them, as T3 Code would start it (t3codebridge_modes.go): a named model with no options would run at that
+//     model's own defaults.
 //
 // A launcher of a kind T3 Code has no usable provider of is refused (launcher_kind_missing) before anything is sent.
 //
@@ -65,6 +71,50 @@ func (s *t3codeModelSelection) instance() string {
 		return ""
 	}
 	return firstOf(strings.TrimSpace(s.InstanceID), strings.TrimSpace(s.Provider))
+}
+
+// usable is s when it names a provider instance and a model, else nil.
+func (s *t3codeModelSelection) usable() *t3codeModelSelection {
+	if s.instance() == "" || strings.TrimSpace(s.Model) == "" {
+		return nil
+	}
+	return s
+}
+
+// runs reports whether s is the provider instance and model of a thread.
+func (s *t3codeModelSelection) runs(instance, model string) bool {
+	return s != nil && s.instance() == instance && strings.TrimSpace(s.Model) == model
+}
+
+// t3codeDefault is T3 Code's default model for a new thread in project p: the project's own (t3_project_list names it
+// only when the project sets one), else the default for all projects (t3codeAllProjectsDefault); nil when neither is
+// set.
+func (b *t3codeBridge) t3codeDefault(p t3codeProject) *t3codeModelSelection {
+	if def := p.DefaultModelSelection.usable(); def != nil {
+		return def
+	}
+	return t3codeAllProjectsDefault(b.settings)
+}
+
+// t3codeAllProjectsDefault is T3 Code's default model for new threads in every project that sets none (Settings ›
+// Threads › New threads › Model): the defaultModelSelection of its server's settings, in the settings file beside the
+// state file the bridge finds the server by. No MCP tool answers it. nil when the file is unread or names no provider
+// instance and model: the bridge then knows only the projects' own defaults, as before T3 Code had this setting.
+func t3codeAllProjectsDefault(path string) *t3codeModelSelection {
+	if path == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var settings struct {
+		DefaultModelSelection *t3codeModelSelection `json:"defaultModelSelection"`
+	}
+	if json.Unmarshal(raw, &settings) != nil {
+		return nil
+	}
+	return settings.DefaultModelSelection.usable()
 }
 
 // t3codeProvider is a provider instance as orchestrator_capabilities lists it (the fields the bridge reads).
@@ -124,23 +174,19 @@ func (b *t3codeBridge) providers(ctx context.Context, search string) ([]t3codePr
 	return res.Providers, nil
 }
 
-// modelFor is the provider and model a new thread in project p starts with for what its start asked, and that
-// provider as T3 Code lists it; nil when T3 Code is to use the project's default model (t3codebridge_models.go's rules
-// above). A start that asks for a thinking effort or a permission mode has them picked too: they depend on the
-// provider and model it runs with.
-func (b *t3codeBridge) modelFor(ctx context.Context, p t3codeProject, asked t3codeAsked) (*t3codeModelSelection, *t3codeProvider, error) {
-	def := p.DefaultModelSelection
-	if def.instance() == "" || strings.TrimSpace(def.Model) == "" {
-		def = nil
-	}
+// modelFor is the provider and model a new thread in project p starts with for what its start asked, given T3 Code's
+// default model def for p (t3codeDefault; nil: none), and that provider as T3 Code lists it; nil when T3 Code is to use
+// its default model (t3codebridge_models.go's rules above). A start that asks for a thinking effort or a permission
+// mode has them picked too: they depend on the provider and model it runs with.
+func (b *t3codeBridge) modelFor(ctx context.Context, asked t3codeAsked, def *t3codeModelSelection) (*t3codeModelSelection, *t3codeProvider, error) {
 	if asked.launcher == "" && asked.model == "" && asked.effort == "" && asked.mode == "" && def != nil {
 		return nil, nil, nil
 	}
 	all, err := b.providers(ctx, "")
 	if err != nil {
-		if def != nil { // T3 Code would not say what it offers (an older server): its project's default still starts
+		if def != nil { // T3 Code would not say what it offers (an older server): its default model still starts
 			if b.logf != nil {
-				b.logf("t3code bridge: listing T3 Code's providers: %v; starting with the project's default model", err)
+				b.logf("t3code bridge: listing T3 Code's providers: %v; starting with its default model", err)
 			}
 			return nil, nil, nil
 		}

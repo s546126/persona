@@ -25,6 +25,7 @@
   "rejected": "あなたが却下",
   "instructed": "あなたの指示：{text}",
   "self_replied": "{source}で返信しました",
+  "self_reacted": "{source}でリアクションして確認しました",
   "failed": "対応に失敗",
   "concluded": "アシスタントの結論",
   "done_user": "処理済みにしました",

@@ -272,7 +272,8 @@ func TestUntilOnScheduleTools(t *testing.T) {
 	want := time.Date(2099, 6, 1, 12, 0, 0, 0, loc).UTC()
 	suffix := " Stops at " + endText + "."
 
-	out, err := h.toolScheduleRoutine(ctx, "", "", json.RawMessage(`{"title":"周报","prompt":"起草周报","time":"17:00","until":"`+endText+`"}`))
+	attestScheduleOwner(t, h, "server", "s1")
+	out, err := h.toolScheduleRoutine(ctx, "server", "s1", json.RawMessage(`{"title":"周报","prompt":"起草周报","time":"17:00","until":"`+endText+`","user_requested":true}`))
 	if err != nil || !strings.HasSuffix(out, suffix) || strings.Contains(strings.TrimSuffix(out, suffix), "Stops at") {
 		t.Fatalf("set: %q %v", out, err)
 	}
@@ -284,7 +285,7 @@ func TestUntilOnScheduleTools(t *testing.T) {
 		t.Fatalf("routine until: %+v", rt)
 	}
 
-	out, err = h.toolScheduleRoutine(ctx, "", "", json.RawMessage(`{"id":"`+rt.ID+`","title":"周报二"}`))
+	out, err = h.toolScheduleRoutine(ctx, "server", "s1", json.RawMessage(`{"id":"`+rt.ID+`","title":"周报二","user_requested":true}`))
 	if err != nil || !strings.HasSuffix(out, suffix) {
 		t.Fatalf("omit keeps it, and the reply still says when it stops: %q %v", out, err)
 	}
@@ -292,7 +293,7 @@ func TestUntilOnScheduleTools(t *testing.T) {
 		t.Fatalf("omit: %+v", got)
 	}
 
-	out, err = h.toolScheduleRoutine(ctx, "", "", json.RawMessage(`{"id":"`+rt.ID+`","until":null}`))
+	out, err = h.toolScheduleRoutine(ctx, "server", "s1", json.RawMessage(`{"id":"`+rt.ID+`","until":null,"user_requested":true}`))
 	if err != nil || strings.Contains(out, "Stops at") {
 		t.Fatalf("null: %q %v", out, err)
 	}
@@ -300,20 +301,20 @@ func TestUntilOnScheduleTools(t *testing.T) {
 		t.Fatalf("null did not clear: %+v", got)
 	}
 
-	plain, err := h.toolScheduleRoutine(ctx, "", "", json.RawMessage(`{"title":"无截止","prompt":"看看","time":"09:00"}`))
+	plain, err := h.toolScheduleRoutine(ctx, "server", "s1", json.RawMessage(`{"title":"无截止","prompt":"看看","time":"09:00","user_requested":true}`))
 	if err != nil || strings.Contains(plain, "Stops at") {
 		t.Fatalf("unset reply changed: %q %v", plain, err)
 	}
 
 	n := len(h.tasksView(ctx, nil))
-	if _, err := h.toolScheduleRoutine(ctx, "", "", json.RawMessage(`{"title":"过期","prompt":"看看","time":"09:00","enabled":true,"until":"2000-01-01 00:00"}`)); err == nil || err.Error() != i18n.T(i18n.Default, "assistant-schedule.until_passed") {
+	if _, err := h.toolScheduleRoutine(ctx, "server", "s1", json.RawMessage(`{"title":"过期","prompt":"看看","time":"09:00","enabled":true,"until":"2000-01-01 00:00","user_requested":true}`)); err == nil || err.Error() != i18n.T(i18n.Default, "assistant-schedule.until_passed") {
 		t.Fatalf("past until: %v", err)
 	}
 	if len(h.tasksView(ctx, nil)) != n {
 		t.Fatal("a past until was saved")
 	}
 
-	out, err = h.toolScheduleFollowup(ctx, "server", "s1", json.RawMessage(`{"every":"30m","prompt":"看看部署","title":"部署巡检","until":"`+endText+`"}`))
+	out, err = h.toolScheduleFollowup(ctx, "server", "s1", json.RawMessage(`{"every":"30m","prompt":"看看部署","title":"部署巡检","until":"`+endText+`","user_requested":true}`))
 	if err != nil || !strings.HasSuffix(out, suffix) {
 		t.Fatalf("every: %q %v", out, err)
 	}
@@ -366,13 +367,17 @@ func TestUntilOnScheduleTools(t *testing.T) {
 	if got, _ := taskByID(h, "own"); !got.Until.Equal(kept) {
 		t.Fatalf("omit did not keep it: %+v", got)
 	}
-	if out, err = own(`{"prompt":"看看","title":"巡检","at":"2h","until":null}`); err != nil || strings.Contains(out, "Stops at") {
+	if out, err = withConsentApproved(t, h, func() (string, error) {
+		return own(`{"prompt":"看看","title":"巡检","at":"2h","until":null}`)
+	}); err != nil || strings.Contains(out, "Stops at") {
 		t.Fatalf("null on its own task: %q %v", out, err)
 	}
 	if got, _ := taskByID(h, "own"); !got.Until.IsZero() {
 		t.Fatalf("null did not clear its own task: %+v", got)
 	}
-	if out, err = own(`{"prompt":"看看","title":"巡检","at":"2h","until":"` + endText + `"}`); err != nil || !strings.HasSuffix(out, suffix) {
+	if out, err = withConsentApproved(t, h, func() (string, error) {
+		return own(`{"prompt":"看看","title":"巡检","at":"2h","until":"` + endText + `"}`)
+	}); err != nil || !strings.HasSuffix(out, suffix) {
 		t.Fatalf("set on its own task: %q %v", out, err)
 	}
 	if got, _ := taskByID(h, "own"); !got.Until.Equal(want) {
@@ -389,7 +394,9 @@ func TestUntilOnScheduleTools(t *testing.T) {
 	setTasks(h, Task{ID: "fu", Title: "巡检", Prompt: "看看", Repeat: repeatOnce, At: time.Now().Add(-time.Minute),
 		Enabled: false, LastRun: time.Now(), Until: kept})
 	h.recordRun(ScheduleRun{RefID: "fu", SessionID: "run-2", Status: runOK})
-	out, err = h.toolScheduleFollowup(ctx, "server", "run-2", json.RawMessage(`{"at":"30m","prompt":"看看","title":"巡检","until":"`+endText+`"}`))
+	out, err = withConsentApproved(t, h, func() (string, error) {
+		return h.toolScheduleFollowup(ctx, "server", "run-2", json.RawMessage(`{"at":"30m","prompt":"看看","title":"巡检","until":"`+endText+`"}`))
+	})
 	if err != nil || !strings.HasSuffix(out, suffix) {
 		t.Fatalf("converted: %q %v", out, err)
 	}

@@ -126,6 +126,8 @@ nonisolated struct MonthDropMap: Equatable {
 @MainActor final class MonthDropHolder {
     lazy var map = MonthDropMap()
     var size = CGSize.zero
+    /// The months' frame's top in the window: where a day's card covers them from (#21698).
+    var top: CGFloat = 0
 }
 
 /// Saving a moved to-do: drawn there at once (the store), a toast that says where it went with Undo, and a failed save

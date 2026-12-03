@@ -333,6 +333,10 @@ describe('persona plugin', () => {
     release()
     await running
     await w.clock.settle()
+    expect(w.requests.filter(r => r.url.endsWith('/compact')).map(r => r.body)).toEqual([
+      { session_id: SESSION, phase: 'start', trigger: 'plugin' },
+      { session_id: SESSION, phase: 'end', trigger: 'plugin' },
+    ])
   })
 
   test('keeps compaction unchanged and quiet without a node', async ($, on) => {

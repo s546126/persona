@@ -25,6 +25,8 @@ include:
     enable: ${PERSONA_HOMEKIT}
   - path: meta-wearables.yml
     enable: ${PERSONA_META_WEARABLES}
+  - path: meta-wearables-applinks.yml
+    enable: ${PERSONA_META_UNIVERSAL_LINK}
   # "Call Persona using Persona" through SiriKit (docs/apple/siri.md「Calling Persona」): the Intents extension,
   # Siri entitlement and PersonaSiriCalls flag, merged in only when config.json app.siri_calls is true
   # (PERSONA_SIRI_CALLS=YES, set by env). NSSiriUsageDescription stays in targets.Persona.info.properties below.

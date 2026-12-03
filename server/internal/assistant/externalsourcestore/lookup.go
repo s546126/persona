@@ -193,11 +193,13 @@ const externalSourceSummaryRows = `
 		ORDER BY t.todo_id, instance, path, kind, number, (COALESCE(link->>'role', '') IN ('', 'delivery')) DESC, role
 	), matches AS (
 		SELECT b.external_ref, b.target_kind, b.target_id, b.id AS binding_id,
-			COALESCE(td.title, '') AS target_title, COALESCE(td.target_status, '') AS target_status,
-			COALESCE(td.updated_at, to_timestamp(0)) AS updated_at,
+			COALESCE(td.title, ew.title, '') AS target_title,
+			COALESCE(td.target_status, CASE ew.status WHEN 'active' THEN 'open' WHEN 'completed' THEN 'completed' WHEN 'paused' THEN 'cancelled' END, '') AS target_status,
+			COALESCE(td.updated_at, ew.updated_at, to_timestamp(0)) AS updated_at,
 			''::text AS instance, ''::text AS path, ''::text AS kind, ''::text AS number, ''::text AS role
 		FROM assistant_external_bindings b
 		LEFT JOIN todo_targets td ON b.target_kind = 'todo' AND td.id = b.target_id
+		LEFT JOIN assistant_external_watches ew ON b.target_kind = 'watch' AND ew.id = b.target_id
 		WHERE ($1 = '' OR b.external_ref->>'provider' = $1)
 		  AND ($2::text IS NULL OR COALESCE(b.external_ref->>'channel', '') = $2)
 		UNION ALL

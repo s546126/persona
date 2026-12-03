@@ -89,7 +89,11 @@ func todoTriageFromProjectionView(t listedTodo, v assistantwire.TodoSummary, loo
 			if v.Line.HasKey(assistantwire.TodoLineKeyAccepted) {
 				return at(triageDone, ruleAccepted)
 			}
-			return at(triageDone, ruleSeen)
+			if !v.Inactive.IsZero() {
+				return at(triageShelved, ruleStale)
+			}
+			// a finished turn the owner has seen, still open: Check and close, never Done (#19378)
+			return at(triageCheck, ruleSeen)
 		}
 		if !v.Inactive.IsZero() {
 			return at(triageShelved, ruleStale)

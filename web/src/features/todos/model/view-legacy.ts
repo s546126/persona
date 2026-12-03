@@ -41,6 +41,9 @@ export function legacyOf(view: TodoSummary, freshClosedConcern = false): TriageS
   // Cancelled work keeps its own section rather than being folded into Done.
   if (view.reason === "canceled") return "cancelled";
   if (view.section === "todo" && view.inactive) return "shelved";
+  // finished work seen more than a day ago on a to-do nobody closed, a To do to tick: Check and close, where rule 9a
+  // files a seen finished turn (#19378)
+  if (view.reason === "finished_seen") return "check";
   return LEGACY[view.section as keyof typeof LEGACY];
 }
 
@@ -141,6 +144,8 @@ export type ByDesign =
   | "supervisor_holds";
 
 const FINISHED_DONE: ReadonlySet<TriageRule> = new Set(["seen", "accepted"]);
+/** Where the web files finished work FINISHED_DONE names: a seen finished turn in Check and close (#19378), accepted work in Done. */
+const SEEN_OR_DONE: ReadonlySet<TriageSection> = new Set(["check", "done"]);
 const AT_REST: ReadonlySet<TriageRule> = new Set(["rest", "stale"]);
 /** Today's rules for what the hub places above row 4 (rows 1 to 3) or as closed (rows 6 and 7). */
 const ABOVE_CAN_WAIT: ReadonlySet<TriageRule> = new Set(["failed_start", "superseded", "agent_asks", "owner_decides", "closed"]);
@@ -148,9 +153,9 @@ const ABOVE_CAN_WAIT: ReadonlySet<TriageRule> = new Set(["failed_start", "supers
 const RUN_PLACED: ReadonlySet<string> = new Set(["agent_running", "starting", "background", "persona_working", "usage_limit", "someone_else", "finished_unseen"]);
 /** The sections a step carries its parent into (the hub's stepOrder), and those a step's Can wait lifts it from. */
 const STEP_SECTIONS: ReadonlySet<string> = new Set(["needs_you", "working", "waiting", "can_wait"]);
-const CAN_WAIT_LIFTS: ReadonlySet<TriageSection> = new Set(["other", "just_done", "shelved", "done"]);
+const CAN_WAIT_LIFTS: ReadonlySet<TriageSection> = new Set(["other", "just_done", "check", "shelved", "done"]);
 /** lib/todo-triage.ts TRIAGE_SECTIONS, which this chunk may not import (view-legacy.test.ts keeps the two equal). */
-export const PAGE_ORDER: readonly TriageSection[] = ["waiting", "working", "parked", "other", "just_done", "shelved", "done", "cancelled"];
+export const PAGE_ORDER: readonly TriageSection[] = ["waiting", "working", "parked", "other", "just_done", "check", "shelved", "done", "cancelled"];
 const ahead = (a: TriageSection | undefined, b: TriageSection) => a !== undefined && PAGE_ORDER.indexOf(a) < PAGE_ORDER.indexOf(b);
 
 /** The decided differences, first that holds: each names the view it expects and the web's (section, rule) it replaces.
@@ -185,14 +190,16 @@ export const BY_DESIGN: readonly { why: ByDesign; holds: (local: Triage, view: T
   { why: "stopped_unfinished", holds: (l, v) => v.section === "needs_you" && v.reason === "stopped_unfinished" && l.section === "just_done" && l.rule === "finished_unseen" },
   // row 9: accepted work nobody has seen stays in Just finished however long (the web: Done after 24 h)
   { why: "finished_unseen", holds: (l, v) => v.reason === "finished_unseen" && l.rule === "accepted" && l.section === "done" },
-  // row 9: finished work stays in Just finished for 24 h after it was seen (the web: Done once seen), ahead of an open
-  // PR (row 10), which the web puts first, or reads as no wait at all for a review not done yet
+  // row 9: finished work stays in Just finished for 24 h after it was seen (the web: Check and close once seen, #19378;
+  // accepted work Done), ahead of an open PR (row 10), which the web puts first, or reads as no wait at all for a review
+  // not done yet
   {
     why: "finished_recent",
     holds: (l, v, f) =>
-      v.reason === "finished_recent" && ((FINISHED_DONE.has(l.rule) && l.section === "done") || l.rule === "pr_open" || (l.rule === "rest" && f.prOpen)),
+      v.reason === "finished_recent" && ((FINISHED_DONE.has(l.rule) && SEEN_OR_DONE.has(l.section)) || l.rule === "pr_open" || (l.rule === "rest" && f.prOpen)),
   },
-  // row 11, rule 9a: finished work seen over 24 h ago and still open is a To do to tick, never Done
+  // row 11, rule 9a: finished work seen over 24 h ago and still open is a To do to tick, never Done: the web draws it in
+  // Check and close as its own rule 9a files it (#19378), so only accepted work, Done on the web, differs
   { why: "finished_seen", holds: (l, v) => v.reason === "finished_seen" && FINISHED_DONE.has(l.rule) && l.section === "done" },
   // row 12 (D7): Someday is the hub's alone; the web may shelve a to-do put off for long
   { why: "someday", holds: (l, v) => v.section === "someday" && AT_REST.has(l.rule) },

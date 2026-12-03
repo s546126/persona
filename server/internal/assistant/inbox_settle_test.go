@@ -212,13 +212,13 @@ func (h *inboxHub) settleAndWait() {
 	h.inbox.settling.Unlock() //nolint:staticcheck // waiting for the pass
 }
 
-// The owner's own message after the event in a direct chat files it as replied, without the model; reopened by
-// hand, the same message never files it again, and a newer one does.
+// The owner's own message after the event in a direct chat goes to the model (#21483): an answer files it as
+// replied; reopened by hand, the same message never files it again, and a newer one does.
 func TestInboxSettleDirectReply(t *testing.T) {
 	c := &settleLark{groupLark: groupLark{placed: map[string]bool{}}}
 	c.set(`{"messages":[{"id":"m1050","pos":"1050","sender":"丙","text":"示例：在吗"},{"id":"m1051","pos":"1051","sender":"丙","text":"示例：什么时候部署？"},
 		{"id":"m1052","pos":"1052","sender":"我","text":"示例：下午三点","mine":true}]}`)
-	n, mu, model := settleModel(t, `{"state":"over","reason":"示例"}`)
+	n, mu, model := settleModel(t, `{"state":"replied","reason":"示例"}`)
 	h, it := settleHub(t, c, model, false)
 	h.settleAndWait()
 
@@ -236,8 +236,8 @@ func TestInboxSettleDirectReply(t *testing.T) {
 		t.Fatalf("asks %+v", c.asks)
 	}
 	mu.Lock()
-	if *n != 0 {
-		t.Fatalf("%d model calls for a direct reply", *n)
+	if *n != 1 {
+		t.Fatalf("%d model calls for a direct reply, want 1", *n)
 	}
 	mu.Unlock()
 
@@ -262,8 +262,42 @@ func TestInboxSettleDirectReply(t *testing.T) {
 	}
 }
 
-// In a group, the owner's message quoting the event's is a reply (no model); one that quotes nothing goes to the
-// model, which files it as over or leaves it open; nothing after the event asks nothing.
+// The owner's reply that takes on more work keeps the event open and offers a to-do; nothing is created, and the
+// same reply is not asked about again.
+func TestInboxSettleCommittedReplyOffersATodo(t *testing.T) {
+	c := &settleLark{groupLark: groupLark{placed: map[string]bool{}}}
+	c.set(`{"messages":[{"id":"m1051","pos":"1051","sender":"丙","text":"示例：初稿什么时候好？"},
+		{"id":"m1052","pos":"1052","sender":"我","text":"示例：明天发你","mine":true}]}`)
+	n, mu, model := settleModel(t, `{"state":"committed","reason":"答应明天","todo":"示例：明天把初稿发给丙"}`)
+	h, it := settleHub(t, c, model, false)
+	h.settleAndWait()
+	if !it.open() {
+		t.Fatalf("filed a promise: %+v", it)
+	}
+	g := currentSuggestion(it)
+	if g == nil || g.Kind != SuggestTodo || g.Text != "示例：明天把初稿发给丙" {
+		t.Fatalf("suggestion %+v", g)
+	}
+	if last := it.Chain[len(it.Chain)-1]; last.Kind != ChainHandling || last.Detail != "示例：明天把初稿发给丙" {
+		t.Fatalf("chain entry %+v", last)
+	}
+	if !h.st.saved(it.ID) {
+		t.Fatal("not saved")
+	}
+	h.inbox.mu.Lock()
+	it.Suggestion = nil // dismissed by hand
+	h.inbox.settleAsked = map[string]time.Time{}
+	h.inbox.mu.Unlock()
+	h.settleAndWait()
+	mu.Lock()
+	defer mu.Unlock()
+	if *n != 1 {
+		t.Fatalf("%d model calls, want 1: the same reply was asked again", *n)
+	}
+}
+
+// In a group, what came after the event goes to the model, the owner's message quoting it too (#21483), which
+// files it as replied or over or leaves it open; nothing after the event asks nothing.
 func TestInboxSettleGroup(t *testing.T) {
 	for _, tc := range []struct {
 		name, answer, reply string
@@ -272,7 +306,7 @@ func TestInboxSettleGroup(t *testing.T) {
 		change              func(*InboxItem)
 	}{
 		{"quoted", `{"messages":[{"id":"m1051","pos":"1051","sender":"丙","text":"示例：什么时候部署？"},
-			{"id":"m1060","pos":"1060","sender":"我","text":"示例：下午","reply_to":"m1051","mine":true}]}`, `{"state":"open"}`, 0, "replied", nil},
+			{"id":"m1060","pos":"1060","sender":"我","text":"示例：下午","reply_to":"m1051","mine":true}]}`, `{"state":"replied"}`, 1, "replied", nil},
 		{"model over", `{"messages":[{"id":"m1051","pos":"1051","sender":"丙","text":"示例：什么时候部署？"},
 			{"id":"m1060","pos":"1060","sender":"丁","text":"示例：已经部署好了，不用等了"}]}`, `{"state":"over","reason":"已部署"}`, 1, doneByManager, nil},
 		{"model open", `{"messages":[{"id":"m1051","pos":"1051","sender":"丙","text":"示例：什么时候部署？"},
@@ -289,7 +323,7 @@ func TestInboxSettleGroup(t *testing.T) {
 				it.Context = "飞书群「示例」里的一件事：\n[11-10 09:00] 丙：示例：在吗 (id=m1040)\n[11-10 09:05] 丙：示例：什么时候部署？ (id=m1051)"
 			}},
 		{"quotes the event", `{"messages":[{"id":"m1040","pos":"1040","sender":"丙","text":"示例：在吗"},{"id":"m1051","pos":"1051","sender":"丙","text":"示例：什么时候部署？"},
-			{"id":"m1060","pos":"1060","sender":"我","text":"示例：好","reply_to":"m1040","mine":true}]}`, `{"state":"open"}`, 0, "replied",
+			{"id":"m1060","pos":"1060","sender":"我","text":"示例：好","reply_to":"m1040","mine":true}]}`, `{"state":"replied"}`, 1, "replied",
 			func(it *InboxItem) {
 				it.Lark.StartPosition = "1040"
 				it.Context = "飞书群「示例」里的一件事：\n[11-10 09:00] 丙：示例：在吗 (id=m1040)\n[11-10 09:05] 丙：示例：什么时候部署？ (id=m1051)"

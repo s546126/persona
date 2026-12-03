@@ -324,6 +324,72 @@ func TestTrimScreen(t *testing.T) {
 	}
 }
 
+func TestAnnounceKeepsUnroutedInternalPlanInAppAndPushesOwnerPlan(t *testing.T) {
+	now := time.Now().UTC()
+	plan := proto.Interaction{
+		ID: "ix_unrouted_internal_plan", MachineID: "mac", SessionID: "s1", Kind: proto.IxPlan,
+		ToolName: "ExitPlanMode", Plan: "Run routine checks and report the result.",
+		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}
+	ft := newFleetTestNoStore(t)
+	setSettings(t, ft.s, func(v *Settings) {
+		v.Main, v.MachineID = "conv1", "server"
+	})
+	ft.hold(plan)
+	ft.s.announce(plan)
+	waitFor(t, "route-unavailable work event", func() bool {
+		return len(workEventsOf(ft.s, "ask_internal_unavailable")) == 1
+	})
+	if got := ft.pushesOf(assistantwire.NotifyInput, 1, 100*time.Millisecond); len(got) != 0 {
+		t.Fatalf("unrouted internal plan pushed to the owner: %+v", got)
+	}
+	if !ft.hubCards()[plan.ID] {
+		t.Fatal("the unrouted plan is not visible on the hub")
+	}
+	if got, pending := ft.s.pendingIx(plan.ID); !pending || got.Delegating {
+		t.Fatalf("unrouted plan state = pending %v, card %+v", pending, got)
+	}
+	if err := ft.s.resolve(plan.ID, proto.Resolution{Dismiss: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	owner := plan
+	owner.ID, owner.DecisionClass, owner.CreatedAt = "ix_owner_money_plan", proto.DecisionMoney, now.Add(time.Second)
+	owner.ExpiresAt = owner.CreatedAt.Add(time.Hour)
+	ft = newFleetTestNoStore(t)
+	ft.hold(owner)
+	ft.s.announce(owner)
+	if got := ft.pushesOf(assistantwire.NotifyInput, 1, time.Second); len(got) != 1 {
+		t.Fatalf("owner plan pushes = %d, want 1", len(got))
+	}
+	if _, pending := ft.s.pendingIx(owner.ID); !pending {
+		t.Fatal("the owner plan was not kept pending for an answer")
+	}
+}
+
+func TestWorkCardBypassesUnroutedInternalAgentHold(t *testing.T) {
+	ft := newFleetTestNoStore(t)
+	now := time.Now()
+	for _, tc := range []struct {
+		name, tool string
+	}{
+		{name: "work card", tool: workCardTool},
+		{name: "session review", tool: sessionReviewTool},
+		{name: "tool loop", tool: toolLoopCardTool},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ix := proto.Interaction{
+				ID: "ix_manager_card_" + tc.tool, MachineID: "box", SessionID: "s1", Kind: proto.IxQuestion,
+				ToolName: tc.tool, Questions: []proto.Question{{Question: "Choose when to continue"}},
+				CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+			}
+			if ft.s.unroutedInternalAgentCard(ix) {
+				t.Fatal("a manager-owned card was treated as an unrouted Agent card")
+			}
+		})
+	}
+}
+
 // ---- resumable cards ----
 
 func resumable(id string) proto.Interaction {
@@ -834,7 +900,7 @@ func TestStaleAwakenedWaiterCannotFinishReplacement(t *testing.T) {
 	}
 	for _, raw := range ft.toldOf(assistantwire.EventFleetResolved) {
 		var event assistantwire.FleetResolved
-		if json.Unmarshal(raw, &event) == nil && event.ID == second.ID && event.CreatedAt.Equal(second.CreatedAt) {
+		if json.Unmarshal(raw, &event) == nil && string(event.ID) == second.ID && event.CreatedAt.Equal(second.CreatedAt) {
 			t.Fatalf("stale waiter withdrew the replacement occurrence: %+v", event)
 		}
 	}
@@ -862,7 +928,7 @@ func TestFinishPreparedCannotFinishReplacement(t *testing.T) {
 	}
 	for _, raw := range ft.toldOf(assistantwire.EventFleetResolved) {
 		var event assistantwire.FleetResolved
-		if json.Unmarshal(raw, &event) == nil && event.ID == second.ID && event.CreatedAt.Equal(second.CreatedAt) {
+		if json.Unmarshal(raw, &event) == nil && string(event.ID) == second.ID && event.CreatedAt.Equal(second.CreatedAt) {
 			t.Fatalf("stale prepared finalizer withdrew the replacement occurrence: %+v", event)
 		}
 	}
@@ -940,7 +1006,7 @@ func TestRestartResolvesTheCardsTheLastManagerLeft(t *testing.T) {
 			t.Fatalf("the hub's full list = %+v", full.Interactions)
 		}
 	}
-	if len(resolved) != 1 || resolved[0].ID != asked.ID || asked.CreatedAt.IsZero() || !resolved[0].CreatedAt.Equal(asked.CreatedAt) {
+	if len(resolved) != 1 || string(resolved[0].ID) != asked.ID || asked.CreatedAt.IsZero() || !resolved[0].CreatedAt.Equal(asked.CreatedAt) {
 		t.Fatalf("resolved for the hub = %+v, want occurrence %s at %s", resolved, asked.ID, asked.CreatedAt)
 	}
 }
@@ -1117,7 +1183,7 @@ func (ft *fleetTest) hubCards() map[string]bool {
 		case assistantwire.EventFleetResolved:
 			var p assistantwire.FleetResolved
 			if json.Unmarshal(t.params, &p) == nil {
-				delete(cards, p.ID)
+				delete(cards, string(p.ID))
 			}
 		}
 	}
@@ -1230,7 +1296,7 @@ func TestEndToldAgainLeavesANewerCardUnderTheSameID(t *testing.T) {
 	newer.CreatedAt = old.CreatedAt.Add(time.Second)
 	var once sync.Once
 	h.hook = func(event string, params any) {
-		if p, ok := params.(assistantwire.FleetResolved); !ok || event != assistantwire.EventFleetResolved || p.ID != old.ID {
+		if p, ok := params.(assistantwire.FleetResolved); !ok || event != assistantwire.EventFleetResolved || p.ID != assistantwire.FleetResolvedID(old.ID) {
 			return
 		}
 		once.Do(func() {

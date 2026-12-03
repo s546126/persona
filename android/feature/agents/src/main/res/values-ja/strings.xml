@@ -598,6 +598,7 @@
     <string name="agents_todos_section_awaiting_review">交付済み・確認待ち</string>
     <string name="agents_todos_section_pr">マージ待ちの PR</string>
     <string name="agents_todos_section_other">その他の未完了</string>
+    <string name="agents_todos_section_check">完了の確認待ち</string>
     <string name="agents_todos_section_shelved">保留中</string>
     <string name="agents_todos_filter_button">絞り込みと並べ替え</string>
     <string name="agents_todos_filter_show">表示</string>
@@ -626,7 +627,8 @@
     </plurals>
     <string name="agents_todo_restore">戻す</string>
     <string name="agents_todo_seen">了解</string>
-    <string name="agents_todo_seen_moved">「完了」に移動しました</string>
+    <string name="agents_todo_seen_moved">「完了の確認待ち」に移動しました</string>
+    <string name="agents_todo_seen_acknowledged">確認済みにしました</string>
     <string name="agents_todo_seen_moved_open">「その他の未完了」に移動しました</string>
     <string name="agents_todo_seen_undo">元に戻す</string>
     <string name="agents_todo_seen_failed">操作できませんでした：%1$s</string>

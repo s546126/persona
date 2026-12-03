@@ -10,6 +10,8 @@ registerHooks({
     if (specifier === '../platform/HubTransport') return { url: 'persona-admin:transport', shortCircuit: true };
     if (context.parentURL?.endsWith('AdminWorkspace.ets') && specifier === './Wire')
       return { url: new URL('./Wire.ets', context.parentURL).href, shortCircuit: true };
+    if (context.parentURL?.endsWith('.ets') && specifier.startsWith('../core/'))
+      return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.'))
       return { url: new URL(specifier + '.ets', context.parentURL).href, shortCircuit: true };
     return next(specifier, context);

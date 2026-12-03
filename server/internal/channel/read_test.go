@@ -126,6 +126,20 @@ func TestReadTurnAnswerKeepsTheReportBeforeATool(t *testing.T) {
 	}
 }
 
+func TestReadTurnOmitsLongProgressBeforeCompleteReply(t *testing.T) {
+	const first = "I found the report builder in `internal/example/status_report_builder.go`. I'll compare `BuildStatusReport` with the output from the last run."
+	// This update fits the rune limit and exceeds it in UTF-8 bytes.
+	const second = "我已经拿到了两次发布检查的原始输出，确认构建和上传记录都写入了 `reports/fixtures/example/expected_release_status.md`。接下来我会逐项核对报告中的汇总与原始记录是否一致，并检查每项结果的时间顺序和对应的构建编号，再说明哪些后续动作还需要人工确认。"
+	const final = "Both release checks passed.\n\n- The report includes both results.\n- No follow-up is required."
+	src := &pagedSource{page: 2, items: numbered(
+		userSays("lark-1", "Check the report."), agentSays(first), toolUse, toolResult,
+		agentSays(second), toolUse, toolResult, agentSays(final))}
+	rd, err := ReadTurn(t.Context(), src, &Run{MsgIDs: []string{"lark-1"}})
+	if err != nil || !rd.Found || rd.Answer != final {
+		t.Fatalf("ReadTurn = %+v, %v, want answer %q", rd, err, final)
+	}
+}
+
 // The answer's cut items are read whole (/full); a message found by its probe may be cut before what the user wrote.
 func TestReadTurnReadsCutItemsWhole(t *testing.T) {
 	long := agentSays("The answer, cut…")
@@ -177,7 +191,7 @@ func TestReadTurnFoldedAcrossPages(t *testing.T) {
 		userSays("voice-1", "fix it"), toolUse, toolResult, agentSays("fixed"), duration,
 		userSays("voice-2", "and lint"), toolUse, toolResult, agentSays("lint clean"), duration)}
 	rd, err := ReadTurn(context.Background(), src, second)
-	if err != nil || !rd.Found || rd.Answer != "fixed\n\nlint clean" {
+	if err != nil || !rd.Found || rd.Answer != "fixed\n\nlint clean" || !rd.Completed {
 		t.Fatalf("%+v %v", rd, err)
 	}
 	if src.after[0] != 1 {
@@ -211,6 +225,261 @@ func TestFoldedRunAnswer(t *testing.T) {
 	if got, _ := RunAnswer(&Run{MsgIDs: []string{"wechat-1"}}, []proto.Item{userSays("wechat-1", "一"), agentSays("答一"), userSays("x", "y"), agentSays("答y")}); texts(got) != "答y" {
 		t.Errorf("one message: %q (as before: the last words)", texts(got))
 	}
+}
+
+// A supervision turn injected after a channel message's answer in the same main conversation must not overwrite the
+// channel message's own answer (for either single-message or folded runs).
+func TestRunAnswerIsolatesSupervisionTurns(t *testing.T) {
+	sup := proto.Item{Role: "user", Kind: proto.KindText, Text: "督办检查任务", Source: &proto.MessageSource{Kind: proto.SourceSupervision}}
+	single := []proto.Item{
+		userSays("feishu-1", "帮我查一下状态"),
+		agentSays("状态正常"),
+		sup,
+		agentSays("内部督办结论"),
+	}
+	if got, all := RunAnswer(&Run{MsgIDs: []string{"feishu-1"}}, single); !all || texts(got) != "状态正常" {
+		t.Fatalf("single message hijacked by supervision turn: %q, all=%v", texts(got), all)
+	}
+	folded := []proto.Item{
+		userSays("feishu-1", "问题一"),
+		agentSays("答一"),
+		sup,
+		agentSays("内部督办一"),
+		userSays("feishu-2", "问题二"),
+		agentSays("答二"),
+		sup,
+		agentSays("内部督办二"),
+	}
+	if got, all := RunAnswer(&Run{MsgIDs: []string{"feishu-1", "feishu-2"}}, folded); !all || texts(got) != "答一|答二" {
+		t.Fatalf("folded run hijacked by supervision turns: %q, all=%v", texts(got), all)
+	}
+}
+
+// Reading.Completed is scoped strictly to the last answered turn: an earlier folded turn's turn_duration or an
+// injected supervision turn's turn_duration must not mark a truncated current reply as Completed/EndDone on offline.
+func TestReadTurnCompletedScopedToLastTurn(t *testing.T) {
+	userWithID := func(id, clientID, text string) proto.Item {
+		return proto.Item{ID: id, Role: "user", Kind: proto.KindText, Text: text, ClientMsgID: clientID}
+	}
+	durFor := func(userItemID string) proto.Item {
+		return proto.Item{Role: "system", Kind: "turn_duration", TurnDuration: &proto.TurnDuration{DurationMS: 5, UserItemID: userItemID}}
+	}
+	plainDur := proto.Item{Role: "system", Kind: "turn_duration", TurnDuration: &proto.TurnDuration{DurationMS: 5}}
+	sup := proto.Item{ID: "sup-1", Role: "user", Kind: proto.KindText, Text: "supervision check", Source: &proto.MessageSource{Kind: proto.SourceSupervision}}
+
+	t.Run("folded_first_complete_second_truncated", func(t *testing.T) {
+		first := &Run{Base: 0, MsgIDs: []string{"m1"}, Started: t0, Seen: true}
+		second := &Run{Base: 3, MsgIDs: []string{"m2"}, Started: t0.Add(10 * time.Second), Seen: true}
+		second.Fold(first)
+		src := &pagedSource{page: 10, items: numbered(
+			userWithID("u1", "m1", "first question"),
+			agentSays("first answer"),
+			durFor("u1"),
+			userWithID("u2", "m2", "second question"),
+			agentSays("partial second answer"),
+		)}
+		rd, err := ReadTurn(context.Background(), src, second)
+		if err != nil || !rd.Found {
+			t.Fatalf("ReadTurn failed: %+v %v", rd, err)
+		}
+		if rd.Answer != "first answer\n\npartial second answer" {
+			t.Fatalf("Answer = %q", rd.Answer)
+		}
+		if rd.Completed {
+			t.Fatalf("second turn has no TurnDuration, want Completed=false: %+v", rd)
+		}
+		res := second.Decide(rd, Look{Now: t0.Add(time.Minute), Offline: true})
+		if res == nil || res.End != EndOffline {
+			t.Fatalf("truncated second turn offline: got %+v, want EndOffline", res)
+		}
+	})
+
+	t.Run("folded_second_gets_stale_first_turn_duration", func(t *testing.T) {
+		first := &Run{Base: 0, MsgIDs: []string{"m1"}, Started: t0, Seen: true}
+		second := &Run{Base: 2, MsgIDs: []string{"m2"}, Started: t0.Add(10 * time.Second), Seen: true}
+		second.Fold(first)
+		src := &pagedSource{page: 10, items: numbered(
+			userWithID("u1", "m1", "first question"),
+			agentSays("first answer"),
+			userWithID("u2", "m2", "second question"),
+			agentSays("partial second answer"),
+			durFor("u1"),
+		)}
+		rd, err := ReadTurn(context.Background(), src, second)
+		if err != nil || !rd.Found {
+			t.Fatalf("ReadTurn failed: %+v %v", rd, err)
+		}
+		if rd.Completed {
+			t.Fatalf("stale TurnDuration for u1 must not complete u2: %+v", rd)
+		}
+		res := second.Decide(rd, Look{Now: t0.Add(time.Minute), Offline: true})
+		if res == nil || res.End != EndOffline {
+			t.Fatalf("offline with mismatched UserItemID: got %+v, want EndOffline", res)
+		}
+	})
+
+	t.Run("trailing_completed_supervision_turn_does_not_complete_partial_reply", func(t *testing.T) {
+		r := &Run{Base: 0, MsgIDs: []string{"m1"}, Started: t0, Seen: true}
+		src := &pagedSource{page: 10, items: numbered(
+			userWithID("u1", "m1", "check status"),
+			agentSays("half written reply"),
+			sup,
+			agentSays("supervision done"),
+			durFor("sup-1"),
+		)}
+		rd, err := ReadTurn(context.Background(), src, r)
+		if err != nil || !rd.Found {
+			t.Fatalf("ReadTurn failed: %+v %v", rd, err)
+		}
+		if rd.Answer != "half written reply" {
+			t.Fatalf("Answer = %q, want half written reply", rd.Answer)
+		}
+		if rd.Completed {
+			t.Fatalf("completed supervision turn must not mark partial user reply Completed: %+v", rd)
+		}
+		res := r.Decide(rd, Look{Now: t0.Add(time.Minute), Offline: true})
+		if res == nil || res.End != EndOffline {
+			t.Fatalf("offline after partial reply + supervision turn: got %+v, want EndOffline", res)
+		}
+	})
+
+	t.Run("supervision_turn_duration_in_tail_with_no_user_answer_before_it", func(t *testing.T) {
+		r := &Run{Base: 0, MsgIDs: []string{"m1"}, Started: t0, Seen: true}
+		src := &pagedSource{page: 10, items: numbered(
+			userWithID("u1", "m1", "check status"),
+			sup,
+			agentSays("supervision done"),
+			plainDur,
+		)}
+		rd, err := ReadTurn(context.Background(), src, r)
+		if err != nil || !rd.Found {
+			t.Fatalf("ReadTurn failed: %+v %v", rd, err)
+		}
+		if rd.Completed {
+			t.Fatalf("supervision turn_duration must not mark channel run Completed: %+v", rd)
+		}
+	})
+
+	t.Run("last_turn_with_own_turn_duration_preserves_EndDone_on_offline", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			dur  proto.Item
+		}{
+			{"matching_user_item_id", durFor("u2")},
+			{"plain_closing_turn_duration", plainDur},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				first := &Run{Base: 0, MsgIDs: []string{"m1"}, Started: t0, Seen: true}
+				second := &Run{Base: 3, MsgIDs: []string{"m2"}, Started: t0.Add(10 * time.Second), Seen: true}
+				second.Fold(first)
+				src := &pagedSource{page: 10, items: numbered(
+					userWithID("u1", "m1", "first question"),
+					agentSays("first answer"),
+					durFor("u1"),
+					userWithID("u2", "m2", "second question"),
+					agentSays("second complete answer"),
+					tc.dur,
+					sup,
+					agentSays("supervision note"),
+					durFor("sup-1"),
+				)}
+				rd, err := ReadTurn(context.Background(), src, second)
+				if err != nil || !rd.Found {
+					t.Fatalf("ReadTurn failed: %+v %v", rd, err)
+				}
+				if rd.Answer != "first answer\n\nsecond complete answer" {
+					t.Fatalf("Answer = %q", rd.Answer)
+				}
+				if !rd.Completed {
+					t.Fatalf("last turn has its own TurnDuration, want Completed=true: %+v", rd)
+				}
+				res := second.Decide(rd, Look{Now: t0.Add(time.Minute), Offline: true})
+				if res == nil || res.End != EndDone {
+					t.Fatalf("completed turn offline: got %+v, want EndDone", res)
+				}
+			})
+		}
+	})
+
+	t.Run("trailing_supervision_failure_or_interrupt_does_not_pollute_stopped_or_endOf", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			notice string
+		}{
+			{"interrupted", transcript.InterruptedNotice},
+			{"api_error", transcript.APIErrorPrefix + "overloaded"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				r := &Run{Base: 0, MsgIDs: []string{"m1"}, Started: t0, Seen: true}
+				src := &pagedSource{page: 10, items: numbered(
+					userWithID("u1", "m1", "check status"),
+					agentSays("all systems healthy"),
+					durFor("u1"),
+					sup,
+					proto.Item{Role: "system", Kind: proto.KindNotice, Text: tc.notice},
+				)}
+				rd, err := ReadTurn(context.Background(), src, r)
+				if err != nil || !rd.Found {
+					t.Fatalf("ReadTurn failed: %+v %v", rd, err)
+				}
+				if rd.Answer != "all systems healthy" {
+					t.Fatalf("Answer = %q, want all systems healthy", rd.Answer)
+				}
+				if rd.Stopped != "" {
+					t.Fatalf("trailing supervision %s polluted Reading.Stopped: %q", tc.name, rd.Stopped)
+				}
+				if !rd.Completed {
+					t.Fatalf("expected Completed=true, got %+v", rd)
+				}
+				for _, offline := range []bool{false, true} {
+					res := r.Decide(rd, Look{Now: t0.Add(time.Minute), Offline: offline})
+					if res == nil || res.End != EndDone {
+						t.Fatalf("offline=%v: got %+v, want EndDone", offline, res)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("queued_supervision_mid_turn_does_not_truncate_answer_or_completion", func(t *testing.T) {
+		queuedSup := proto.Item{
+			ID:     "sup-queued",
+			Role:   "user",
+			Kind:   proto.KindText,
+			Text:   "supervision reminder absorbed mid-turn",
+			Queued: true,
+			Source: &proto.MessageSource{Kind: proto.SourceSupervision},
+		}
+		r := &Run{Base: 0, MsgIDs: []string{"m1"}, Started: t0, Seen: true}
+		src := &pagedSource{page: 10, items: numbered(
+			userWithID("u1", "m1", "check deploy"),
+			agentSays("checking deploy logs..."),
+			toolUse,
+			toolResult,
+			queuedSup,
+			agentSays("deploy succeeded cleanly"),
+			durFor("u1"),
+			sup,
+			proto.Item{Role: "system", Kind: proto.KindNotice, Text: transcript.InterruptedNotice},
+		)}
+		rd, err := ReadTurn(context.Background(), src, r)
+		if err != nil || !rd.Found {
+			t.Fatalf("ReadTurn failed: %+v %v", rd, err)
+		}
+		if rd.Answer != "deploy succeeded cleanly" {
+			t.Fatalf("queued supervision truncated answer: got %q, want %q", rd.Answer, "deploy succeeded cleanly")
+		}
+		if rd.Stopped != "" {
+			t.Fatalf("unexpected Stopped=%q", rd.Stopped)
+		}
+		if !rd.Completed {
+			t.Fatalf("queued supervision broke Completed detection: %+v", rd)
+		}
+		res := r.Decide(rd, Look{Now: t0.Add(time.Minute), Offline: true})
+		if res == nil || res.End != EndDone {
+			t.Fatalf("completed turn with mid-turn queued supervision offline: got %+v, want EndDone", res)
+		}
+	})
 }
 
 // Whole-turn durations follow the answers but do not turn them into unfinished parts.

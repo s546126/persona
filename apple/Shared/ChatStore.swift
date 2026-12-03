@@ -672,6 +672,12 @@ final class ChatStore {
         return !self.hasMore && (items.count > 20 || new.count > 20)
     }
 
+    /// True when a history-change `from_seq > 0` push is a lightweight tip-reset (`items: []`, as emitted by
+    /// `#18351`, `#20864`, and `logicalRebind`) rather than a destructive continuation carrying new-history items.
+    private func isLightweightTipReset(new: [Item], span: ItemSpan) -> Bool {
+        new.isEmpty && (span.from ?? 0) > 0
+    }
+
     func acceptsClearReceipt(epoch: Int) -> Bool {
         guard epoch > (acceptedClearEpoch ?? 0) else { return false }
         acceptedClearEpoch = epoch
@@ -789,11 +795,12 @@ final class ChatStore {
             }
         }
         if let h = span.history, let mine = history, h != mine {
-            if span.from == 0, shouldReloadHistoryFromZero(new: new, backlog: backlog, hasMore: hasMore, moreAfter: moreAfter) {
+            let reloadFromZero = span.from == 0 && shouldReloadHistoryFromZero(new: new, backlog: backlog, hasMore: hasMore, moreAfter: moreAfter)
+            if reloadFromZero || isLightweightTipReset(new: new, span: span) {
                 flushCache()
                 awaitsCacheBaseline = true
                 reloadingHistory = h
-                reloadingPrefixNextFrom = span.to
+                reloadingPrefixNextFrom = reloadFromZero ? span.to : nil
                 if !isReloadingHistory { isReloadingHistory = true }
                 return .reload
             }
