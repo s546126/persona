@@ -502,6 +502,7 @@ describe("SettingsToc integration with real Settings pages", () => {
           memory_extension_standing_bytes: 4096,
           memory_dreaming: false,
           task_lessons: false,
+          work_efficiently: true,
           claude_interactive: false,
           cwd: "~/.persona/assistant",
         }));
@@ -572,6 +573,7 @@ describe("SettingsToc integration with real Settings pages", () => {
       "memory-dreaming",
       "standing-memory",
       "task-lessons",
+      "work-efficiently",
       "runs-on",
       "advanced-automation",
     ]) {

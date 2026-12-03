@@ -53,6 +53,9 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 	}
 	successor := prompts.TaskSuccessor{Previous: agentLabel(last), PreviousID: last.SessionID,
 		LastReply: clip(last.LastText, 2000), Files: prompts.RenderTaskFiles(answerLanguage(s.hello(ctx).Locale))}
+	if s.workEfficiently(ctx) { // fewer turns, like a first start (work_efficiently.go)
+		successor.Efficiency = prompts.RenderTaskEfficiency(answerLanguage(s.hello(ctx).Locale))
+	}
 	prompt := ""
 	if agent == agentprompt.Antigravity {
 		if ordered, ok := agentprompt.WorkflowCommand(text); ok {

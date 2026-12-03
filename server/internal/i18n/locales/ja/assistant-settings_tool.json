@@ -57,6 +57,8 @@
   "change_agent_tasks": "「Persona が開始した Agent はすべて監督付きタスクにする」：{before} → {after}",
   "title_task_lessons": "完了したタスクから学ぶ",
   "change_task_lessons": "「完了したタスクから学ぶ」：{before} → {after}",
+  "title_work_efficiently": "タスクを少ないターンで進める",
+  "change_work_efficiently": "「タスクを少ないターンで進める」：{before} → {after}",
   "title_close_ended_terminals": "エージェントが終了したらターミナルを閉じる",
   "change_close_ended_terminals": "「エージェントが終了したらターミナルを閉じる」：{before} → {after}",
   "title_agent_cards_to_owner": "エージェントのカードを直接自分に届ける",

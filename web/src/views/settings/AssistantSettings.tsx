@@ -108,6 +108,9 @@ interface AssistantState extends AgentAutoNamingState {
   /** "Learn from finished tasks" (#12295, docs/assistant/todos.md "Lessons from accepted tasks"): off by default;
    *  unset from a hub before it. */
   task_lessons?: boolean;
+  /** "Tasks work in fewer turns" (docs/assistant/todos.md "Fewer turns per task"): on by default; unset from a hub
+   *  before it. */
+  work_efficiently?: boolean;
   close_ended_terminals?: boolean;
   /** "Agents' cards come straight to me" (#20354, docs/assistant/unified-entry.md "Agents' cards to the owner"): off by
    *  default; unset from a hub before it. */
@@ -612,6 +615,22 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
       toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
     } finally {
       setMirrorBusy(false);
+    }
+  };
+
+  const [efficientBusy, setEfficientBusy] = useState(false);
+  // "Tasks work in fewer turns": shown as chosen at once, taken back with the reason when the hub refuses.
+  const setWorkEfficiently = async (on: boolean) => {
+    setEfficientBusy(true);
+    setInfo((i) => (i ? { ...i, work_efficiently: on } : i));
+    try {
+      const r = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: { work_efficiently: on } });
+      setInfo((i) => (i ? { ...i, work_efficiently: r.work_efficiently ?? on } : i));
+    } catch (e) {
+      setInfo((i) => (i ? { ...i, work_efficiently: !on } : i));
+      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+    } finally {
+      setEfficientBusy(false);
     }
   };
 
@@ -1251,6 +1270,15 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
         <Group anchor="task-lessons" footer={t("settings-assistantsettings.task_lessons_footer")}>
           <Row label={t("settings-assistantsettings.task_lessons")} hint={t("settings-assistantsettings.task_lessons_hint")} wrapHint>
             <Switch on={info.task_lessons} onChange={(on) => void setTaskLessons(on)} disabled={lessonsBusy || info.manager !== manager} label={t("settings-assistantsettings.task_lessons")} />
+          </Row>
+        </Group>
+      )}
+
+      {/* Tasks work in fewer turns: on by default, only from a hub that has it */}
+      {typeof info?.work_efficiently === "boolean" && (
+        <Group anchor="work-efficiently" footer={t("settings-assistantsettings.work_efficiently_footer")}>
+          <Row label={t("settings-assistantsettings.work_efficiently")} hint={t("settings-assistantsettings.work_efficiently_hint")} wrapHint>
+            <Switch on={info.work_efficiently} onChange={(on) => void setWorkEfficiently(on)} disabled={efficientBusy || info.manager !== manager} label={t("settings-assistantsettings.work_efficiently")} />
           </Row>
         </Group>
       )}

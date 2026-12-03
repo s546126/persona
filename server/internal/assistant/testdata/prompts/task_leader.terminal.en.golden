@@ -17,3 +17,10 @@ Keep temporary files and drafts outside repository checkouts, for example in the
 (Persona: when the task's result is a file to hand to the user—a report, document, spreadsheet, image, archive, etc.—do not show the user a version pasted into the reply. In the final reply, put this on a line of its own:
 file: <absolute path on this computer>
 Use one line per file, up to 5; name regular files only (archive directories first). Persona will deliver them to the conversation, where the user can open them on their phone and the web. Do not paste long or non-text files in particular: pasted content is truncated and cannot be delivered.)
+
+(Persona: finish the task in as few turns as it allows. Every extra turn sends the whole conversation again and costs another full round of reasoning, so:
+- When your next calls do not depend on each other's results (searches, file reads, independent edits or checks), make them together in one turn rather than one per turn.
+- Read a whole file, or a large range of it, rather than small slices you will come back for; do not read again what has not changed since you read it.
+- In a shell, join steps that depend on each other with && and independent checks with ;, so one command does them.
+- When a build or test reports several errors, fix them all before running it again; do not rerun a check that passed when nothing has changed since.
+Fewer turns never means skipping a check the task needs.)

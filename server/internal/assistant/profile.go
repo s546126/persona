@@ -234,6 +234,9 @@ type Settings struct {
 	// TaskLessons: a supervised task accepted after friction teaches its project's next Agents what it learned
 	// (#12295, task_lessons.go). nil is off (the default): no model call, no lesson written, no prompt changed.
 	TaskLessons *bool `json:"task_lessons,omitempty"`
+	// WorkEfficiently: every task Persona starts is asked to spend fewer turns (work_efficiently.go): independent tool
+	// calls together, whole files read once, every reported error fixed before a rerun. nil is on (the default).
+	WorkEfficiently *bool `json:"work_efficiently,omitempty"`
 	// MemoryDreaming consolidates durable preferences and explicit corrections from the idle main chat into
 	// dreaming.md (memory_dream.go). nil falls back to manager.json's assistant.memory_dreaming (default off).
 	MemoryDreaming *bool `json:"memory_dreaming,omitempty"`
@@ -1198,6 +1201,8 @@ type assistantView struct {
 	AgentTasks bool `json:"agent_tasks"`
 	// TaskLessons is in effect, like DoneNeedsDelivery.
 	TaskLessons bool `json:"task_lessons"`
+	// WorkEfficiently is in effect (unset is on).
+	WorkEfficiently bool `json:"work_efficiently"`
 	// MemoryDreaming is in effect (saved setting, else manager.json's assistant.memory_dreaming; default false).
 	MemoryDreaming bool `json:"memory_dreaming"`
 	// CloseEndedTerminals is in effect, like DoneNeedsDelivery.
@@ -1299,6 +1304,7 @@ func (s *Service) viewWithSettings(ctx context.Context, v Settings, withArchived
 		OwnerApprovalPhrases:         ownerApprovalPhrasesForView(v),
 		AgentTasks:                   v.AgentTasks != nil && *v.AgentTasks,
 		TaskLessons:                  v.TaskLessons != nil && *v.TaskLessons,
+		WorkEfficiently:              quietOn(v.WorkEfficiently),
 		MemoryDreaming:               s.memoryDreamingOn(ctx, v),
 		CloseEndedTerminals:          v.CloseEndedTerminals != nil && *v.CloseEndedTerminals,
 		AgentCardsToOwner:            v.AgentCardsToOwner != nil && *v.AgentCardsToOwner,

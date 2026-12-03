@@ -57,6 +57,8 @@
   "change_agent_tasks": "「Persona 启动的每个 Agent 都归入一个有人跟进的任务」：{before} → {after}",
   "title_task_lessons": "从完成的任务里学经验",
   "change_task_lessons": "「从完成的任务里学经验」：{before} → {after}",
+  "title_work_efficiently": "让任务少走几轮",
+  "change_work_efficiently": "「让任务少走几轮」：{before} → {after}",
   "title_close_ended_terminals": "Agent 结束后关掉它的终端",
   "change_close_ended_terminals": "「Agent 结束后关掉它的终端」：{before} → {after}",
   "title_agent_cards_to_owner": "Agent 的卡片直接给我",

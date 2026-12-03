@@ -620,6 +620,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		if in.TaskLessons != nil {
 			v.TaskLessons = in.TaskLessons
 		}
+		if in.WorkEfficiently != nil {
+			v.WorkEfficiently = in.WorkEfficiently
+		}
 		if in.MemoryDreaming != nil {
 			v.MemoryDreaming = in.MemoryDreaming
 		}

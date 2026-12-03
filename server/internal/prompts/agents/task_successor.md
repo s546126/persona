@@ -4,4 +4,6 @@
 
 {{with .Files}}{{.}}
 
+{{end}}{{with .Efficiency}}{{.}}
+
 {{end}}{{.Text}}

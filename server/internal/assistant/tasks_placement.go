@@ -666,6 +666,10 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	// Files for the user are named by path, never pasted into the reply (task_files.go, #10511). Always asked for,
 	// unlike the closeout form below, which depends on a switch.
 	rules = append(rules, prompts.RenderTaskFiles(answerLanguage(s.hello(ctx).Locale)))
+	// Fewer turns: independent tool calls together, whole files read once (work_efficiently.go). On unless turned off.
+	if s.workEfficiently(ctx) {
+		rules = append(rules, prompts.RenderTaskEfficiency(answerLanguage(s.hello(ctx).Locale)))
+	}
 	contract, _ := s.briefOfTodo(t.TodoID)
 	if t.Brief != nil {
 		contract = *t.Brief

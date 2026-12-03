@@ -96,3 +96,18 @@ func TestAgentLanguageTaskFileInstructions(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentLanguageTaskEfficiency(t *testing.T) {
+	for language, want := range map[string][]string{
+		"":        {"放在同一轮里一起发", "&&", "少几轮绝不等于跳过任务需要的检查"},
+		"English": {"make them together in one turn", "&&", "Fewer turns never means skipping a check the task needs"},
+		"日本語":     {"同じターンでまとめて実行してください", "&&", "タスクに必要な確認を省いてはいけません"},
+	} {
+		got := RenderTaskEfficiency(language)
+		for _, w := range want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%q missed %q: %q", language, w, got)
+			}
+		}
+	}
+}

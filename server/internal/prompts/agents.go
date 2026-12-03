@@ -290,6 +290,7 @@ type TaskSuccessor struct {
 	PreviousID string // its session id
 	LastReply  string // its last reply, clipped; "" when there is none
 	Files      string // the hand-over rule (agents/task_files), before the user's text
+	Efficiency string // the fewer-turns rule (agents/task_efficiency) after it; "" while assistant.work_efficiently is off
 	Text       string
 }
 
@@ -315,6 +316,14 @@ func RenderTaskWorker() string { return render("agents/task_worker", struct{}{})
 // which depends on a switch. language is the user's language by its own name; empty keeps the original Chinese.
 func RenderTaskFiles(language string) string {
 	return render("agents/task_files", struct{ Language string }{language})
+}
+
+// RenderTaskEfficiency is the rule that asks a task's Agent to spend fewer turns (agents/task_efficiency): independent
+// tool calls together in one turn, whole files read once, dependent shell steps chained, every reported error fixed before
+// a rerun, and never a skipped check. Every task's prompt carries it while assistant.work_efficiently is on (the default).
+// language is the user's language by its own name; empty is Chinese, like the other task rules.
+func RenderTaskEfficiency(language string) string {
+	return render("agents/task_efficiency", struct{ Language string }{language})
 }
 
 func RenderWorkspaceRepositories(rows, language string) string {

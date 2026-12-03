@@ -1777,6 +1777,35 @@ them.
   task's words; promoting a lesson into the direction's notes; showing lessons to the supervisor or leader as it plans;
   measuring rework rounds and owner corrections per accepted task before and after (the evaluation #8231 asks for).
 
+## Fewer turns per task
+
+An Agent that makes one tool call per turn resends the whole conversation, and reasons again, for every call, so the
+same task can cost several times the tokens it needs. Claude Code's and Codex's own instructions ask for independent
+calls in one turn; other runtimes' may not, or may drop the request in a release without saying so. Persona therefore
+carries a short rule of its own with every task it starts (`server/internal/assistant/work_efficiently.go`, prompt
+`server/internal/prompts/agents/task_efficiency.md`).
+
+- **What it asks**: independent searches, reads, edits and checks together in one turn; whole files, or large ranges,
+  read once and not again while unchanged; dependent shell steps joined with `&&` and independent checks with `;`;
+  every reported error fixed before a rerun, and no rerun of a passing check without a new edit. It also says that
+  saving turns never means skipping a check the task needs.
+- **Where**: with the task's other framework rules (the file hand-over rule and the closeout form): the node's
+  `task_instructions` channel where it has one (Claude Code's instruction file, Codex's developer instructions), else
+  after the first prompt. Only a new start carries it; a resumed or continued Agent keeps what it started with. It is
+  written in the owner's language (en, zh-Hans, ja) and goes to every runtime alike.
+- **Switch**: "Tasks work in fewer turns" (Settings › Persona; `work_efficiently` in `GET/PUT /api/v1/assistant`;
+  `persona_settings` key `assistant.work_efficiently`), **on by default**. Off, tasks start without the rule. It makes no
+  model call; each start carries a few hundred more bytes.
+- **Trade-off**: batching saves turns only when the calls really are independent. A model that batches calls whose
+  results it needs can act on stale assumptions, which is why the rule names independence and keeps every check.
+- **Checks**: `server/internal/assistant/work_efficiently_test.go` (on by default, in the owner's language, gone once
+  switched off), `server/internal/prompts/agent_language_test.go` (`TestAgentLanguageTaskEfficiency`), the task-start
+  goldens in `server/internal/assistant/testdata/prompts`, and
+  `web/src/views/settings/AssistantSettings.work-efficiently.test.tsx`.
+- **Not yet**: the iOS, Android and HarmonyOS switches (until then it is set from the web or by asking the assistant);
+  the assistant's own conversations, whose shared instructions are held by the size ratchet; measuring turns and tokens
+  per accepted task before and after.
+
 ## Due date, reminder, priority
 
 #1683. A to-do can be due at a moment (`due_at`) or on a day (`due_date`, read in the user's time zone: due by the end of it), have a reminder (`remind_at`) and a priority. The assistant's `remindLoop` (`todo_plan.go`) sleeps until the next reminder (at most a minute, woken when the to-dos change) and pushes each one once when it is due:
