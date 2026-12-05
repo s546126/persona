@@ -127,8 +127,8 @@ func TestExternalRunWaitingLegacyNeedsAnIdleLocalAxis(t *testing.T) {
 	now := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
 	base := func() Facts {
 		return Facts{
-			ID: "todo_external", Title: "Ensemble", CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour), TodosV2: true,
-			ExternalRun: &assistantwire.TodoExternalRun{Source: "muse", RunID: "run-1", Status: assistantwire.TodoExternalRunStatusWaiting,
+			ID: "todo_external", Title: "Review the draft", CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour), TodosV2: true,
+			ExternalRun: &assistantwire.TodoExternalRun{Source: "runner", RunID: "run-1", Status: assistantwire.TodoExternalRunStatusWaiting,
 				Summary: "Approve the file write?", UpdatedAt: now.Add(-time.Minute)},
 		}
 	}
