@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -354,7 +356,7 @@ func (s *Service) pollClubAgentRun(ctx context.Context, id string, run assistant
 	}
 	next := assistantwire.TodoExternalRun{
 		Source: clubAgentRunSource, RunID: run.RunID, Status: obs.status, UpdatedAt: s.nextClubAgentRunAt(id),
-		Summary: clipRunesTo(oneLine(obs.reply), 300),
+		Summary: clubAgentRunSummary(obs.reply),
 	}
 	if _, _, err := s.putTodoExternalRun(ctx, id, next, externalRunUpdate); err != nil {
 		s.logf("club agent %s: %s on to-do %s: %v", key, obs.status, id, err)
@@ -366,6 +368,31 @@ func (s *Service) pollClubAgentRun(ctx context.Context, id string, run assistant
 		delete(r.seen, key)
 		r.mu.Unlock()
 	}
+}
+
+// clubAgentRunSummaryBytes is the most an external run's summary may hold (externalbinding.ParseRunSummary).
+const clubAgentRunSummaryBytes = 1000
+
+// clubAgentRunSummary is an Agent's reply as a run summary the external-run contract takes: valid UTF-8, with control
+// characters (a terminal's escapes among them) read as spaces, on one line, at most 300 runes and
+// clubAgentRunSummaryBytes bytes, cut on a rune boundary. A summary the contract refuses is never written, so the to-do's
+// run would stay where it was and its supervisor would never be woken.
+func clubAgentRunSummary(reply string) string {
+	s := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(reply, "\uFFFD"))
+	s = clipRunesTo(oneLine(s), 300)
+	if len(s) > clubAgentRunSummaryBytes {
+		cut := clubAgentRunSummaryBytes
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = strings.TrimSpace(s[:cut])
+	}
+	return s
 }
 
 // clubAgentObserve reads a club_agent_read result: the session's state when the connector says it (explicit), else

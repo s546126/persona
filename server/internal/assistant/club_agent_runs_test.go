@@ -8,7 +8,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -355,5 +357,69 @@ func TestClubAgentStartedKey(t *testing.T) {
 	}
 	if got := clubAgentStartedKey(proto.TextResult("no session", false)); got != "" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// A reply the external-run contract would refuse as it stands (over 1000 bytes, terminal escapes, bad UTF-8) still
+// lands as a summary it takes: one line, at most 300 runes and 1000 bytes, no control characters.
+func TestClubAgentRunSummaryFitsTheContract(t *testing.T) {
+	for _, tc := range []struct{ name, reply, want string }{
+		{"plain", "Ported;\n 42 tests pass.", "Ported; 42 tests pass."},
+		{"terminal escapes", "\x1b[31mFAIL\x1b[0m parser_test.go\x07", "[31mFAIL [0m parser_test.go"},
+		{"bad UTF-8", "ok \xff done", "ok \uFFFD done"},
+		{"only controls", "\x1b\x00\x7f", ""},
+		{"300 emoji", strings.Repeat("\U0001F600", 300), strings.Repeat("\U0001F600", 250)},
+		{"over 300 runes", strings.Repeat("a", 400), strings.Repeat("a", 300)},
+		{"CJK", strings.Repeat("测", 400), strings.Repeat("测", 300)},
+	} {
+		got := clubAgentRunSummary(tc.reply)
+		if got != tc.want {
+			t.Errorf("%s: got %q (%d bytes), want %q", tc.name, got, len(got), tc.want)
+			continue
+		}
+		if len(got) > clubAgentRunSummaryBytes || !utf8.ValidString(got) {
+			t.Errorf("%s: %d bytes, valid UTF-8 %v", tc.name, len(got), utf8.ValidString(got))
+		}
+		if got == "" {
+			continue
+		}
+		run := assistantwire.TodoExternalRun{Source: clubAgentRunSource, RunID: clubTestKey, Status: assistantwire.TodoExternalRunStatusDone,
+			UpdatedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), Summary: got}
+		if _, err := externalbindingadapt.ExternalRun(run); err != nil {
+			t.Errorf("%s: the contract refuses %q: %v", tc.name, got, err)
+		}
+	}
+}
+
+// A long reply with terminal output does not stall the run: waiting and done are still written and still wake the
+// supervisor (they were refused before, re-read every poll, and the to-do never moved).
+func TestClubAgentLongControlReplyStillMovesTheRun(t *testing.T) {
+	s, ext := clubService(t)
+	ctx := context.Background()
+	if res := clubCallTool(t, s, clubAgentStartTool, map[string]any{"account_id": "acc_1", "text": "Port the parser"}); res.IsError {
+		t.Fatalf("start: %+v", res)
+	}
+	todo, ok := s.clubAgentRunOf(clubTestKey)
+	if !ok {
+		t.Fatal("no followed to-do")
+	}
+	supervised(t, s, todo.ID)
+	at := todoNow(s, todo.ID).ExternalRun.UpdatedAt.Add(time.Minute).Format(time.RFC3339)
+	long := "\x1b[1mAllow running make test?\x1b[0m " + strings.Repeat("\U0001F600", 400)
+
+	ext.setRead(clubRead("waiting", clubMsg{Role: "assistant", At: at, Text: long}))
+	s.pollClubAgentRuns(ctx)
+	got := todoNow(s, todo.ID).ExternalRun
+	if got.Status != assistantwire.TodoExternalRunStatusWaiting || !clubHasKind(s, todo.ID, sigIdle) {
+		t.Fatalf("waiting was not written: run=%+v pending=%v", got, pendingKinds(s, todo.ID))
+	}
+	if len(got.Summary) > clubAgentRunSummaryBytes || strings.ContainsRune(got.Summary, '\x1b') || !strings.HasPrefix(got.Summary, "[1mAllow running make test? [0m") {
+		t.Fatalf("summary %q (%d bytes)", got.Summary, len(got.Summary))
+	}
+
+	ext.setRead(clubRead("done", clubMsg{Role: "assistant", At: at, Text: long}))
+	s.pollClubAgentRuns(ctx)
+	if got := todoNow(s, todo.ID); got.ExternalRun.Status != assistantwire.TodoExternalRunStatusDone || !clubHasKind(s, todo.ID, sigReview) {
+		t.Fatalf("done was not written: run=%+v pending=%v", got.ExternalRun, pendingKinds(s, todo.ID))
 	}
 }
