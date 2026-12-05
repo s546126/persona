@@ -79,6 +79,9 @@ nonisolated struct CarPlayOverview: Equatable, Sendable {
 
     /// Rows per section: a glance, not a list to scroll while driving (CarPlay caps the whole list anyway).
     static let rowsShown = 5
+    /// Sections per tab. CarPlay draws only `CPListTemplate.maximumSectionCount` sections and drops the rest,
+    /// so every tab keeps to two and puts what must be seen in the first.
+    static let sectionsShown = 2
 
     static func build(_ input: CarPlayOverviewInput, now: Date = .now, calendar: Calendar = .current) -> CarPlayOverview {
         CarPlayOverview(today: todaySections(input, now: now, calendar: calendar),
@@ -102,7 +105,9 @@ nonisolated struct CarPlayOverview: Equatable, Sendable {
         let followRows = follow.isEmpty
             ? [placeholder("follow.none", String(localized: "Nothing due today"), icon: Theme.Icon.successFilled)]
             : follow.prefix(rowsShown).map { followRow($0, now: now, calendar: calendar) }
-        sections.append(CarPlayOverviewSection(header: followHeader, rows: followRows))
+        // The Inbox and to-do counts lead the first section rather than taking a third one: CarPlay shows only
+        // `CPListTemplate.maximumSectionCount` sections and drops the rest, so a third section never reached the car.
+        sections.append(CarPlayOverviewSection(header: followHeader, rows: [countsRow(input)] + followRows))
 
         if let done = input.done {
             let succeeded = done.filter { !$0.failed }
@@ -115,9 +120,6 @@ nonisolated struct CarPlayOverview: Equatable, Sendable {
             sections.append(CarPlayOverviewSection(header: header, rows: rows))
         }
 
-        sections.append(CarPlayOverviewSection(header: String(localized: "Inbox and to-dos"), rows: [
-            countsRow(input),
-        ]))
         return sections
     }
 

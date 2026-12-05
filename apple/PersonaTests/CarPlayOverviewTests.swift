@@ -26,31 +26,54 @@ struct CarPlayOverviewTests {
             .init(id: "soon", title: "Soon", dueBy: Self.now.addingTimeInterval(3600), overdue: false),
         ], openTodos: 7)
         let today = CarPlayOverview.build(input, now: Self.now, calendar: Self.calendar).today
-        let follow = today[0]
-        #expect(follow.rows.map(\.id) == ["follow.old", "follow.soon", "follow.later"])
-        #expect(follow.rows[0].icon == Theme.Icon.error)
-        #expect(follow.rows[1].icon == Theme.Icon.todoToday)
-        #expect(follow.header.contains("3") && follow.header.contains("1"))
-        #expect(follow.rows.allSatisfy { $0.opensDetail && !$0.facts.isEmpty })
-        #expect(follow.rows[0].ask.contains("Old"))
+        let follow = today[0].rows.filter { $0.id != "counts" }
+        #expect(follow.map(\.id) == ["follow.old", "follow.soon", "follow.later"])
+        #expect(follow[0].icon == Theme.Icon.error)
+        #expect(follow[1].icon == Theme.Icon.todoToday)
+        #expect(today[0].header.contains("3") && today[0].header.contains("1"))
+        #expect(follow.allSatisfy { $0.opensDetail && !$0.facts.isEmpty })
+        #expect(follow[0].ask.contains("Old"))
     }
 
     @Test func atMostFiveRowsPerSection() {
         let many = (0..<9).map { CarPlayOverviewInput.FollowUp(id: "\($0)", title: "T\($0)", dueBy: nil, overdue: false) }
         let done = (0..<9).map { CarPlayOverviewInput.Done(id: "\($0)", title: "D\($0)") }
         let today = CarPlayOverview.build(.init(followUps: many, done: done), now: Self.now, calendar: Self.calendar).today
-        #expect(today[0].rows.count == CarPlayOverview.rowsShown)
+        #expect(today[0].rows.count == CarPlayOverview.rowsShown + 1, "five follow-ups under the counts row")
         #expect(today[1].rows.count == CarPlayOverview.rowsShown)
         #expect(today[0].header.contains("9"), "the header counts all of them")
     }
 
     @Test func nothingDueIsARowThatOpensNothing() {
         let today = CarPlayOverview.build(.init(), now: Self.now, calendar: Self.calendar).today
-        #expect(today[0].rows.count == 1)
-        #expect(!today[0].rows[0].opensDetail)
-        // No Today card read yet: no "done" section, only follow-ups and the counts.
-        #expect(today.count == 2)
-        #expect(today.last?.rows.map(\.id) == ["counts"])
+        // No Today card read yet: no "done" section, only the counts and the follow-ups.
+        #expect(today.count == 1)
+        #expect(today[0].rows.map(\.id) == ["counts", "follow.none"])
+        #expect(!today[0].rows[1].opensDetail)
+    }
+
+    /// CarPlay draws only `CPListTemplate.maximumSectionCount` sections and drops the rest, so the Inbox and to-do
+    /// counts must not sit in a third section once the Today card is read (it stays read for the rest of the day).
+    @Test func countsStayVisibleWithinTwoSections() {
+        let input = CarPlayOverviewInput(
+            followUps: (0..<9).map { .init(id: "\($0)", title: "T\($0)", dueBy: nil, overdue: false) }, openTodos: 12,
+            done: [.init(id: "d", title: "D")],
+            computers: [.init(id: "c", name: "C", online: true)],
+            tokenDays: [1, 2],
+            accounts: [UsageAccount(id: "a", provider: "p", name: "A", windows: [
+                UsageWindow(label: "5h", windowMinutes: 300, usedPercent: 50, resetsAt: Self.now.addingTimeInterval(3600)),
+            ], sampledAt: Self.now)],
+            inboxNeedsYou: 2, inboxUnread: 5)
+        let o = CarPlayOverview.build(input, now: Self.now, calendar: Self.calendar)
+        for tab in [o.today, o.computers, o.usage] {
+            #expect(tab.count <= CarPlayOverview.sectionsShown)
+        }
+        #expect(o.today.count == 2, "follow-ups with the counts, then done since yesterday")
+        let counts = o.today[0].rows[0]
+        #expect(counts.id == "counts")
+        #expect(counts.title.contains("2") && counts.title.contains("5"))
+        #expect(counts.detail.contains("12"))
+        #expect(o.today[1].rows.allSatisfy { $0.id != "counts" })
     }
 
     @Test func whatDidNotGoThroughComesBeforeWhatWasDone() {

@@ -258795,29 +258795,6 @@
         }
       }
     },
-    "Inbox and to-dos": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Inbox and to-dos"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "受信トレイとToDo"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "收件箱与待办"
-          }
-        }
-      }
-    },
     "Memory %@": {
       "extractionState": "manual",
       "localizations": {
