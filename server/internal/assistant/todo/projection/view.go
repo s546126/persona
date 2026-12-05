@@ -581,13 +581,27 @@ func (r *reading) canWait() (placement, bool) {
 
 // externalRunAsks: the bound external run waits on the owner (#16160 status waiting), after the to-do's own runs'
 // asks. Needs you · agent_asks with the runner's summary as its line; the card itself is answered in the runner.
+// Like canonicalPlace's open, idle gate, it reads only while nothing local is under way: a local run that works,
+// starts or runs in the background keeps the to-do in Working (row 5), and the to-do's own decision keeps row 3 and
+// its asks, so the legacy and canonical projections agree during a rolling upgrade.
 func (r *reading) externalRunAsks() (placement, bool) {
-	if !externalRunWaits(r.f) {
+	if !externalRunWaits(r.f) || r.localRunActive() || r.decisionAsk() != nil {
 		return placement{}, false
 	}
 	p := r.at(assistantwire.TodoPhaseNeedsYou, assistantwire.TodoListSectionNeedsYou, assistantwire.TodoReasonAgentAsks)
 	r.externalRunAsk(&p)
 	return p, true
+}
+
+// localRunActive: one of the to-do's own runs works now, is being opened, or works in the background.
+func (r *reading) localRunActive() bool {
+	return slices.ContainsFunc(r.runs, func(rn run) bool {
+		switch rn.kind {
+		case runRunning, runPersona, runStarting, runBackground:
+			return true
+		}
+		return false
+	})
 }
 
 // ---- row 5: someone works on it ----
