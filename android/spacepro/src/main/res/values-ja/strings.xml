@@ -400,4 +400,5 @@
     <string name="spacepro_remote_screen_key_down">↓</string>
     <string name="spacepro_remote_screen_key_right">→</string>
     <string name="spacepro_remote_screen_sessions">エージェント</string>
+    <string name="spacepro_openui_unavailable">この部分はまだここでは表示できません。</string>
 </resources>

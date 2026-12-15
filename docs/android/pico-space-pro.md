@@ -82,6 +82,10 @@ The code is in `android/spacepro/src/main/kotlin/persona/spacepro/tunnel/`; the 
   - `android/spacepro/src/main/AndroidManifest.xml` declares `pico.spatial.windowcontainer.id`, `pico.spatial.windowcontainer.style` (`1` Planar for the launch container; `Form.Volumetric` is configured in `android/spacepro/src/main/kotlin/persona/spacepro/Main.kt`), `pico.spatial.use_experimental_api = 1`, `android:extractNativeLibs="false"`, and `PXRC-Package-R1001` icon arrays (`icon.3d.list` and `icon.sdf.list`).
   - `android/spacepro/src/main/res/values/drawables_3d.xml` binds the 3-layer 1024 × 1024 PNG artwork (`icon_3d_layer_0.png`, `icon_3d_layer_1.png`, `icon_3d_layer_2.png`) and generated SDF maps (`icon_3d_sdf_0.png`, `icon_3d_sdf_1.png`, `icon_3d_sdf_2.png`), with `mipmap-xxxhdpi/ic_spatial_launcher.png` as the launcher icon.
 
+## OpenUI Lang in conversations
+
+Assistant and Agent conversations render fenced `openui` and `openui-lang` blocks with the spatial renderer in `android/spacepro/src/main/kotlin/persona/spacepro/openui/`. A fence that is still open is parsed as a stream: unfinished quotes and brackets close just enough to draw the page so far, and a half-written repeat of a finished statement does not replace it. Buttons and fields use the same send path as the composer. A button with no action, and `@ToAssistant`, send that message; `@OpenUrl` opens only an `http` or `https` link. A component the headset does not know shows the words inside it, or a short note, and the rest of the message stays. `persona-view` fences and ordinary Markdown keep the existing renderer. No extra library is added; the cards use the PICO Spatial widgets `:spacepro` already links.
+
 ## WebSpatial React 2.0 track (`web/`)
 
 The web client in `web/` upgrades progressively when opened inside PICO OS 6's Chromium M138 spatial shell while keeping standard 2D browsers unaffected:

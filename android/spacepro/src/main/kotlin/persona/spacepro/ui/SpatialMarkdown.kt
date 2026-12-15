@@ -55,6 +55,9 @@ import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import kotlinx.coroutines.delay
 import persona.spacepro.R
+import persona.spacepro.openui.OpenUiHostEvent
+import persona.spacepro.openui.OpenUiSources
+import persona.spacepro.openui.OpenUiSpatialBlock
 import java.net.URI
 
 enum class SpatialTableAlignment { Left, Center, Right }
@@ -72,7 +75,7 @@ sealed interface SpatialMarkdownBlock {
     data class BulletList(val items: List<String>) : SpatialMarkdownBlock
     data class OrderedList(val items: List<Pair<String, String>>) : SpatialMarkdownBlock
     data class BlockQuote(val text: String) : SpatialMarkdownBlock
-    data class CodeBlock(val language: String, val code: String) : SpatialMarkdownBlock
+    data class CodeBlock(val language: String, val code: String, val closed: Boolean = true) : SpatialMarkdownBlock
     data object HorizontalRule : SpatialMarkdownBlock
     data class Table(
         val headers: List<String>,
@@ -191,7 +194,7 @@ object SpatialMarkdownParser {
     private val headingRegex = Regex("^(#{1,4})\\s+(.+)$")
     private val bulletRegex = Regex("^[-*•]\\s+(.+)$")
     private val orderedRegex = Regex("^(\\d+[.)])\\s+(.+)$")
-    private val fenceRegex = Regex("^```([A-Za-z0-9_+.#-]*).*$")
+    private val fenceRegex = Regex("^```([A-Za-z0-9_+.#-]*)(?:[ \\t]+(.*))?$")
     private val hrRegex = Regex("^([-*_])(?:\\s*\\1){2,}$")
     private val tableAlignCellRegex = Regex("^:?-{3,}:?$")
 
@@ -231,8 +234,15 @@ object SpatialMarkdownParser {
                     codeLines += lines[i]
                     i++
                 }
-                if (i < lines.size) i++ // skip closing fence
-                blocks += SpatialMarkdownBlock.CodeBlock(lang, codeLines.joinToString("\n"))
+                val closedFence = i < lines.size && lines[i].trim().startsWith("```")
+                if (closedFence) i++
+                val inline = fence.groupValues.getOrNull(2).orEmpty()
+                val body = if (OpenUiSources.isOpenUiLanguage(lang) && inline.isNotBlank()) {
+                    if (codeLines.isEmpty()) inline else inline + "\n" + codeLines.joinToString("\n")
+                } else {
+                    codeLines.joinToString("\n")
+                }
+                blocks += SpatialMarkdownBlock.CodeBlock(lang, body, closed = closedFence)
                 continue
             }
 
@@ -463,7 +473,7 @@ private sealed interface FormattedMarkdownBlock {
     data class BulletList(val items: List<AnnotatedString>, val links: List<SpatialMarkdownLink>) : FormattedMarkdownBlock
     data class OrderedList(val items: List<Pair<String, AnnotatedString>>, val links: List<SpatialMarkdownLink>) : FormattedMarkdownBlock
     data class BlockQuote(val text: AnnotatedString, val links: List<SpatialMarkdownLink>) : FormattedMarkdownBlock
-    data class CodeBlock(val language: String, val code: String) : FormattedMarkdownBlock
+    data class CodeBlock(val language: String, val code: String, val closed: Boolean) : FormattedMarkdownBlock
     data object HorizontalRule : FormattedMarkdownBlock
     data class Table(
         val headers: List<AnnotatedString>,
@@ -481,6 +491,7 @@ fun SpatialMarkdownText(
     markdown: String,
     modifier: Modifier = Modifier,
     textColor: Color = PicoTheme.colorScheme.labelPrimary,
+    onOpenUiAction: ((OpenUiHostEvent) -> Unit)? = null,
 ) {
     val blocks = remember(markdown) { SpatialMarkdownParser.parseCached(markdown) }
     if (blocks.isEmpty()) {
@@ -491,6 +502,7 @@ fun SpatialMarkdownText(
         blocks = blocks,
         modifier = modifier,
         textColor = textColor,
+        onOpenUiAction = onOpenUiAction,
     )
 }
 
@@ -500,6 +512,7 @@ fun SpatialMarkdownBlocks(
     blocks: List<SpatialMarkdownBlock>,
     modifier: Modifier = Modifier,
     textColor: Color = PicoTheme.colorScheme.labelPrimary,
+    onOpenUiAction: ((OpenUiHostEvent) -> Unit)? = null,
 ) {
     val palette = LocalSpatialPalette.current
     val formatted = remember(blocks, palette.inlineCodeBg, palette.inlineCodeInk, palette.accent) {
@@ -523,7 +536,7 @@ fun SpatialMarkdownBlocks(
                     text = inline(block.text),
                     links = SpatialLinkSanitizer.extractLinks(block.text),
                 )
-                is SpatialMarkdownBlock.CodeBlock -> FormattedMarkdownBlock.CodeBlock(block.language, block.code)
+                is SpatialMarkdownBlock.CodeBlock -> FormattedMarkdownBlock.CodeBlock(block.language, block.code, block.closed)
                 SpatialMarkdownBlock.HorizontalRule -> FormattedMarkdownBlock.HorizontalRule
                 is SpatialMarkdownBlock.Table -> FormattedMarkdownBlock.Table(
                     headers = block.headers.map(::inline),
@@ -611,7 +624,15 @@ fun SpatialMarkdownBlocks(
                 }
 
                 is FormattedMarkdownBlock.CodeBlock -> {
-                    SpatialCodeCard(language = block.language, code = block.code)
+                    if (OpenUiSources.isOpenUiLanguage(block.language)) {
+                        OpenUiSpatialBlock(
+                            source = block.code,
+                            streaming = !block.closed,
+                            onAction = onOpenUiAction,
+                        )
+                    } else {
+                        SpatialCodeCard(language = block.language, code = block.code)
+                    }
                 }
 
                 FormattedMarkdownBlock.HorizontalRule -> {

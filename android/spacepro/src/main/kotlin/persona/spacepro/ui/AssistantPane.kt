@@ -79,6 +79,7 @@ import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.domain.sort.canSend
 import persona.spacepro.R
+import persona.spacepro.openui.OpenUiHostEvent
 import persona.spacepro.photo.PendingPhoto
 import persona.spacepro.photo.PhotoFailure
 import persona.spacepro.photo.PhotoMessage
@@ -336,6 +337,14 @@ fun ConversationPane(
                                     isLastChunk = item.chunkIndex == item.totalChunks - 1,
                                     onLoadChatImage = onLoadChatImage,
                                     onOpenLightbox = { bitmap -> lightboxBitmap = bitmap },
+                                    onOpenUiAction = { event ->
+                                        val message = when (event) {
+                                            is OpenUiHostEvent.ContinueConversation -> event.message
+                                            is OpenUiHostEvent.Custom -> event.humanMessage
+                                            is OpenUiHostEvent.OpenUrl -> ""
+                                        }.trim()
+                                        if (message.isNotEmpty()) onSendMessage(session.key, message)
+                                    },
                                 )
                                 is TimelineListItem.ToolGroup -> CollapsedToolsRow(
                                     row = item.row,
@@ -630,6 +639,7 @@ private fun ChatBubbleRow(
     isLastChunk: Boolean,
     onLoadChatImage: (suspend (SessionKey, String) -> ByteArray?)?,
     onOpenLightbox: (ImageBitmap) -> Unit,
+    onOpenUiAction: (OpenUiHostEvent) -> Unit,
 ) {
     val palette = LocalSpatialPalette.current
     val alignment = if (row.isUser) Alignment.End else Alignment.Start
@@ -670,11 +680,13 @@ private fun ChatBubbleRow(
                     SpatialMarkdownBlocks(
                         blocks = blocks,
                         textColor = PicoTheme.colorScheme.labelPrimary,
+                        onOpenUiAction = onOpenUiAction,
                     )
                 } else {
                     SpatialMarkdownText(
                         markdown = row.text,
                         textColor = PicoTheme.colorScheme.labelPrimary,
+                        onOpenUiAction = onOpenUiAction,
                     )
                 }
             }
