@@ -418,4 +418,5 @@
     <string name="spacepro_remote_screen_key_down">↓</string>
     <string name="spacepro_remote_screen_key_right">→</string>
     <string name="spacepro_remote_screen_sessions">Agents</string>
+    <string name="spacepro_openui_unavailable">This part is not available here yet.</string>
 </resources>
