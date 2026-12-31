@@ -45,6 +45,8 @@ final class RouteTests: XCTestCase {
         XCTAssertEqual(AppRoute.parse(path: "/s/laptop/s-1").chatTerminalCounterpart, "/terminal/laptop/s-1")
         XCTAssertEqual(AppRoute.parse(path: "/terminal/laptop/s-1").chatTerminalCounterpart, "/s/laptop/s-1")
         XCTAssertEqual(AppRoute.parse(path: "/s/my%20mac/a%2Fb").chatTerminalCounterpart, "/terminal/my%20mac/a%2Fb")
+        XCTAssertNil(AppRoute.parse(path: "/terminal/laptop/pane:w1p2").chatTerminalCounterpart, "a plain shell has no chat")
+        XCTAssertNil(AppRoute.parse(path: "/terminal/laptop/pane%3Aw1%3Ap2").chatTerminalCounterpart)
         XCTAssertNil(AppRoute.parse(path: "/agents").chatTerminalCounterpart)
         XCTAssertNil(AppRoute.parse(path: "/terminal").chatTerminalCounterpart)
         XCTAssertTrue(Shortcuts.all.contains { $0.key == "j" && $0.modifiers == [.command] && $0.target == .action(.toggleTerminal) })

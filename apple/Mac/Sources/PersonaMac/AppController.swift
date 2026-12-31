@@ -1366,7 +1366,11 @@ final class AppController {
         case .refresh: window.reload()
         case .toggleSidebar: window.toggleSidebar()
         case .togglePanel: window.togglePanel()
-        case .toggleTerminal: if let path = window.currentRoute.chatTerminalCounterpart { open(path: path) }
+        case .toggleTerminal:
+            let route = window.currentRoute
+            // a session with no terminal to show stays on its chat, as on the web
+            if route.name == "session", !SessionTerminal.canShow(sessions, machineID: route.params["mid"], sessionID: route.params["sid"]) { return }
+            if let path = route.chatTerminalCounterpart { open(path: path) }
         case .openInBrowser: openWeb(path: window.currentRoute.path)
         case .signOut: Task { await signOut() }
         case .showMainWindow: window.show()
