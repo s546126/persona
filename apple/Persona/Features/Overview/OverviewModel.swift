@@ -13,6 +13,7 @@ nonisolated enum OverviewDestination: Hashable, Sendable {
     case routine
     case assistantChat(SessionKey)
     case agent(SessionKey)
+    case extensionPage(ExtensionNavRoute)
 }
 
 /// Captures the active hub and assistant scope so hub/manager switches cancel stale reads and clear old data.

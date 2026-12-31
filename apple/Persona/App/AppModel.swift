@@ -1714,6 +1714,8 @@ final class AppModel {
     }
     /// Moves on each `managers` push from the hub-level group's hub: its roster changed (docs/assistant/managers.md).
     var managersRevision = 0
+    /// Moves when the current hub says Overview is arranged another way, or its cards changed (`OverviewCardsDriver`).
+    var overviewRevision = 0
     /// Each group's hub's managers, as `AppModel+Managers.swift` reads them; a group without one: a hub from before
     /// managers, or not read yet.
     var managerRosters: [String: ManagerRoster] = [:] {
@@ -2804,7 +2806,9 @@ final class AppModel {
         case .assistantPages:
             // Dashboards pages belong to the default assistant of the Hub that sent the event.
             if isHub { extensionPlacesChanged() }
+            if isHub { overviewRevision += 1 }
         case .navigation(let data):
+            if isHub, OverviewLayout.changes(in: data) { overviewRevision += 1 }
             #if os(iOS) && canImport(PersonaNavigationSchedules)
             if isHub { receiveNavigationEvent(data, group: group) }
             #else
