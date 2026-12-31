@@ -72,7 +72,7 @@ A **direction** is one of your directions in Persona that you had ATS follow. It
 
 **What stops a direction.** It pauses and says why after two rounds with nothing new, three failures in a row, the agreed number of rounds (10 unless set, at most 50), a round whose agent sees nothing left to do, a round that waited half an hour for you, an error that would repeat, or its end in the source it follows. Only you start it again.
 
-**What keeps it honest.** A direction that may write needs an acceptance command. The next round starts from the last commit that passed and from a fresh session with a short log, never from a round that failed. A round counts as progress only with a new commit that passed. The round after a failure, and every fourth one, repairs instead of adding. Nothing is pushed.
+**What keeps it honest.** A direction that may write needs an acceptance command. The next round starts from the last commit that passed and from a fresh session with a short log, never from a round that failed. A round counts as progress only with a new commit that passed. Every fourth round repairs instead of adding, and so does the one after a failure unless rounds go item by item. Nothing is pushed.
 
 ### Where directions come from
 
