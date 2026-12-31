@@ -261,3 +261,25 @@ test "a pending initial state or grouping is named as well" {
     set(pendingTimelineKind: "grouping", pendingTimelineValue: "same_class")
     expect(element("timeline-takeover-change").text == "Layout.Timeline.Grouping → Layout.Timeline.Grouping.same_class")
 }
+
+// Strings are their keys here and fit one line, so this checks what lets a two-line note show whole: its height is its
+// text's (14 for one line), not a fixed 16 that covers the second line.
+test "a note is as tall as its text" {
+    handle("appear")
+    advance(20)
+    expect(element("note-closeToMenuBar").frame.height < 16)
+    expect(element("note-island").frame.height < 16)
+}
+
+// The web's changed only, scroll all and full screen buttons and the search's ⌘K do nothing on the Mac yet (⌘K is the
+// app's own search), so none is drawn. One that comes back needs a test here that it acts.
+test "the header and the search show no control that does nothing" {
+    handle("appear")
+    advance(20)
+    expect(element("page-title").exists && element("settings-search").exists)
+    expect(!element("modified-only").exists && !element("scroll-all").exists && !element("full-screen").exists)
+    // The field has the whole row beside its icon (166 pt); a 29 pt hint after it leaves 131.
+    expect(element("settings-search").frame.width > 150)
+    type("settings-search", "zzz-no-such-page")
+    expect(element("nav-empty").exists && !element("nav-hub").exists)
+}
