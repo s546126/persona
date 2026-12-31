@@ -40,6 +40,24 @@ func pageIDFromOverview(gid string) string {
 	return ""
 }
 
+// pageOverviewPrivate says whether p's Overview card is masked: its conversation is in a space the main chat may not
+// read. Overview is drawn in the open (a phone on a table, a shared screen), so the card names neither the page nor
+// anything on it; opening the page shows it as before.
+func (c *Component) pageOverviewPrivate(ctx context.Context, p *db.AssistantPageRow) bool {
+	return c.pageOwnerSpaceHidden(ctx, "", p)
+}
+
+// overviewPrivateCard is the masked card: a neutral title and one line, never the page's title, content or time.
+func (r *pageRequest) overviewPrivateCard() (extension.ActionResult, error) {
+	detail := pageWord(r.l, "private_detail")
+	v := wire.View{Title: pageWord(r.l, "private_title"), Fallback: detail, Sections: []wire.Section{{Key: "persona.overview",
+		Items: []wire.Component{{Type: wire.ComponentText, Key: "persona.private", Text: detail, Style: wire.TextStyleSecondary}}}}}
+	if err := r.fitSlot(&v, "overview_card"); err != nil {
+		return extension.ActionResult{}, err
+	}
+	return extension.ActionResult{View: &v}, nil
+}
+
 // pageOverviewPlace is the overview_card place listed for kept page p when on_overview is on.
 func pageOverviewPlace(p db.AssistantPageRow) extmgr.UIPlace {
 	return extmgr.UIPlace{
@@ -66,6 +84,9 @@ func (r *pageRequest) overviewCard(ctx context.Context, gid string) (extension.A
 	}
 	if err != nil {
 		return extension.ActionResult{}, err
+	}
+	if r.s.pageOverviewPrivate(ctx, p) {
+		return r.overviewPrivateCard()
 	}
 	if len(p.Watch) == 0 {
 		return r.overviewRootCard(p, gid)

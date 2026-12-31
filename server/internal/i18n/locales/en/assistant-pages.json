@@ -47,6 +47,8 @@
   "pin_limit": "You can pin up to 3 pages",
   "pinned": "Pinned",
   "pinned_toast": "Pinned to the sidebar",
+  "private_detail": "Open it to see what's inside.",
+  "private_title": "Private dashboard",
   "received": "Received",
   "redirected": "Sent to your main conversation instead",
   "remove": "Remove",
