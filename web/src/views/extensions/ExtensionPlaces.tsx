@@ -146,8 +146,15 @@ function OverviewCard({ place, manager, i, span = "half", hidden = false, edit }
     return () => ro.disconnect();
   }, [limited, gone]);
   // when its extension last drew it; the hub's own cards (a kept dashboard) carry the time of their content themselves
-  const [updatedAt, setUpdatedAt] = useState(0);
-  const onView = useCallback(() => setUpdatedAt(Date.now()), []);
+  const stampKey = `overview.card.updated:${place.extension}/${place.id}`;
+  const [updatedAt, setUpdatedAt] = useState(() => {
+    try { return Number(sessionStorage.getItem(stampKey) || 0) || 0; } catch { return 0; }
+  });
+  const onView = useCallback(() => {
+    const at = Date.now();
+    try { sessionStorage.setItem(stampKey, String(at)); } catch { /* private mode */ }
+    setUpdatedAt(at);
+  }, [stampKey]);
   if (gone) return null;
   // the whole card opens the page; a button, a row or the chart inside it keeps its own click
   const open = (e: React.MouseEvent) => {

@@ -13,6 +13,7 @@ const gate = vi.hoisted(() => ({
   listeners: new Set<() => void>(),
   hubListeners: new Map<string, Set<(m: Record<string, unknown>) => void>>(),
   draws: [] as Array<(v: unknown) => void>,
+  fail: null as null | ((e: unknown) => void),
 }));
 vi.mock("../../lib/store", async (original) => {
   const real = await original<typeof import("../../lib/store")>();
@@ -33,7 +34,7 @@ vi.mock("../../lib/store", async (original) => {
 vi.mock("../../lib/extension-ui", async (original) => ({
   ...(await original<typeof import("../../lib/extension-ui")>()),
   // the extension answers when the test says
-  renderUI: () => new Promise((resolve) => gate.draws.push(resolve)),
+  renderUI: () => new Promise((resolve, reject) => { gate.draws.push(resolve); gate.fail = reject; }),
 }));
 
 import { ExtensionUI } from "./ExtensionView";
@@ -80,6 +81,7 @@ beforeEach(() => {
   gate.listeners.clear();
   gate.hubListeners.clear();
   gate.draws = [];
+  gate.fail = null;
   resetManagerChoice();
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   host = document.createElement("div");
@@ -453,5 +455,18 @@ describe("an Overview card on reload (#11091)", () => {
     await mountCard();
     expect(kept()).toBeNull();
     expect(host.textContent).not.toContain("the page, not the card");
+  });
+
+  it("keeps the last view and says the update failed when the redraw fails", async () => {
+    setRosterDefault("m-1");
+    keepView({ ...card, version: UI_VERSION, manager: "m-1" }, view("3 reviews wait"));
+    await hello(["extension_ui_slots"]);
+    await mountCard();
+    expect(kept()?.textContent).toContain("3 reviews wait");
+    await act(async () => gate.fail!(new Error("unavailable")));
+    await flush();
+    expect(host.textContent).toContain("3 reviews wait");
+    expect(host.querySelector("[data-update-failed]")).not.toBeNull();
+    expect(host.textContent).toContain(t("settings-extensionview.update_failed_inline", { error: "unavailable" }));
   });
 });

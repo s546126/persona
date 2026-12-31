@@ -69,6 +69,7 @@ beforeAll(() => loadPages());
 beforeEach(() => {
   resetManagerChoice();
   localStorage.clear();
+  sessionStorage.clear();
   localStorage.setItem("persona.token", "test-token"); // the copy is kept per hub and sign-in
   window.dispatchEvent(new StorageEvent("storage", { key: null }));
   hub.cards = CARDS;

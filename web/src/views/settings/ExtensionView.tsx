@@ -1360,10 +1360,12 @@ export function LegacyExtensionUI({
           <Loading />
         </div>
       ))}
+      {/* A refresh that fails after a reload still has the last view: keep it, and say the update failed. */}
+      {!view && error && placeholder}
       {error && compact && (
-        <div data-update-failed={view ? true : undefined} className="flex items-center gap-2 px-4 py-2.5">
+        <div data-update-failed={view || placeholder ? true : undefined} className="flex items-center gap-2 px-4 py-2.5">
           <p className="min-w-0 flex-1 truncate text-label text-red" title={error}>
-            {view ? t("settings-extensionview.update_failed_inline", { error }) : t("settings-extensionview.draw_failed_inline", { error })}
+            {view || placeholder ? t("settings-extensionview.update_failed_inline", { error }) : t("settings-extensionview.draw_failed_inline", { error })}
           </p>
           <Button tone="quiet" icon="retry" busy={loading} onClick={() => load()}>
             {t("settings-extensionview.retry")}
