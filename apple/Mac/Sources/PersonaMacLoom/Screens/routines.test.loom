@@ -30,3 +30,51 @@ test "the refresh button fetches the list again" {
     expect(element("task-r1").exists && !element("error").exists)
     expect(element("refresh").exists && element("new-routine").exists && !element("manage").exists)
 }
+
+test "Up next and the list say a task's rule the same way, and a cron task shows its expression" {
+    scenario("rules")
+    handle("appear")
+    advance(20)
+    // l10n gives the key here: both places must use the rule with the days, never "Daily at".
+    expect(element("rule-wd").text == "Routines.RuleDaily" && contains(element("next-rule-wd").text, "Routines.RuleDaily · "))
+    expect(element("rule-cron").text == "0 10 1 * * · monthly")
+    expect(element("rule-cron2").text == "Routines.RuleCron")
+}
+
+test "a run that is not settled says so, never on time" {
+    scenario("phases")
+    handle("appear")
+    advance(20)
+    expect(contains(element("detail-accepted").text, "Routines.Accepted"))
+    expect(contains(element("detail-running").text, "Routines.Running"))
+    expect(contains(element("detail-unconfirmed").text, "Routines.Unconfirmed"))
+    // A delivery nobody confirmed wins over the phase; a phase this app does not know is unconfirmed too.
+    expect(contains(element("detail-unknown").text, "Routines.Unconfirmed"))
+    expect(contains(element("detail-later").text, "Routines.Unconfirmed"))
+}
+
+test "a settled run keeps its error, its skip or its timing" {
+    scenario("phases")
+    handle("appear")
+    advance(20)
+    expect(contains(element("detail-mine").text, "Routines.OwnerSkipped"))
+    expect(contains(element("detail-skipped").text, "hub was off"))
+    expect(contains(element("detail-failed").text, "offline"))
+    expect(contains(element("detail-done").text, "Routines.OnTime"))
+    expect(contains(element("detail-legacy").text, "Routines.Manual"))
+}
+
+test "with no scheduled task left the run history stays" {
+    scenario("no-tasks")
+    handle("appear")
+    advance(20)
+    expect(element("no-tasks").exists && element("run-old").exists)
+    expect(contains(element("detail-old").text, "offline"))
+}
+
+test "with neither tasks nor runs the page is empty" {
+    scenario("nothing")
+    handle("appear")
+    advance(20)
+    expect(element("empty").exists && !element("list").exists)
+}

@@ -162,6 +162,265 @@
           "advance": 20
         }
       ]
+    },
+    "rules": {
+      "libraries": {
+        "hub.get": {
+          "sequence": [
+            {
+              "value": {
+                "tasks": [
+                  {
+                    "id": "wd",
+                    "title": "Brief",
+                    "repeat": "daily",
+                    "time": "09:00",
+                    "weekdays": [
+                      1,
+                      2,
+                      3,
+                      4,
+                      5
+                    ],
+                    "next_run": "2030-01-02T09:00:00Z"
+                  },
+                  {
+                    "id": "mwf",
+                    "title": "Gym",
+                    "repeat": "daily",
+                    "time": "07:00",
+                    "weekdays": [
+                      1,
+                      3,
+                      5
+                    ]
+                  },
+                  {
+                    "id": "we",
+                    "title": "Call",
+                    "repeat": "daily",
+                    "time": "10:00",
+                    "weekdays": [
+                      6,
+                      7
+                    ]
+                  },
+                  {
+                    "id": "cron",
+                    "title": "Report",
+                    "repeat": "cron",
+                    "cron": "0 10 1 * *",
+                    "cron_text": "monthly"
+                  },
+                  {
+                    "id": "cron2",
+                    "title": "Report 2",
+                    "repeat": "cron",
+                    "cron": "0 10 1 * *"
+                  }
+                ]
+              },
+              "delayMs": 2
+            },
+            {
+              "value": {
+                "runs": []
+              },
+              "delayMs": 2
+            }
+          ]
+        }
+      }
+    },
+    "phases": {
+      "libraries": {
+        "hub.get": {
+          "sequence": [
+            {
+              "value": {
+                "tasks": [
+                  {
+                    "id": "r1",
+                    "title": "Morning brief",
+                    "repeat": "daily",
+                    "time": "08:00"
+                  }
+                ]
+              },
+              "delayMs": 2
+            },
+            {
+              "value": {
+                "runs": [],
+                "run_states": [
+                  {
+                    "id": "accepted",
+                    "kind": "routine",
+                    "ref_id": "r1",
+                    "title": "accepted",
+                    "due": "2026-12-01T08:00:00Z",
+                    "at": "2026-12-01T08:00:00Z",
+                    "status": "ok",
+                    "phase": "accepted"
+                  },
+                  {
+                    "id": "running",
+                    "kind": "routine",
+                    "ref_id": "r1",
+                    "title": "running",
+                    "due": "2026-12-01T08:00:00Z",
+                    "at": "2026-12-01T08:00:00Z",
+                    "status": "ok",
+                    "phase": "running",
+                    "manual": true
+                  },
+                  {
+                    "id": "unconfirmed",
+                    "kind": "routine",
+                    "ref_id": "r1",
+                    "title": "unconfirmed",
+                    "due": "2026-12-01T08:00:00Z",
+                    "at": "2026-12-01T08:00:00Z",
+                    "status": "ok",
+                    "phase": "unconfirmed"
+                  },
+                  {
+                    "id": "unknown",
+                    "kind": "routine",
+                    "ref_id": "r1",
+                    "title": "unknown",
+                    "due": "2026-12-01T08:00:00Z",
+                    "at": "2026-12-01T08:00:00Z",
+                    "status": "failed",
+                    "phase": "failed",
+                    "delivery_unknown": true,
+                    "error": "offline"
+                  },
+                  {
+                    "id": "later",
+                    "kind": "routine",
+                    "ref_id": "r1",
+                    "title": "later",
+                    "due": "2026-12-01T08:00:00Z",
+                    "at": "2026-12-01T08:00:00Z",
+                    "status": "ok",
+                    "phase": "paused"
+                  },
+                  {
+                    "id": "mine",
+                    "kind": "routine",
+                    "ref_id": "r1",
+                    "title": "mine",
+                    "due": "2026-12-01T08:00:00Z",
+                    "at": "2026-12-01T08:00:00Z",
+                    "status": "skipped",
+                    "phase": "skipped",
+                    "owner_skipped": true,
+                    "error": "skipped by owner"
+                  },
+                  {
+                    "id": "skipped",
+                    "kind": "routine",
+                    "ref_id": "r1",
+                    "title": "skipped",
+                    "due": "2026-12-01T08:00:00Z",
+                    "at": "2026-12-01T08:00:00Z",
+                    "status": "skipped",
+                    "phase": "skipped",
+                    "error": "hub was off"
+                  },
+                  {
+                    "id": "failed",
+                    "kind": "routine",
+                    "ref_id": "r1",
+                    "title": "failed",
+                    "due": "2026-12-01T08:00:00Z",
+                    "at": "2026-12-01T08:00:00Z",
+                    "status": "failed",
+                    "phase": "failed",
+                    "error": "offline"
+                  },
+                  {
+                    "id": "done",
+                    "kind": "routine",
+                    "ref_id": "r1",
+                    "title": "done",
+                    "due": "2026-12-01T08:00:00Z",
+                    "at": "2026-12-01T08:00:00Z",
+                    "status": "ok",
+                    "phase": "succeeded"
+                  },
+                  {
+                    "id": "legacy",
+                    "kind": "routine",
+                    "ref_id": "r1",
+                    "title": "legacy",
+                    "due": "2026-12-01T08:00:00Z",
+                    "at": "2026-12-01T08:00:00Z",
+                    "status": "ok",
+                    "manual": true
+                  }
+                ]
+              },
+              "delayMs": 2
+            }
+          ]
+        }
+      }
+    },
+    "no-tasks": {
+      "libraries": {
+        "hub.get": {
+          "sequence": [
+            {
+              "value": {
+                "tasks": []
+              },
+              "delayMs": 2
+            },
+            {
+              "value": {
+                "runs": [],
+                "run_states": [
+                  {
+                    "id": "old",
+                    "kind": "routine",
+                    "ref_id": "r1",
+                    "title": "old",
+                    "due": "2026-12-01T08:00:00Z",
+                    "at": "2026-12-01T08:00:00Z",
+                    "status": "failed",
+                    "phase": "failed",
+                    "error": "offline"
+                  }
+                ]
+              },
+              "delayMs": 2
+            }
+          ]
+        }
+      }
+    },
+    "nothing": {
+      "libraries": {
+        "hub.get": {
+          "sequence": [
+            {
+              "value": {
+                "tasks": []
+              },
+              "delayMs": 2
+            },
+            {
+              "value": {
+                "runs": [],
+                "run_states": []
+              },
+              "delayMs": 2
+            }
+          ]
+        }
+      }
     }
   },
   "state": {
