@@ -34,5 +34,8 @@
   "optional_cards": "还可以打开已安装扩展提供的卡片。",
   "preview": "已选项目的顺序",
   "empty_order": "打开一个分区，就能在这里看到它。",
-  "finish": "点「{done}」查看面板。想每次先看总览？在设置 › {general} › {start} 中选择总览。"
+  "finish": "点「{done}」查看面板。想每次先看总览？在设置 › {general} › {start} 中选择总览。",
+  "phones": "手机也用这个布局",
+  "phones_hint": "iPhone 和安卓手机会按同样的顺序显示同样的卡片。在这里隐藏的，手机上也不显示。",
+  "phones_failed": "没保存成功：{error}"
 }

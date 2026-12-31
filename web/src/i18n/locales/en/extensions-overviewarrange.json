@@ -34,5 +34,8 @@
   "optional_cards": "You can also turn on a card from an installed extension.",
   "preview": "Selected order",
   "empty_order": "Turn on a section to see it here.",
-  "finish": "Select {done} to see your panel. Want to open here each time? Choose Overview in Settings › {general} › {start}."
+  "finish": "Select {done} to see your panel. Want to open here each time? Choose Overview in Settings › {general} › {start}.",
+  "phones": "Use this layout on my phones",
+  "phones_hint": "Your iPhone and Android phones show the same cards in the same order. What you hide here is hidden there too.",
+  "phones_failed": "Couldn't save: {error}"
 }

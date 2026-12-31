@@ -10,5 +10,7 @@
   "back_to_main": "メインチャットに戻る",
   "side_panel_open": "サイドパネルで開く",
   "side_panel_close": "サイドパネルを閉じる",
-  "side_panel_place": "{title}をサイドパネルで開く"
+  "side_panel_place": "{title}をサイドパネルで開く",
+  "card_updated": "{age}に更新",
+  "card_updated_now": "たった今更新"
 }

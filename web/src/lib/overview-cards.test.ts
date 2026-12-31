@@ -3,6 +3,7 @@
 // among them, where they are by default unless named; the edits (move, drop, hide, widen) and what an arrangement
 // writes (lib/overview-edit.ts).
 import { describe, expect, it } from "vitest";
+import fixture from "../../../spec/fixtures/navigation/overview-arrangement.json";
 import { ALWAYS_SHOWN, halvesPaired, keepSections, readOverview, SECTIONS, type ArrangedCard, type OverviewEntry } from "./overview-cards";
 import { overviewRuns } from "./overview-card-more";
 import { arrangeOverview, entryKey } from "./overview-card-more";
@@ -19,6 +20,14 @@ const id = (e: OverviewEntry) => ("id" in e ? e.id : entryKey(e));
 // Overview's own sections as they are by default, above the cards (the cards last, #11147)
 const DEFAULT_SECTIONS = ["section:computers", "section:tokens", "section:knowledge", "section:persona"];
 const section = (s: string, hidden?: true): OverviewEntry => ({ section: s, ...(hidden ? { hidden } : {}) });
+
+describe("the shared arrangement fixture (the manager resolves the same, server/internal/assistant/navprefs/overview.go)", () => {
+  it.each(fixture.cases)("$name", ({ cards, prefs, items }) => {
+    const listed = cards.map((key) => card(...(key.split("/") as [string, string])));
+    const known = (items as OverviewEntry[]).filter((e) => "id" in e || (SECTIONS as readonly string[]).includes((e as { section: string }).section));
+    expect(entriesOf(arrangeOverview(listed, prefs as OverviewEntry[]))).toEqual(known);
+  });
+});
 
 describe("arrangeCards", () => {
   it("without an arrangement: the hub's cards in its order, shown, half a row", () => {

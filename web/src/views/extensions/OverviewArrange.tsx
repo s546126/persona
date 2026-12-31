@@ -7,10 +7,12 @@
 // for the keyboard and touch, a switch to show or hide, a native select, the same footer about the hub.
 import { useEffect, useId, useRef } from "react";
 import { t } from "../../i18n";
+import { errorText } from "../../lib/api";
 import type { UIPlace } from "../../lib/extension-ui";
 import { ALWAYS_SHOWN, getOverviewPrefs, type ArrangedItem, type CardSpan, type OverviewEntry, type SectionId } from "../../lib/overview-cards";
 import { cardKey, overviewRevision, saveOverview, sectionKey, useOverviewKept, useOverviewPrefs, useSectionsLocal } from "../../lib/overview-card-more";
 import { changeEntry, dropEntry, entriesOf, moveEntry, written } from "../../lib/overview-edit";
+import { useOverviewPhone } from "../../lib/overview-phone";
 import { useStartPageSynced } from "../../lib/start-page-choice";
 import { Button, cx, IconButton, Switch, toast } from "../../ui/atoms";
 import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
@@ -132,7 +134,25 @@ function EditHead({ selected, order, total, hasCards, guided, toggleExpanded, on
       <p className="w-full text-label text-ink-3">
         {!synced ? t("settings.start_page_footer_local") : sectionsHere ? t("extensions-overviewarrange.sections_local") : t("settings.start_page_footer_synced")}
       </p>
+      <PhonesSwitch />
       {toggleExpanded && <SetupGuide order={order} hasCards={hasCards} guided={guided} toggleExpanded={toggleExpanded} />}
+    </div>
+  );
+}
+
+/** Whether the user's phones follow this arrangement: off until they choose it, so nothing on a phone changes by itself. */
+function PhonesSwitch() {
+  const hint = useId();
+  const { on, set } = useOverviewPhone();
+  if (on === null) return null;
+  const change = (next: boolean) => void set(next).catch((e: unknown) => toast(t("extensions-overviewarrange.phones_failed", { error: errorText(e) }), "error"));
+  return (
+    <div data-overview-phones className="mt-1 flex w-full items-center gap-3 rounded-card bg-field px-3 py-2.5">
+      <div className="min-w-0 flex-1">
+        <p className="text-meta font-medium text-ink">{t("extensions-overviewarrange.phones")}</p>
+        <p id={hint} className="text-label text-ink-2">{t("extensions-overviewarrange.phones_hint")}</p>
+      </div>
+      <Switch on={on} describedBy={hint} onChange={change} label={t("extensions-overviewarrange.phones")} />
     </div>
   );
 }
