@@ -231,7 +231,8 @@ Page(title: l10n("Nav.Machines"), subtitle: l10n("Machines.Online", count(filter
     } else {
         ScrollView {
             VStack(spacing: 0, alignment: .leading) {
-                HStack(spacing: 12, alignment: .top) {
+                // The cards wrap in a narrow window: none may end up outside it, where nothing scrolls to it.
+                Wrap(spacing: 12) {
                     Card3(width: 456) {
                         CardHead(title: l10n("Machines.TodayTitle")) {
                             slot end { Text(l10n("Machines.Details") + " ›").font(size: 11.5).color(cInk3).onTap { app.openWeb("/machines") }.id("details") }

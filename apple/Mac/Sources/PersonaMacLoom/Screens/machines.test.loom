@@ -27,3 +27,11 @@ test "the summary shows today's tokens, the busy and offline computers and the q
     tap("exception-server")
     expectCall("app.open", args: ["/machines/server"], count: 1)
 }
+
+test "the summary cards wrap in a narrow window: none ends outside the page" {
+    handle("appear")
+    advance(40)
+    expect(element("today").frame.x + element("today").frame.width <= 760)
+    expect(element("computers").frame.x + element("computers").frame.width <= 760)
+    expect(element("quotas").frame.x + element("quotas").frame.width <= 760)
+}
