@@ -47,6 +47,8 @@
   "pin_limit": "固定できるのは 3 ページまでです",
   "pinned": "固定済み",
   "pinned_toast": "サイドバーに固定しました",
+  "private_detail": "開くと内容が表示されます。",
+  "private_title": "非公開のダッシュボード",
   "received": "受け取りました",
   "redirected": "代わりにメインの会話に送りました",
   "remove": "削除",

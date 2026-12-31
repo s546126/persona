@@ -204,7 +204,11 @@ func (c *Component) pagePlacesFor(ctx context.Context, l i18n.Lang, placement st
 	if wantOverview {
 		for _, p := range kept {
 			if p.OnOverview {
-				out = append(out, pageOverviewPlace(p))
+				place := pageOverviewPlace(p)
+				if c.pageOverviewPrivate(ctx, &p) {
+					place.Title = i18n.T(l, "assistant-pages.private_title")
+				}
+				out = append(out, place)
 			}
 		}
 	}
