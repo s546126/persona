@@ -15188,9 +15188,47 @@ type CloudProvider struct {
 	Vendor    string          `json:"vendor"`
 }
 
-// CloudProviders: GET /api/v1/extensions/-/cloud: the enabled providers. No program is asked.
+// CloudProviderStatus: whether a provider can be asked now: ready; off (its extension or the contribution is switched
+// off); not_running (its program does not take calls); not_installed (no installed extension offers it: only a
+// computer's binding still names it).
+// A value this side does not know keeps its raw string and is not Valid.
+type CloudProviderStatus string
+
+const (
+	CloudProviderStatusReady        CloudProviderStatus = "ready"
+	CloudProviderStatusOff          CloudProviderStatus = "off"
+	CloudProviderStatusNotRunning   CloudProviderStatus = "not_running"
+	CloudProviderStatusNotInstalled CloudProviderStatus = "not_installed"
+)
+
+// CloudProviderStatuses are the values of CloudProviderStatus, in order.
+var CloudProviderStatuses = []CloudProviderStatus{CloudProviderStatusReady, CloudProviderStatusOff, CloudProviderStatusNotRunning, CloudProviderStatusNotInstalled}
+
+// Valid reports whether v is one of CloudProviderStatuses.
+func (v CloudProviderStatus) Valid() bool {
+	switch v {
+	case CloudProviderStatusReady, CloudProviderStatusOff, CloudProviderStatusNotRunning, CloudProviderStatusNotInstalled:
+		return true
+	}
+	return false
+}
+
+// CloudProviderState: one provider the manager knows, asked or not: every installed cloud_hosts contribution, and
+// every one only a binding still names. computers: how many computers are bound through it.
+type CloudProviderState struct {
+	Extension string              `json:"extension"`
+	ID        CloudProviderID     `json:"id"`
+	Name      string              `json:"name"`
+	Vendor    string              `json:"vendor"`
+	Status    CloudProviderStatus `json:"status"`
+	Computers int                 `json:"computers,omitempty"`
+}
+
+// CloudProviders: GET /api/v1/extensions/-/cloud: the enabled providers, and known: every provider the manager knows
+// with whether it can be asked now. No program is asked.
 type CloudProviders struct {
-	Providers []CloudProvider `json:"providers"`
+	Providers []CloudProvider      `json:"providers"`
+	Known     []CloudProviderState `json:"known,omitempty"`
 }
 
 // CloudHostAction: one thing the apps can ask of a host, with the gate the hub holds it to (safety). id, title and
@@ -15217,7 +15255,8 @@ type CloudHost struct {
 }
 
 // CloudProviderProblem: A provider whose instances could not be listed: code is a CloudError code, error says why in
-// the reader's language.
+// the reader's language. not_installed: no installed extension offers the provider; the computer has to be linked
+// again.
 type CloudProviderProblem struct {
 	Extension    string          `json:"extension"`
 	Provider     CloudProviderID `json:"provider"`
@@ -15302,15 +15341,114 @@ type CloudRecovery struct {
 	IpChanged bool               `json:"ip_changed,omitempty"`
 }
 
+// CloudKeepPhase: what keeping a computer online is doing: watching (it is connected, or nothing is due); acting (a
+// start, a restart or a reconnect is under way); waiting (the next try is at next_at); unknown (the provider cannot
+// say how the server is: nothing is done to it); paused (more than a third of this provider's kept computers are down
+// at once, so it looks like the provider's own trouble); stopped (Persona gave up or was told to: reason, and a
+// person decides).
+// A value this side does not know keeps its raw string and is not Valid.
+type CloudKeepPhase string
+
+const (
+	CloudKeepPhaseWatching CloudKeepPhase = "watching"
+	CloudKeepPhaseActing   CloudKeepPhase = "acting"
+	CloudKeepPhaseWaiting  CloudKeepPhase = "waiting"
+	CloudKeepPhaseUnknown  CloudKeepPhase = "unknown"
+	CloudKeepPhasePaused   CloudKeepPhase = "paused"
+	CloudKeepPhaseStopped  CloudKeepPhase = "stopped"
+)
+
+// CloudKeepPhases are the values of CloudKeepPhase, in order.
+var CloudKeepPhases = []CloudKeepPhase{CloudKeepPhaseWatching, CloudKeepPhaseActing, CloudKeepPhaseWaiting, CloudKeepPhaseUnknown, CloudKeepPhasePaused, CloudKeepPhaseStopped}
+
+// Valid reports whether v is one of CloudKeepPhases.
+func (v CloudKeepPhase) Valid() bool {
+	switch v {
+	case CloudKeepPhaseWatching, CloudKeepPhaseActing, CloudKeepPhaseWaiting, CloudKeepPhaseUnknown, CloudKeepPhasePaused, CloudKeepPhaseStopped:
+		return true
+	}
+	return false
+}
+
+// CloudKeepReason: why keeping a computer online stopped: shut_down (someone shut the server down in Persona),
+// turned_off (it went off again soon after Persona started it, so someone or something wants it off), flapping (three
+// runs in a row ended within 10 minutes), limit (the day's tries are used up), unreachable (the server runs but the
+// computer stays offline after a restart), stuck (it stayed on its way for 15 minutes), refused (the provider refused
+// the start or the restart), gone (the server was deleted), not_installed (the provider's extension is not
+// installed).
+// A value this side does not know keeps its raw string and is not Valid.
+type CloudKeepReason string
+
+const (
+	CloudKeepReasonShutDown     CloudKeepReason = "shut_down"
+	CloudKeepReasonTurnedOff    CloudKeepReason = "turned_off"
+	CloudKeepReasonFlapping     CloudKeepReason = "flapping"
+	CloudKeepReasonLimit        CloudKeepReason = "limit"
+	CloudKeepReasonUnreachable  CloudKeepReason = "unreachable"
+	CloudKeepReasonStuck        CloudKeepReason = "stuck"
+	CloudKeepReasonRefused      CloudKeepReason = "refused"
+	CloudKeepReasonGone         CloudKeepReason = "gone"
+	CloudKeepReasonNotInstalled CloudKeepReason = "not_installed"
+)
+
+// CloudKeepReasons are the values of CloudKeepReason, in order.
+var CloudKeepReasons = []CloudKeepReason{CloudKeepReasonShutDown, CloudKeepReasonTurnedOff, CloudKeepReasonFlapping, CloudKeepReasonLimit, CloudKeepReasonUnreachable, CloudKeepReasonStuck, CloudKeepReasonRefused, CloudKeepReasonGone, CloudKeepReasonNotInstalled}
+
+// Valid reports whether v is one of CloudKeepReasons.
+func (v CloudKeepReason) Valid() bool {
+	switch v {
+	case CloudKeepReasonShutDown, CloudKeepReasonTurnedOff, CloudKeepReasonFlapping, CloudKeepReasonLimit, CloudKeepReasonUnreachable, CloudKeepReasonStuck, CloudKeepReasonRefused, CloudKeepReasonGone, CloudKeepReasonNotInstalled:
+		return true
+	}
+	return false
+}
+
+// CloudKeep: keeping one computer online: whether it is on, its limits, and where the loop is. text is the phase (and
+// reason) as one line in the reader's language. tries_hour and tries_day count the starts and restarts Persona made
+// in the last hour and day.
+type CloudKeep struct {
+	MachineID  CloudMachineID  `json:"machine_id"`
+	On         bool            `json:"on"`
+	PerHour    int             `json:"per_hour"`
+	PerDay     int             `json:"per_day"`
+	Phase      CloudKeepPhase  `json:"phase"`
+	Reason     CloudKeepReason `json:"reason,omitempty"`
+	Text       CloudMessage    `json:"text,omitempty"`
+	TriesHour  int             `json:"tries_hour"`
+	TriesDay   int             `json:"tries_day"`
+	Since      time.Time       `json:"since,omitzero"`
+	NextAt     time.Time       `json:"next_at,omitzero"`
+	LastAction CloudActionKind `json:"last_action,omitempty"`
+	LastAt     time.Time       `json:"last_at,omitzero"`
+}
+
+// CloudKeeps: GET /api/v1/extensions/-/cloud/keep: every computer Persona was asked to keep online, on or stopped. No
+// program is asked.
+type CloudKeeps struct {
+	Keeps []CloudKeep `json:"keeps"`
+}
+
+// CloudKeepRequest: PUT /api/v1/machines/{mid}/cloud/keep: keep the bound computer online, or stop doing so. on true
+// needs confirm: a person agreed that Persona may start and restart this server by itself within the limits, which
+// the vendor may charge for; it also begins again after a stop. per_hour and per_day default to 3 and 8.
+type CloudKeepRequest struct {
+	On      bool `json:"on"`
+	Confirm bool `json:"confirm,omitempty"`
+	PerHour int  `json:"per_hour,omitempty"`
+	PerDay  int  `json:"per_day,omitempty"`
+}
+
 // CloudMachine: GET /api/v1/machines/{mid}/cloud: the computer's binding and, when the provider answered, its host
 // now. bound false: no binding, nothing else. problem: the provider could not be asked or failed (the binding still
-// stands), with a CloudError code. recovery: a start-and-reconnect in progress or just ended.
+// stands), with a CloudError code. recovery: a start-and-reconnect in progress or just ended. keep: keeping the
+// computer online, when that was ever switched on for this binding.
 type CloudMachine struct {
 	Bound    bool                  `json:"bound"`
 	Binding  *CloudBinding         `json:"binding,omitempty"`
 	Host     *CloudHost            `json:"host,omitempty"`
 	Problem  *CloudProviderProblem `json:"problem,omitempty"`
 	Recovery *CloudRecovery        `json:"recovery,omitempty"`
+	Keep     *CloudKeep            `json:"keep,omitempty"`
 }
 
 // CloudActionRequest: POST /api/v1/machines/{mid}/cloud/actions, an app's request on the instance the computer is
@@ -15325,6 +15463,17 @@ type CloudActionRequest struct {
 	Acknowledge string              `json:"acknowledge,omitempty"`
 	Name        string              `json:"name,omitempty"`
 	Reconnect   bool                `json:"reconnect,omitempty"`
+}
+
+// CloudServerActionRequest: POST /api/v1/extensions/-/cloud/actions: an app's request on an instance by its name,
+// bound to a computer or not. request passes the same gates as the computer's route; an instance bound to a computer
+// is acted on as that computer's (its audit, its recovery), and request.reconnect needs one.
+type CloudServerActionRequest struct {
+	Extension string             `json:"extension"`
+	Provider  CloudProviderID    `json:"provider"`
+	Account   CloudAccountID     `json:"account"`
+	Instance  CloudInstanceID    `json:"instance"`
+	Request   CloudActionRequest `json:"request"`
 }
 
 // CloudActionOutcome: the actions route's answer: status done or accepted (a refusal is a CloudError), the host after
@@ -15370,7 +15519,8 @@ type CloudAudit struct {
 // such computer, provider or instance), not_bound, already_bound (machine_id: the computer that holds the instance),
 // confirmation_required and acknowledgement_required (safety says which gate), unsupported, invalid_state,
 // not_signed_in, rate_limited, capacity, refused, plugin_failed (detail: the provider's own words, one line),
-// provider_off, deadline, no_database.
+// provider_off, not_installed (no installed extension offers the provider the computer was linked through), deadline,
+// no_database.
 type CloudError struct {
 	Error     CloudMessage   `json:"error"`
 	Code      string         `json:"code"`
@@ -18251,6 +18401,7 @@ var newDef = map[string]func() any{
 	"CloudSnapshotsParams":                func() any { return new(CloudSnapshotsParams) },
 	"CloudSnapshotList":                   func() any { return new(CloudSnapshotList) },
 	"CloudProvider":                       func() any { return new(CloudProvider) },
+	"CloudProviderState":                  func() any { return new(CloudProviderState) },
 	"CloudProviders":                      func() any { return new(CloudProviders) },
 	"CloudHostAction":                     func() any { return new(CloudHostAction) },
 	"CloudHost":                           func() any { return new(CloudHost) },
@@ -18260,8 +18411,12 @@ var newDef = map[string]func() any{
 	"CloudBindings":                       func() any { return new(CloudBindings) },
 	"CloudBindRequest":                    func() any { return new(CloudBindRequest) },
 	"CloudRecovery":                       func() any { return new(CloudRecovery) },
+	"CloudKeep":                           func() any { return new(CloudKeep) },
+	"CloudKeeps":                          func() any { return new(CloudKeeps) },
+	"CloudKeepRequest":                    func() any { return new(CloudKeepRequest) },
 	"CloudMachine":                        func() any { return new(CloudMachine) },
 	"CloudActionRequest":                  func() any { return new(CloudActionRequest) },
+	"CloudServerActionRequest":            func() any { return new(CloudServerActionRequest) },
 	"CloudActionOutcome":                  func() any { return new(CloudActionOutcome) },
 	"CloudSnapshots":                      func() any { return new(CloudSnapshots) },
 	"CloudAuditEntry":                     func() any { return new(CloudAuditEntry) },

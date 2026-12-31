@@ -11388,11 +11388,71 @@ data class ExtensionCloudProvider(
 )
 
 /**
- * GET /api/v1/extensions/-/cloud: the enabled providers. No program is asked.
+ * Whether a provider can be asked now: ready; off (its extension or the contribution is switched off); not_running
+ * (its program does not take calls); not_installed (no installed extension offers it: only a computer's binding still
+ * names it). A value this app does not know decodes to Unknown with the raw value, and encodes back as it came.
+ */
+@Serializable(with = ExtensionCloudProviderStatusSerializer::class)
+sealed interface ExtensionCloudProviderStatus {
+    val raw: String
+
+    data object Ready : ExtensionCloudProviderStatus { override val raw: String = "ready" }
+    data object Off : ExtensionCloudProviderStatus { override val raw: String = "off" }
+    data object NotRunning : ExtensionCloudProviderStatus { override val raw: String = "not_running" }
+    data object NotInstalled : ExtensionCloudProviderStatus { override val raw: String = "not_installed" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : ExtensionCloudProviderStatus
+
+    companion object {
+        val ALL: List<ExtensionCloudProviderStatus> = listOf(ExtensionCloudProviderStatus.Ready, ExtensionCloudProviderStatus.Off, ExtensionCloudProviderStatus.NotRunning, ExtensionCloudProviderStatus.NotInstalled)
+
+        fun of(raw: String): ExtensionCloudProviderStatus = when (raw) {
+            "ready" -> ExtensionCloudProviderStatus.Ready
+            "off" -> ExtensionCloudProviderStatus.Off
+            "not_running" -> ExtensionCloudProviderStatus.NotRunning
+            "not_installed" -> ExtensionCloudProviderStatus.NotInstalled
+            else -> ExtensionCloudProviderStatus.Unknown(raw)
+        }
+    }
+}
+
+object ExtensionCloudProviderStatusSerializer : KSerializer<ExtensionCloudProviderStatus> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.ExtensionCloudProviderStatus", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): ExtensionCloudProviderStatus {
+        val raw = decoder.decodeString()
+        val value = ExtensionCloudProviderStatus.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: ExtensionCloudProviderStatus) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
+ * One provider the manager knows, asked or not: every installed cloud_hosts contribution, and every one only a
+ * binding still names. computers: how many computers are bound through it.
+ */
+@Serializable
+data class ExtensionCloudProviderState(
+    val extension: String = "",
+    val id: ExtensionCloudProviderID = ExtensionCloudProviderID(""),
+    val name: String = "",
+    val vendor: String = "",
+    val status: ExtensionCloudProviderStatus = ExtensionCloudProviderStatus.Unknown(""),
+    val computers: Int? = null,
+)
+
+/**
+ * GET /api/v1/extensions/-/cloud: the enabled providers, and known: every provider the manager knows with whether it
+ * can be asked now. No program is asked.
  */
 @Serializable
 data class ExtensionCloudProviders(
     val providers: List<ExtensionCloudProvider> = emptyList(),
+    val known: List<ExtensionCloudProviderState>? = null,
 )
 
 /**
@@ -11426,6 +11486,7 @@ data class ExtensionCloudHost(
 
 /**
  * A provider whose instances could not be listed: code is a CloudError code, error says why in the reader's language.
+ * not_installed: no installed extension offers the provider; the computer has to be linked again.
  */
 @Serializable
 data class ExtensionCloudProviderProblem(
@@ -11547,9 +11608,161 @@ data class ExtensionCloudRecovery(
 )
 
 /**
+ * What keeping a computer online is doing: watching (it is connected, or nothing is due); acting (a start, a restart
+ * or a reconnect is under way); waiting (the next try is at next_at); unknown (the provider cannot say how the server
+ * is: nothing is done to it); paused (more than a third of this provider's kept computers are down at once, so it
+ * looks like the provider's own trouble); stopped (Persona gave up or was told to: reason, and a person decides). A
+ * value this app does not know decodes to Unknown with the raw value, and encodes back as it came.
+ */
+@Serializable(with = ExtensionCloudKeepPhaseSerializer::class)
+sealed interface ExtensionCloudKeepPhase {
+    val raw: String
+
+    data object Watching : ExtensionCloudKeepPhase { override val raw: String = "watching" }
+    data object Acting : ExtensionCloudKeepPhase { override val raw: String = "acting" }
+    data object Waiting : ExtensionCloudKeepPhase { override val raw: String = "waiting" }
+    data object UnknownValue : ExtensionCloudKeepPhase { override val raw: String = "unknown" }
+    data object Paused : ExtensionCloudKeepPhase { override val raw: String = "paused" }
+    data object Stopped : ExtensionCloudKeepPhase { override val raw: String = "stopped" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : ExtensionCloudKeepPhase
+
+    companion object {
+        val ALL: List<ExtensionCloudKeepPhase> = listOf(ExtensionCloudKeepPhase.Watching, ExtensionCloudKeepPhase.Acting, ExtensionCloudKeepPhase.Waiting, ExtensionCloudKeepPhase.UnknownValue, ExtensionCloudKeepPhase.Paused, ExtensionCloudKeepPhase.Stopped)
+
+        fun of(raw: String): ExtensionCloudKeepPhase = when (raw) {
+            "watching" -> ExtensionCloudKeepPhase.Watching
+            "acting" -> ExtensionCloudKeepPhase.Acting
+            "waiting" -> ExtensionCloudKeepPhase.Waiting
+            "unknown" -> ExtensionCloudKeepPhase.UnknownValue
+            "paused" -> ExtensionCloudKeepPhase.Paused
+            "stopped" -> ExtensionCloudKeepPhase.Stopped
+            else -> ExtensionCloudKeepPhase.Unknown(raw)
+        }
+    }
+}
+
+object ExtensionCloudKeepPhaseSerializer : KSerializer<ExtensionCloudKeepPhase> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.ExtensionCloudKeepPhase", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): ExtensionCloudKeepPhase {
+        val raw = decoder.decodeString()
+        val value = ExtensionCloudKeepPhase.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: ExtensionCloudKeepPhase) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
+ * Why keeping a computer online stopped: shut_down (someone shut the server down in Persona), turned_off (it went off
+ * again soon after Persona started it, so someone or something wants it off), flapping (three runs in a row ended
+ * within 10 minutes), limit (the day's tries are used up), unreachable (the server runs but the computer stays
+ * offline after a restart), stuck (it stayed on its way for 15 minutes), refused (the provider refused the start or
+ * the restart), gone (the server was deleted), not_installed (the provider's extension is not installed). A value
+ * this app does not know decodes to Unknown with the raw value, and encodes back as it came.
+ */
+@Serializable(with = ExtensionCloudKeepReasonSerializer::class)
+sealed interface ExtensionCloudKeepReason {
+    val raw: String
+
+    data object ShutDown : ExtensionCloudKeepReason { override val raw: String = "shut_down" }
+    data object TurnedOff : ExtensionCloudKeepReason { override val raw: String = "turned_off" }
+    data object Flapping : ExtensionCloudKeepReason { override val raw: String = "flapping" }
+    data object Limit : ExtensionCloudKeepReason { override val raw: String = "limit" }
+    data object Unreachable : ExtensionCloudKeepReason { override val raw: String = "unreachable" }
+    data object Stuck : ExtensionCloudKeepReason { override val raw: String = "stuck" }
+    data object Refused : ExtensionCloudKeepReason { override val raw: String = "refused" }
+    data object Gone : ExtensionCloudKeepReason { override val raw: String = "gone" }
+    data object NotInstalled : ExtensionCloudKeepReason { override val raw: String = "not_installed" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : ExtensionCloudKeepReason
+
+    companion object {
+        val ALL: List<ExtensionCloudKeepReason> = listOf(ExtensionCloudKeepReason.ShutDown, ExtensionCloudKeepReason.TurnedOff, ExtensionCloudKeepReason.Flapping, ExtensionCloudKeepReason.Limit, ExtensionCloudKeepReason.Unreachable, ExtensionCloudKeepReason.Stuck, ExtensionCloudKeepReason.Refused, ExtensionCloudKeepReason.Gone, ExtensionCloudKeepReason.NotInstalled)
+
+        fun of(raw: String): ExtensionCloudKeepReason = when (raw) {
+            "shut_down" -> ExtensionCloudKeepReason.ShutDown
+            "turned_off" -> ExtensionCloudKeepReason.TurnedOff
+            "flapping" -> ExtensionCloudKeepReason.Flapping
+            "limit" -> ExtensionCloudKeepReason.Limit
+            "unreachable" -> ExtensionCloudKeepReason.Unreachable
+            "stuck" -> ExtensionCloudKeepReason.Stuck
+            "refused" -> ExtensionCloudKeepReason.Refused
+            "gone" -> ExtensionCloudKeepReason.Gone
+            "not_installed" -> ExtensionCloudKeepReason.NotInstalled
+            else -> ExtensionCloudKeepReason.Unknown(raw)
+        }
+    }
+}
+
+object ExtensionCloudKeepReasonSerializer : KSerializer<ExtensionCloudKeepReason> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.ExtensionCloudKeepReason", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): ExtensionCloudKeepReason {
+        val raw = decoder.decodeString()
+        val value = ExtensionCloudKeepReason.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: ExtensionCloudKeepReason) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
+ * Keeping one computer online: whether it is on, its limits, and where the loop is. text is the phase (and reason) as
+ * one line in the reader's language. tries_hour and tries_day count the starts and restarts Persona made in the last
+ * hour and day.
+ */
+@Serializable
+data class ExtensionCloudKeep(
+    @SerialName("machine_id") val machineId: ExtensionCloudMachineID = ExtensionCloudMachineID(""),
+    val on: Boolean = false,
+    @SerialName("per_hour") val perHour: Int = 0,
+    @SerialName("per_day") val perDay: Int = 0,
+    val phase: ExtensionCloudKeepPhase = ExtensionCloudKeepPhase.Unknown(""),
+    val reason: ExtensionCloudKeepReason? = null,
+    val text: ExtensionCloudMessage? = null,
+    @SerialName("tries_hour") val triesHour: Int = 0,
+    @SerialName("tries_day") val triesDay: Int = 0,
+    val since: String? = null,
+    @SerialName("next_at") val nextAt: String? = null,
+    @SerialName("last_action") val lastAction: ExtensionCloudActionKind? = null,
+    @SerialName("last_at") val lastAt: String? = null,
+)
+
+/**
+ * GET /api/v1/extensions/-/cloud/keep: every computer Persona was asked to keep online, on or stopped. No program is
+ * asked.
+ */
+@Serializable
+data class ExtensionCloudKeeps(
+    val keeps: List<ExtensionCloudKeep> = emptyList(),
+)
+
+/**
+ * PUT /api/v1/machines/{mid}/cloud/keep: keep the bound computer online, or stop doing so. on true needs confirm: a
+ * person agreed that Persona may start and restart this server by itself within the limits, which the vendor may
+ * charge for; it also begins again after a stop. per_hour and per_day default to 3 and 8.
+ */
+@Serializable
+data class ExtensionCloudKeepRequest(
+    val on: Boolean = false,
+    val confirm: Boolean? = null,
+    @SerialName("per_hour") val perHour: Int? = null,
+    @SerialName("per_day") val perDay: Int? = null,
+)
+
+/**
  * GET /api/v1/machines/{mid}/cloud: the computer's binding and, when the provider answered, its host now. bound
  * false: no binding, nothing else. problem: the provider could not be asked or failed (the binding still stands),
- * with a CloudError code. recovery: a start-and-reconnect in progress or just ended.
+ * with a CloudError code. recovery: a start-and-reconnect in progress or just ended. keep: keeping the computer
+ * online, when that was ever switched on for this binding.
  */
 @Serializable
 data class ExtensionCloudMachine(
@@ -11558,6 +11771,7 @@ data class ExtensionCloudMachine(
     val host: ExtensionCloudHost? = null,
     val problem: ExtensionCloudProviderProblem? = null,
     val recovery: ExtensionCloudRecovery? = null,
+    val keep: ExtensionCloudKeep? = null,
 )
 
 /**
@@ -11575,6 +11789,20 @@ data class ExtensionCloudActionRequest(
     val acknowledge: String? = null,
     val name: String? = null,
     val reconnect: Boolean? = null,
+)
+
+/**
+ * POST /api/v1/extensions/-/cloud/actions: an app's request on an instance by its name, bound to a computer or not.
+ * request passes the same gates as the computer's route; an instance bound to a computer is acted on as that
+ * computer's (its audit, its recovery), and request.reconnect needs one.
+ */
+@Serializable
+data class ExtensionCloudServerActionRequest(
+    val extension: String = "",
+    val provider: ExtensionCloudProviderID = ExtensionCloudProviderID(""),
+    val account: ExtensionCloudAccountID = ExtensionCloudAccountID(""),
+    val instance: ExtensionCloudInstanceID = ExtensionCloudInstanceID(""),
+    val request: ExtensionCloudActionRequest = ExtensionCloudActionRequest(),
 )
 
 /**
@@ -11633,7 +11861,8 @@ data class ExtensionCloudAudit(
  * computer, provider or instance), not_bound, already_bound (machine_id: the computer that holds the instance),
  * confirmation_required and acknowledgement_required (safety says which gate), unsupported, invalid_state,
  * not_signed_in, rate_limited, capacity, refused, plugin_failed (detail: the provider's own words, one line),
- * provider_off, deadline, no_database.
+ * provider_off, not_installed (no installed extension offers the provider the computer was linked through), deadline,
+ * no_database.
  */
 @Serializable
 data class ExtensionCloudError(

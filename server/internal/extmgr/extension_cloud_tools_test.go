@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/extmgr/cloudkeep/cloudhosttest"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -18,8 +19,8 @@ import (
 // asked and audited as the assistant), a declined or unanswered card that asks the program nothing, the destructive
 // card's wording, and start-and-reconnect passed through.
 func TestCloudTools(t *testing.T) {
-	fastCloudRecovery(t)
 	h := newTestManager(t)
+	fastCloudRecovery(h, 300*time.Millisecond)
 	store := cloudStore{newExtensionStore()}
 	h.store = store
 	devs := &cloudDevices{online: map[string]bool{"mac-spot": false, "mac-run": true},
@@ -38,7 +39,7 @@ func TestCloudTools(t *testing.T) {
 	mux := h.routes()
 	master := h.cfg.Token
 	out := filepath.Join(t.TempDir(), "calls.jsonl")
-	c, pv := call(t, mux, "POST", "/api/v1/plugins/-/preview", master, `{"source": "dir:`+cloudPackage(t, out)+`"}`)
+	c, pv := call(t, mux, "POST", "/api/v1/plugins/-/preview", master, `{"source": "dir:`+cloudhosttest.Package(t, out)+`"}`)
 	if c != 200 {
 		t.Fatalf("preview %d %v", c, pv)
 	}
@@ -228,7 +229,7 @@ func TestCloudTools(t *testing.T) {
 		t.Fatalf("start and reconnect %+v", res)
 	}
 	waitLong(t, "the recovery to end", func() bool {
-		rec := h.cloudRecoveryOf("mac-spot")
+		rec := h.cloud.recoveries.Of("mac-spot")
 		return rec != nil && rec.Phase == "done"
 	})
 

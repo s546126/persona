@@ -440,6 +440,7 @@ machines.read        GET /api/v1/execution/topology
 -                    GET /api/v1/extensions/-/cloud
 -                    GET /api/v1/extensions/-/cloud/bindings
 -                    GET /api/v1/extensions/-/cloud/instances
+-                    GET /api/v1/extensions/-/cloud/keep
 -                    GET /api/v1/extensions/-/discover
 -                    GET /api/v1/extensions/-/notification-categories
 -                    GET /api/v1/extensions/-/offload
@@ -1127,6 +1128,7 @@ decisions.raise      POST /api/v1/decisions/{id}/withdraw
 agents.control       POST /api/v1/execution/pools/resolve
 -                    POST /api/v1/execution/pools/rollback
 -                    POST /api/v1/execution/validate
+-                    POST /api/v1/extensions/-/cloud/actions
 -                    POST /api/v1/extensions/-/dev
 -                    POST /api/v1/extensions/-/install
 -                    POST /api/v1/extensions/-/operations/{op}/retry
@@ -1661,6 +1663,7 @@ kb.write             PUT /api/v1/kb/{kind}/{id}
 -                    PUT /api/v1/machines/{mid}/clipboard
 -                    PUT /api/v1/machines/{mid}/clipboard/settings
 -                    PUT /api/v1/machines/{mid}/cloud
+-                    PUT /api/v1/machines/{mid}/cloud/keep
 -                    PUT /api/v1/machines/{mid}/codex-dirs/blocked
 -                    PUT /api/v1/machines/{mid}/codex-settings
 -                    PUT /api/v1/machines/{mid}/computer

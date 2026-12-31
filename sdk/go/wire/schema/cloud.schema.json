@@ -521,8 +521,52 @@
         "vendor"
       ]
     },
+    "CloudProviderStatus": {
+      "description": "Whether a provider can be asked now: ready; off (its extension or the contribution is switched off); not_running (its program does not take calls); not_installed (no installed extension offers it: only a computer's binding still names it).",
+      "type": "string",
+      "enum": [
+        "ready",
+        "off",
+        "not_running",
+        "not_installed"
+      ],
+      "x-enum": "closed"
+    },
+    "CloudProviderState": {
+      "description": "One provider the manager knows, asked or not: every installed cloud_hosts contribution, and every one only a binding still names. computers: how many computers are bound through it.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "extension": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/CloudProviderID"
+        },
+        "name": {
+          "type": "string"
+        },
+        "vendor": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/CloudProviderStatus"
+        },
+        "computers": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "extension",
+        "id",
+        "name",
+        "vendor",
+        "status"
+      ]
+    },
     "CloudProviders": {
-      "description": "GET /api/v1/extensions/-/cloud: the enabled providers. No program is asked.",
+      "description": "GET /api/v1/extensions/-/cloud: the enabled providers, and known: every provider the manager knows with whether it can be asked now. No program is asked.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -530,6 +574,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/CloudProvider"
+          }
+        },
+        "known": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CloudProviderState"
           }
         }
       },
@@ -603,7 +653,7 @@
       ]
     },
     "CloudProviderProblem": {
-      "description": "A provider whose instances could not be listed: code is a CloudError code, error says why in the reader's language.",
+      "description": "A provider whose instances could not be listed: code is a CloudError code, error says why in the reader's language. not_installed: no installed extension offers the provider; the computer has to be linked again.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -787,8 +837,143 @@
         "started_at"
       ]
     },
+    "CloudKeepPhase": {
+      "description": "What keeping a computer online is doing: watching (it is connected, or nothing is due); acting (a start, a restart or a reconnect is under way); waiting (the next try is at next_at); unknown (the provider cannot say how the server is: nothing is done to it); paused (more than a third of this provider's kept computers are down at once, so it looks like the provider's own trouble); stopped (Persona gave up or was told to: reason, and a person decides).",
+      "type": "string",
+      "enum": [
+        "watching",
+        "acting",
+        "waiting",
+        "unknown",
+        "paused",
+        "stopped"
+      ],
+      "x-enum": "closed"
+    },
+    "CloudKeepReason": {
+      "description": "Why keeping a computer online stopped: shut_down (someone shut the server down in Persona), turned_off (it went off again soon after Persona started it, so someone or something wants it off), flapping (three runs in a row ended within 10 minutes), limit (the day's tries are used up), unreachable (the server runs but the computer stays offline after a restart), stuck (it stayed on its way for 15 minutes), refused (the provider refused the start or the restart), gone (the server was deleted), not_installed (the provider's extension is not installed).",
+      "type": "string",
+      "enum": [
+        "shut_down",
+        "turned_off",
+        "flapping",
+        "limit",
+        "unreachable",
+        "stuck",
+        "refused",
+        "gone",
+        "not_installed"
+      ],
+      "x-enum": "closed"
+    },
+    "CloudKeep": {
+      "description": "Keeping one computer online: whether it is on, its limits, and where the loop is. text is the phase (and reason) as one line in the reader's language. tries_hour and tries_day count the starts and restarts Persona made in the last hour and day.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "machine_id": {
+          "$ref": "#/$defs/CloudMachineID"
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "per_hour": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12
+        },
+        "per_day": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 48
+        },
+        "phase": {
+          "$ref": "#/$defs/CloudKeepPhase"
+        },
+        "reason": {
+          "$ref": "#/$defs/CloudKeepReason"
+        },
+        "text": {
+          "$ref": "#/$defs/CloudMessage"
+        },
+        "tries_hour": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tries_day": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "since": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "next_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "last_action": {
+          "$ref": "#/$defs/CloudActionKind"
+        },
+        "last_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "machine_id",
+        "on",
+        "per_hour",
+        "per_day",
+        "phase",
+        "tries_hour",
+        "tries_day"
+      ]
+    },
+    "CloudKeeps": {
+      "description": "GET /api/v1/extensions/-/cloud/keep: every computer Persona was asked to keep online, on or stopped. No program is asked.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "keeps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CloudKeep"
+          }
+        }
+      },
+      "required": [
+        "keeps"
+      ]
+    },
+    "CloudKeepRequest": {
+      "description": "PUT /api/v1/machines/{mid}/cloud/keep: keep the bound computer online, or stop doing so. on true needs confirm: a person agreed that Persona may start and restart this server by itself within the limits, which the vendor may charge for; it also begins again after a stop. per_hour and per_day default to 3 and 8.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "on": {
+          "type": "boolean"
+        },
+        "confirm": {
+          "type": "boolean"
+        },
+        "per_hour": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12
+        },
+        "per_day": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 48
+        }
+      },
+      "required": [
+        "on"
+      ]
+    },
     "CloudMachine": {
-      "description": "GET /api/v1/machines/{mid}/cloud: the computer's binding and, when the provider answered, its host now. bound false: no binding, nothing else. problem: the provider could not be asked or failed (the binding still stands), with a CloudError code. recovery: a start-and-reconnect in progress or just ended.",
+      "description": "GET /api/v1/machines/{mid}/cloud: the computer's binding and, when the provider answered, its host now. bound false: no binding, nothing else. problem: the provider could not be asked or failed (the binding still stands), with a CloudError code. recovery: a start-and-reconnect in progress or just ended. keep: keeping the computer online, when that was ever switched on for this binding.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -806,6 +991,9 @@
         },
         "recovery": {
           "$ref": "#/$defs/CloudRecovery"
+        },
+        "keep": {
+          "$ref": "#/$defs/CloudKeep"
         }
       },
       "required": [
@@ -840,6 +1028,36 @@
       },
       "required": [
         "action"
+      ]
+    },
+    "CloudServerActionRequest": {
+      "description": "POST /api/v1/extensions/-/cloud/actions: an app's request on an instance by its name, bound to a computer or not. request passes the same gates as the computer's route; an instance bound to a computer is acted on as that computer's (its audit, its recovery), and request.reconnect needs one.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "extension": {
+          "type": "string",
+          "minLength": 1
+        },
+        "provider": {
+          "$ref": "#/$defs/CloudProviderID"
+        },
+        "account": {
+          "$ref": "#/$defs/CloudAccountID"
+        },
+        "instance": {
+          "$ref": "#/$defs/CloudInstanceID"
+        },
+        "request": {
+          "$ref": "#/$defs/CloudActionRequest"
+        }
+      },
+      "required": [
+        "extension",
+        "provider",
+        "account",
+        "instance",
+        "request"
       ]
     },
     "CloudActionOutcome": {
@@ -951,7 +1169,7 @@
       ]
     },
     "CloudError": {
-      "description": "A cloud route's error: error in the reader's language and a code: bad_request, read_only, not_found (no such computer, provider or instance), not_bound, already_bound (machine_id: the computer that holds the instance), confirmation_required and acknowledgement_required (safety says which gate), unsupported, invalid_state, not_signed_in, rate_limited, capacity, refused, plugin_failed (detail: the provider's own words, one line), provider_off, deadline, no_database.",
+      "description": "A cloud route's error: error in the reader's language and a code: bad_request, read_only, not_found (no such computer, provider or instance), not_bound, already_bound (machine_id: the computer that holds the instance), confirmation_required and acknowledgement_required (safety says which gate), unsupported, invalid_state, not_signed_in, rate_limited, capacity, refused, plugin_failed (detail: the provider's own words, one line), provider_off, not_installed (no installed extension offers the provider the computer was linked through), deadline, no_database.",
       "type": "object",
       "additionalProperties": false,
       "properties": {

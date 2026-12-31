@@ -7345,10 +7345,48 @@ export interface CloudProvider {
 }
 
 /**
- * GET /api/v1/extensions/-/cloud: the enabled providers. No program is asked.
+ * Whether a provider can be asked now: ready; off (its extension or the contribution is switched off); not_running
+ * (its program does not take calls); not_installed (no installed extension offers it: only a computer's binding still
+ * names it).
+ */
+export type CloudProviderStatus = "ready" | "off" | "not_running" | "not_installed";
+export const CLOUD_PROVIDER_STATUSES: readonly CloudProviderStatus[] = ["ready", "off", "not_running", "not_installed"];
+
+/** A CloudProviderStatus this app does not know, kept as it came. */
+export interface UnknownCloudProviderStatus {
+  unknown: string;
+}
+
+/** A raw CloudProviderStatus: one this app knows, or UnknownCloudProviderStatus with the raw value. */
+export function parseCloudProviderStatus(raw: string): CloudProviderStatus | UnknownCloudProviderStatus {
+  const known = CLOUD_PROVIDER_STATUSES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownCloudProviderStatus = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * One provider the manager knows, asked or not: every installed cloud_hosts contribution, and every one only a
+ * binding still names. computers: how many computers are bound through it.
+ */
+export interface CloudProviderState {
+  extension: string;
+  id: CloudProviderID;
+  name: string;
+  vendor: string;
+  status: CloudProviderStatus;
+  computers?: number;
+}
+
+/**
+ * GET /api/v1/extensions/-/cloud: the enabled providers, and known: every provider the manager knows with whether it
+ * can be asked now. No program is asked.
  */
 export interface CloudProviders {
   providers: CloudProvider[];
+  known?: CloudProviderState[];
 }
 
 /**
@@ -7380,6 +7418,7 @@ export interface CloudHost {
 
 /**
  * A provider whose instances could not be listed: code is a CloudError code, error says why in the reader's language.
+ * not_installed: no installed extension offers the provider; the computer has to be linked again.
  */
 export interface CloudProviderProblem {
   extension: string;
@@ -7474,9 +7513,100 @@ export interface CloudRecovery {
 }
 
 /**
+ * What keeping a computer online is doing: watching (it is connected, or nothing is due); acting (a start, a restart
+ * or a reconnect is under way); waiting (the next try is at next_at); unknown (the provider cannot say how the server
+ * is: nothing is done to it); paused (more than a third of this provider's kept computers are down at once, so it
+ * looks like the provider's own trouble); stopped (Persona gave up or was told to: reason, and a person decides).
+ */
+export type CloudKeepPhase = "watching" | "acting" | "waiting" | "unknown" | "paused" | "stopped";
+export const CLOUD_KEEP_PHASES: readonly CloudKeepPhase[] = ["watching", "acting", "waiting", "unknown", "paused", "stopped"];
+
+/** A CloudKeepPhase this app does not know, kept as it came. */
+export interface UnknownCloudKeepPhase {
+  unknown: string;
+}
+
+/** A raw CloudKeepPhase: one this app knows, or UnknownCloudKeepPhase with the raw value. */
+export function parseCloudKeepPhase(raw: string): CloudKeepPhase | UnknownCloudKeepPhase {
+  const known = CLOUD_KEEP_PHASES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownCloudKeepPhase = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Why keeping a computer online stopped: shut_down (someone shut the server down in Persona), turned_off (it went off
+ * again soon after Persona started it, so someone or something wants it off), flapping (three runs in a row ended
+ * within 10 minutes), limit (the day's tries are used up), unreachable (the server runs but the computer stays
+ * offline after a restart), stuck (it stayed on its way for 15 minutes), refused (the provider refused the start or
+ * the restart), gone (the server was deleted), not_installed (the provider's extension is not installed).
+ */
+export type CloudKeepReason = "shut_down" | "turned_off" | "flapping" | "limit" | "unreachable" | "stuck" | "refused" | "gone" | "not_installed";
+export const CLOUD_KEEP_REASONS: readonly CloudKeepReason[] = ["shut_down", "turned_off", "flapping", "limit", "unreachable", "stuck", "refused", "gone", "not_installed"];
+
+/** A CloudKeepReason this app does not know, kept as it came. */
+export interface UnknownCloudKeepReason {
+  unknown: string;
+}
+
+/** A raw CloudKeepReason: one this app knows, or UnknownCloudKeepReason with the raw value. */
+export function parseCloudKeepReason(raw: string): CloudKeepReason | UnknownCloudKeepReason {
+  const known = CLOUD_KEEP_REASONS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownCloudKeepReason = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Keeping one computer online: whether it is on, its limits, and where the loop is. text is the phase (and reason) as
+ * one line in the reader's language. tries_hour and tries_day count the starts and restarts Persona made in the last
+ * hour and day.
+ */
+export interface CloudKeep {
+  machine_id: CloudMachineID;
+  on: boolean;
+  per_hour: number;
+  per_day: number;
+  phase: CloudKeepPhase;
+  reason?: CloudKeepReason;
+  text?: CloudMessage;
+  tries_hour: number;
+  tries_day: number;
+  since?: string;
+  next_at?: string;
+  last_action?: CloudActionKind;
+  last_at?: string;
+}
+
+/**
+ * GET /api/v1/extensions/-/cloud/keep: every computer Persona was asked to keep online, on or stopped. No program is
+ * asked.
+ */
+export interface CloudKeeps {
+  keeps: CloudKeep[];
+}
+
+/**
+ * PUT /api/v1/machines/{mid}/cloud/keep: keep the bound computer online, or stop doing so. on true needs confirm: a
+ * person agreed that Persona may start and restart this server by itself within the limits, which the vendor may
+ * charge for; it also begins again after a stop. per_hour and per_day default to 3 and 8.
+ */
+export interface CloudKeepRequest {
+  on: boolean;
+  confirm?: boolean;
+  per_hour?: number;
+  per_day?: number;
+}
+
+/**
  * GET /api/v1/machines/{mid}/cloud: the computer's binding and, when the provider answered, its host now. bound
  * false: no binding, nothing else. problem: the provider could not be asked or failed (the binding still stands),
- * with a CloudError code. recovery: a start-and-reconnect in progress or just ended.
+ * with a CloudError code. recovery: a start-and-reconnect in progress or just ended. keep: keeping the computer
+ * online, when that was ever switched on for this binding.
  */
 export interface CloudMachine {
   bound: boolean;
@@ -7484,6 +7614,7 @@ export interface CloudMachine {
   host?: CloudHost;
   problem?: CloudProviderProblem;
   recovery?: CloudRecovery;
+  keep?: CloudKeep;
 }
 
 /**
@@ -7500,6 +7631,19 @@ export interface CloudActionRequest {
   acknowledge?: string;
   name?: string;
   reconnect?: boolean;
+}
+
+/**
+ * POST /api/v1/extensions/-/cloud/actions: an app's request on an instance by its name, bound to a computer or not.
+ * request passes the same gates as the computer's route; an instance bound to a computer is acted on as that
+ * computer's (its audit, its recovery), and request.reconnect needs one.
+ */
+export interface CloudServerActionRequest {
+  extension: string;
+  provider: CloudProviderID;
+  account: CloudAccountID;
+  instance: CloudInstanceID;
+  request: CloudActionRequest;
 }
 
 /**
@@ -7554,7 +7698,8 @@ export interface CloudAudit {
  * computer, provider or instance), not_bound, already_bound (machine_id: the computer that holds the instance),
  * confirmation_required and acknowledgement_required (safety says which gate), unsupported, invalid_state,
  * not_signed_in, rate_limited, capacity, refused, plugin_failed (detail: the provider's own words, one line),
- * provider_off, deadline, no_database.
+ * provider_off, not_installed (no installed extension offers the provider the computer was linked through), deadline,
+ * no_database.
  */
 export interface CloudError {
   error: CloudMessage;

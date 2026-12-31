@@ -7,10 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
-	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -21,139 +18,9 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/extension"
-	pserve "github.com/nwverse/persona/server/internal/extension/serve"
+	"github.com/nwverse/persona/server/internal/extmgr/cloudkeep/cloudhosttest"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// serveCloudExtensionForTest is example-hosts' program: two cloud_hosts providers, "main" and "broken" (whose list
-// always fails with not_signed_in), writing each call's method and params as a line of JSON to CLOUD_OUT. Its
-// instances live in its memory: a start turns one starting, and the next read finds it running at a new address.
-func serveCloudExtensionForTest() {
-	out := os.Getenv("CLOUD_OUT")
-	var mu sync.Mutex
-	note := func(method string, params json.RawMessage) {
-		if f, err := os.OpenFile(out, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
-			b, _ := json.Marshal(map[string]any{"method": method, "params": params})
-			_, _ = f.Write(append(b, '\n'))
-			_ = f.Close()
-		}
-	}
-	insts := map[wire.CloudInstanceID]*wire.CloudInstance{
-		"i-spot": {Account: "acct", ID: "i-spot", DisplayName: "Spot\nbox", State: wire.CloudInstanceStatePreempted,
-			PublicIps:  []string{"203.0.113.10", "not-an-ip", "fe80::1%eth0", "203.0.113.10"},
-			ConsoleURL: "https://user:secret@console.example.com/i-spot", Lifecycle: &wire.CloudLifecycle{Spot: true},
-			Actions:       []wire.CloudActionKind{"start", "custom", "snapshot_list", "sync_ip", "console"},
-			CustomActions: []wire.CloudCustomActionID{"renew", "probe", "undeclared"}},
-		"i-run": {Account: "acct", ID: "i-run", State: wire.CloudInstanceStateRunning, PublicIps: []string{"198.51.100.7"},
-			ConsoleURL: "https://console.example.com/i-run",
-			Actions:    []wire.CloudActionKind{"stop", "reboot", "force_stop", "snapshot_create", "sync_ip", "console"}},
-		"i-stuck": {Account: "acct", ID: "i-stuck", State: wire.CloudInstanceStateStopped, PublicIps: []string{"192.0.2.5"},
-			Actions: []wire.CloudActionKind{"start"}},
-	}
-	ids := []wire.CloudInstanceID{"i-spot", "i-run", "i-stuck"}
-	_ = pserve.Serve(context.Background(), os.Stdin, os.Stdout, pserve.Program{ID: "example-hosts", Version: "1.0.0",
-		Namespaces: map[string]pserve.Handler{
-			"cloud": func(ctx context.Context, method string, params json.RawMessage) (any, error) {
-				mu.Lock()
-				defer mu.Unlock()
-				note(method, params)
-				var p struct {
-					Contribution string                   `json:"contribution"`
-					Instance     wire.CloudInstanceRef    `json:"instance"`
-					Action       wire.CloudActionKind     `json:"action"`
-					Custom       wire.CloudCustomActionID `json:"custom"`
-					Name         string                   `json:"name"`
-				}
-				_ = json.Unmarshal(params, &p)
-				if p.Contribution == "broken" {
-					return nil, &rpc.Error{Code: string(wire.CloudErrorCodeNotSignedIn), Message: "The API key was refused."}
-				}
-				switch p.Instance.ID {
-				case "i-garbled":
-					return map[string]any{"account": "acct", "id": "i-garbled", "state": "exploded"}, nil
-				case "i-wrongid":
-					return wire.CloudInstance{Account: "acct", ID: "i-other", State: wire.CloudInstanceStateRunning}, nil
-				}
-				inst := insts[p.Instance.ID]
-				switch method {
-				case "instances":
-					var list wire.CloudInstanceList
-					for _, id := range ids {
-						list.Instances = append(list.Instances, *insts[id])
-					}
-					return list, nil
-				case "instance":
-					if inst == nil {
-						return nil, &rpc.Error{Code: string(wire.CloudErrorCodeNotFound), Message: "No such instance."}
-					}
-					now := *inst
-					if inst.State == wire.CloudInstanceStateStarting {
-						inst.State = wire.CloudInstanceStateRunning
-						if inst.ID == "i-spot" {
-							inst.PublicIps = []string{"203.0.113.20"}
-						}
-					}
-					return now, nil
-				case "snapshots":
-					return wire.CloudSnapshotList{Snapshots: []wire.CloudSnapshot{{ID: "snap-0", Name: "Before\tupgrade", State: wire.CloudSnapshotStateReady}}}, nil
-				case "action":
-					switch p.Action {
-					case "start":
-						inst.State = wire.CloudInstanceStateStarting
-						return wire.CloudActionResult{Status: wire.CloudActionStatusAccepted}, nil
-					case "stop":
-						return wire.CloudActionResult{Status: wire.CloudActionStatusAccepted}, nil
-					case "force_stop":
-						return wire.CloudActionResult{Status: wire.CloudActionStatusDone}, nil
-					case "sync_ip":
-						return wire.CloudActionResult{Status: wire.CloudActionStatusDone, Instance: inst}, nil
-					case "console":
-						if inst.ID == "i-spot" {
-							return wire.CloudActionResult{Status: wire.CloudActionStatusDone, URL: "http://console.example.com/plain"}, nil
-						}
-						return wire.CloudActionResult{Status: wire.CloudActionStatusDone, URL: "https://console.example.com/signed?t=1"}, nil
-					case "custom":
-						if p.Custom == "probe" && inst.ID == "i-spot" {
-							inst.PublicIps = nil // the vendor took the address back while the instance is preempted
-						}
-						return wire.CloudActionResult{Status: wire.CloudActionStatusDone, Message: "Renewed\nuntil next year (" + string(p.Custom) + ")"}, nil
-					case "snapshot_create":
-						switch p.Name {
-						case "refuse":
-							return wire.CloudActionResult{Status: wire.CloudActionStatusRefused, Message: "Quota of snapshots reached."}, nil
-						case string(wire.CloudErrorCodeCapacity), string(wire.CloudErrorCodeNotSignedIn), string(wire.CloudErrorCodeInvalidState),
-							string(wire.CloudErrorCodeRateLimited):
-							return nil, &rpc.Error{Code: p.Name, Message: "The vendor said " + p.Name}
-						case "explode":
-							return nil, &rpc.Error{Code: string(wire.CloudErrorCodeFailed), Message: "Internal\nerror"}
-						}
-						return wire.CloudActionResult{Status: wire.CloudActionStatusDone,
-							Snapshot: &wire.CloudSnapshot{ID: "snap-1", Name: p.Name, State: wire.CloudSnapshotStateCreating}}, nil
-					}
-				}
-				return nil, pserve.UnknownMethod(method)
-			}}})
-}
-
-// cloudPackage is example-hosts' package, its calls written to out.
-func cloudPackage(t *testing.T, out string) string {
-	dir := t.TempDir()
-	self, _ := os.Executable()
-	_ = os.MkdirAll(filepath.Join(dir, "bin"), 0o755)
-	_ = os.WriteFile(filepath.Join(dir, "bin", "hosts"), []byte("#!/bin/sh\nPERSONA_TEST_PLUGIN=cloud exec "+self+" \"$@\"\n"), 0o755)
-	manifest := fmt.Sprintf(`{"manifest_version": 1, "id": "example-hosts", "name": "Example Hosts", "version": "1.0.0",
-		"activation_events": ["on_startup"], "engines": {"plugin_protocol": 1},
-		"runtime": {"command": {%q: "bin/hosts"}, "env": {"CLOUD_OUT": %q}},
-		"contributes": {"cloud_hosts": [
-			{"id": "main", "name": "Example Hosts", "vendor": "examplehosts", "custom_actions": [
-				{"id": "renew", "title": "Renew", "safety": "confirm", "confirm": "Renew this server for another term?"},
-				{"id": "probe", "title": "Keep-alive check", "safety": "read"}]},
-			{"id": "broken", "name": "Broken Hosts", "vendor": "brokenhosts"}]}}`,
-		runtime.GOOS+"-"+runtime.GOARCH, out)
-	_ = os.WriteFile(filepath.Join(dir, extension.ManifestFile), []byte(manifest), 0o644)
-	return dir
-}
 
 // cloudDevices are the computers as the devices list them; Reconnect brings one online when it may come back.
 type cloudDevices struct {
@@ -240,42 +107,17 @@ func cloudActionCalls(t *testing.T, out string) int {
 	return n
 }
 
-// cloudFollowing counts the recoveries' goroutines running now (cloudFollow, named through a method expression so a
-// rename fails to compile instead of counting nothing).
-func cloudFollowing() int {
-	name := runtime.FuncForPC(reflect.ValueOf((*Manager).cloudFollow).Pointer()).Name()
-	buf := make([]byte, 1<<20)
-	for {
-		n := runtime.Stack(buf, true)
-		if n < len(buf) {
-			buf = buf[:n]
-			break
-		}
-		buf = make([]byte, 2*len(buf))
-	}
-	count := 0
-	for _, g := range strings.Split(string(buf), "\n\n") {
-		if strings.Contains(g, name+"(") {
-			count++
-		}
-	}
-	return count
-}
-
-func fastCloudRecovery(t *testing.T) {
-	old := []time.Duration{cloudStartWait, cloudReconnectWait, cloudStartPoll, cloudOnlinePoll, cloudReconnectEvery}
-	cloudStartWait, cloudReconnectWait, cloudStartPoll, cloudOnlinePoll, cloudReconnectEvery =
-		3*time.Second, 300*time.Millisecond, 10*time.Millisecond, 10*time.Millisecond, 50*time.Millisecond
-	t.Cleanup(func() {
-		cloudStartWait, cloudReconnectWait, cloudStartPoll, cloudOnlinePoll, cloudReconnectEvery = old[0], old[1], old[2], old[3], old[4]
-	})
+// fastCloudRecovery has h's recoveries run in milliseconds, for up to reconnect once the server runs.
+func fastCloudRecovery(h *Manager, reconnect time.Duration) {
+	recoveries, _ := h.cloudBack()
+	recoveries.Within(3*time.Second, reconnect, 10*time.Millisecond)
 }
 
 // The cloud routes end to end against a provider program: listing, binding, the gates, the actions with every
 // re-check, snapshots, the audit, start-and-reconnect, and a provider switched off.
 func TestCloudRoutes(t *testing.T) {
-	fastCloudRecovery(t)
 	h := newTestManager(t)
+	fastCloudRecovery(h, 300*time.Millisecond)
 	store := cloudStore{newExtensionStore()}
 	h.store = store
 	devs := &cloudDevices{online: map[string]bool{"mac-spot": false, "mac-run": true, "mac-other": true, "mac-stuck": false},
@@ -285,7 +127,7 @@ func TestCloudRoutes(t *testing.T) {
 	mux := h.routes()
 	master := h.cfg.Token
 	out := filepath.Join(t.TempDir(), "calls.jsonl")
-	c, pv := call(t, mux, "POST", "/api/v1/plugins/-/preview", master, `{"source": "dir:`+cloudPackage(t, out)+`"}`)
+	c, pv := call(t, mux, "POST", "/api/v1/plugins/-/preview", master, `{"source": "dir:`+cloudhosttest.Package(t, out)+`"}`)
 	if c != 200 {
 		t.Fatalf("preview %d %v", c, pv)
 	}
@@ -561,7 +403,7 @@ func TestCloudRoutes(t *testing.T) {
 	}
 
 	// A recovery whose binding goes stops: it reconnects nothing more.
-	cloudReconnectWait = 5 * time.Second
+	fastCloudRecovery(h, 5*time.Second)
 	asked := len(devs.reconnected())
 	// Started by a client that went away at once: the recovery begins all the same.
 	if res, f := h.cloudAct(gone, i18n.En, "test", h.machineByID("mac-stuck"),
@@ -577,9 +419,9 @@ func TestCloudRoutes(t *testing.T) {
 	// Its goroutine ends well before the reconnect wait (5 s, a Reconnect every 50 ms) would end it: had the unbind not
 	// stopped it, it would have asked again many times by then.
 	asked = len(devs.reconnected())
-	waitLong(t, "the forgotten recovery's goroutine ending", func() bool { return cloudFollowing() == 0 })
-	if got := len(devs.reconnected()); got > asked+1 || h.cloudRecoveryOf("mac-stuck") != nil {
-		t.Fatalf("a forgotten recovery reconnected %d more times (%v)", got-asked, h.cloudRecoveryOf("mac-stuck"))
+	waitLong(t, "the forgotten recovery's goroutine ending", func() bool { return h.cloud.recoveries.Live() == 0 })
+	if got := len(devs.reconnected()); got > asked+1 || h.cloud.recoveries.Of("mac-stuck") != nil {
+		t.Fatalf("a forgotten recovery reconnected %d more times (%v)", got-asked, h.cloud.recoveries.Of("mac-stuck"))
 	}
 	_, audit = call(t, mux, "GET", "/api/v1/machines/mac-stuck/cloud/audit?limit=1", master, "")
 	if rows, _ := audit["audit"].([]any); len(rows) != 1 || rows[0].(map[string]any)["event"] != "cloud_unbind" {
@@ -596,6 +438,8 @@ func TestCloudRoutes(t *testing.T) {
 		for _, r := range []*http.Request{httptest.NewRequest("GET", "/api/v1/extensions/-/cloud", nil),
 			httptest.NewRequest("GET", "/api/v1/extensions/-/cloud/bindings", nil),
 			httptest.NewRequest("GET", "/api/v1/machines/mac-run/cloud", nil),
+			httptest.NewRequest("POST", "/api/v1/extensions/-/cloud/actions", strings.NewReader("{}")),
+			httptest.NewRequest("PUT", "/api/v1/machines/mac-run/cloud/keep", strings.NewReader("{}")),
 			httptest.NewRequest("POST", "/api/v1/machines/mac-run/cloud/actions", strings.NewReader(`{"action": "stop", "confirm": true}`))} {
 			rec := httptest.NewRecorder()
 			h.apiMux.ServeHTTP(rec, r.WithContext(withPrincipal(r.Context(), p)))
@@ -694,19 +538,122 @@ func TestCloudBindingRenamedExtension(t *testing.T) {
 	}
 }
 
-// A refused answer is logged by its definition and path, never by the value the validator found there.
-func TestCloudSchemaRuleSaysNoValue(t *testing.T) {
-	raw := []byte(`{"account": "acct", "id": "i-1", "state": "rebooting 203.0.113.7", "secret 198.51.100.1": 1}`)
-	err := wire.ValidateJSON("CloudInstance", raw)
-	if err == nil {
-		t.Fatal("the answer passed")
+// cloudFixture is a manager with example-hosts installed, mac-spot and mac-run linked and answering.
+func cloudFixture(t *testing.T) (h *Manager, mux http.Handler, devs *cloudDevices, out string) {
+	t.Helper()
+	h = newTestManager(t)
+	fastCloudRecovery(h, 300*time.Millisecond)
+	h.store = cloudStore{newExtensionStore()}
+	devs = &cloudDevices{online: map[string]bool{"mac-spot": false, "mac-run": true, "mac-stuck": false}, comesBack: map[string]bool{"mac-spot": true}}
+	h.opts.Devices = devs
+	startTestExtensions(t, h)
+	h.extensions.reg.MayRemove = nil // it asks a table the test store does not have
+	mux, out = h.routes(), filepath.Join(t.TempDir(), "calls.jsonl")
+	installForTest(t, h, cloudhosttest.Package(t, out))
+	for mid, instance := range map[string]string{"mac-spot": "i-spot", "mac-run": "i-run"} {
+		waitLong(t, "linking "+mid, func() bool {
+			c, _ := call(t, mux, "PUT", "/api/v1/machines/"+mid+"/cloud", h.cfg.Token,
+				fmt.Sprintf(`{"extension": "example-hosts", "provider": "main", "account": "acct", "instance": %q}`, instance))
+			return c == 200
+		})
 	}
-	rule := cloudSchemaRule("CloudInstance", err)
-	if !strings.HasPrefix(rule, "does not match CloudInstance") || strings.Contains(rule, "203.0.113") || strings.Contains(rule, "198.51.100") ||
-		strings.Contains(rule, "rebooting") || strings.Contains(rule, "secret") {
-		t.Fatalf("rule %q (from %v)", rule, err)
+	return h, mux, devs, out
+}
+
+// cloudWants sends each {method, path, body, want} in turn and holds the answer to its status and code.
+func cloudWants(t *testing.T, mux http.Handler, token string, wants [][4]string) {
+	t.Helper()
+	for _, r := range wants {
+		if c, body := call(t, mux, r[0], r[1], token, r[2]); fmt.Sprint(c, " ", body["code"]) != r[3] {
+			t.Errorf("%s %s %s: %d %v, want %s", r[0], r[1], r[2], c, body, r[3])
+		}
 	}
-	if rule := cloudSchemaRule("CloudInstance", errors.New("203.0.113.7")); rule != "does not match CloudInstance" {
-		t.Fatalf("another error's rule %q", rule)
+}
+
+// Keeping a computer online through the manager: a person's yes, the start with its recovery and audit, and a server
+// shut down here staying down. The rules and the loop are cloudkeep's tests.
+func TestCloudKeepOnline(t *testing.T) {
+	h, mux, _, out := cloudFixture(t)
+	token := h.cfg.Token
+	keep := func(mid string) string { return "/api/v1/machines/" + mid + "/cloud/keep" }
+	cloudWants(t, mux, token, [][4]string{
+		{"PUT", keep("mac-spot"), `{"on": true}`, "400 confirmation_required"},
+		{"PUT", keep("mac-stuck"), `{"on": true, "confirm": true}`, "404 not_bound"},
+		{"PUT", keep("mac-spot"), `{"on": true, "confirm": true, "per_day": 99}`, "400 bad_request"},
+		{"PUT", keep("mac-spot"), `{"on": true, "confirm": true}`, "200 <nil>"},
+		{"PUT", keep("mac-run"), `{"on": true, "confirm": true, "per_hour": 1}`, "200 <nil>"},
+		{"POST", "/api/v1/machines/mac-run/cloud/actions", `{"action": "stop", "confirm": true}`, "202 <nil>"},
+	})
+	_, keeper := h.cloudBack()
+	n := cloudActionCalls(t, out)
+	keeper.Round(t.Context(), h.store, time.Now().UTC())
+	waitLong(t, "mac-spot coming online", func() bool { return (cloudKeepHost{h}).Online("mac-spot") })
+	keeper.Round(t.Context(), h.store, time.Now().UTC())
+	_, list := call(t, mux, "GET", "/api/v1/extensions/-/cloud/keep", token, "")
+	if s := fmt.Sprint(list["keeps"]); cloudActionCalls(t, out) != n+1 || !strings.Contains(s, "last_action:start") || !strings.Contains(s, "reason:shut_down") {
+		t.Fatalf("%d actions, keeps %s", cloudActionCalls(t, out)-n, s)
+	}
+	_, audit := call(t, mux, "GET", "/api/v1/machines/mac-spot/cloud/audit", token, "")
+	if s := fmt.Sprint(audit["audit"]); !strings.Contains(s, "action:start actor:keep_online") || !strings.Contains(s, "action:keep_on") {
+		t.Fatalf("audit %s", s)
+	}
+}
+
+// A computer linked through an extension uninstalled since: said plainly, nothing is asked of the server by anyone,
+// and it can still be unlinked.
+func TestCloudProviderUninstalled(t *testing.T) {
+	h, mux, _, out := cloudFixture(t)
+	token := h.cfg.Token
+	cloudWants(t, mux, token, [][4]string{{"PUT", "/api/v1/machines/mac-spot/cloud/keep", `{"on": true, "confirm": true}`, "200 <nil>"}})
+	cloudWants(t, mux, token, [][4]string{{"DELETE", "/api/v1/extensions/example-hosts/-/", "", "200 <nil>"}})
+	n := len(offloadCalls(t, out))
+	c, view := call(t, mux, "GET", "/api/v1/machines/mac-spot/cloud", token, "")
+	if pr := fmt.Sprint(view["problem"]); c != 200 || view["bound"] != true || view["host"] != nil || !strings.Contains(pr, "code:not_installed") ||
+		!strings.Contains(pr, "provider_name:Example Hosts") {
+		t.Fatalf("the computer %d %v", c, view)
+	}
+	cloudWants(t, mux, token, [][4]string{
+		{"POST", "/api/v1/machines/mac-spot/cloud/actions", `{"action": "start", "confirm": true, "reconnect": true}`, "404 not_installed"},
+		{"GET", "/api/v1/machines/mac-spot/cloud/snapshots", "", "404 not_installed"},
+		{"PUT", "/api/v1/machines/mac-spot/cloud/keep", `{"on": true, "confirm": true}`, "404 not_installed"},
+		{"POST", "/api/v1/extensions/-/cloud/actions", cloudServerAction("i-spot", `{"action": "start", "confirm": true}`), "404 not_installed"},
+	})
+	_, keeper := h.cloudBack()
+	keeper.Round(t.Context(), h.store, time.Now().UTC())
+	_, list := call(t, mux, "GET", "/api/v1/extensions/-/cloud/keep", token, "")
+	_, known := call(t, mux, "GET", "/api/v1/extensions/-/cloud", token, "")
+	if len(offloadCalls(t, out)) != n || !strings.Contains(fmt.Sprint(list), "reason:not_installed") || fmt.Sprint(known["providers"]) != "[]" ||
+		fmt.Sprint(known["known"]) != "[map[computers:2 extension:example-hosts id:main name:Example Hosts status:not_installed vendor:examplehosts]]" {
+		t.Fatalf("asked %d times, keeps %v, providers %v", len(offloadCalls(t, out))-n, list, known)
+	}
+	cloudWants(t, mux, token, [][4]string{{"DELETE", "/api/v1/machines/mac-spot/cloud", "", "200 <nil>"}})
+}
+
+func cloudServerAction(instance, request string) string {
+	return fmt.Sprintf(`{"extension": "example-hosts", "provider": "main", "account": "acct", "instance": %q, "request": %s}`, instance, request)
+}
+
+// An action on a server named by itself passes the same gate; a linked computer's audit has it.
+func TestCloudServerAction(t *testing.T) {
+	h, mux, _, out := cloudFixture(t)
+	const path = "/api/v1/extensions/-/cloud/actions"
+	n := cloudActionCalls(t, out)
+	cloudWants(t, mux, h.cfg.Token, [][4]string{
+		{"POST", path, cloudServerAction("i-stuck", `{"action": "start"}`), "400 confirmation_required"},
+		{"POST", path, cloudServerAction("i-run", `{"action": "force_stop", "confirm": true}`), "400 acknowledgement_required"},
+		{"POST", path, cloudServerAction("i-stuck", `{"action": "start", "confirm": true, "reconnect": true}`), "400 bad_request"}, // no computer
+		{"POST", path, cloudServerAction("i-stuck", `{"action": "stop", "confirm": true}`), "422 unsupported"},
+		{"POST", path, cloudServerAction("i-missing", `{"action": "start", "confirm": true}`), "404 not_found"},
+	})
+	if got := cloudActionCalls(t, out); got != n {
+		t.Fatalf("%d actions before a gate passed", got-n)
+	}
+	cloudWants(t, mux, h.cfg.Token, [][4]string{
+		{"POST", path, cloudServerAction("i-stuck", `{"action": "start", "confirm": true}`), "202 <nil>"},
+		{"POST", path, cloudServerAction("i-run", `{"action": "stop", "confirm": true}`), "202 <nil>"},
+	})
+	_, audit := call(t, mux, "GET", "/api/v1/machines/mac-run/cloud/audit", h.cfg.Token, "")
+	if s := fmt.Sprint(audit["audit"]); !strings.Contains(s, "action:stop") {
+		t.Errorf("the linked computer's audit %s", s)
 	}
 }

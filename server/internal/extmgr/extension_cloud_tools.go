@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/extmgr/cloudanswer"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -36,10 +37,11 @@ func (h *Manager) cloudTools() []proto.Tool {
 
 func isCloudTool(name string) bool { return name == toolCloudHosts || name == toolCloudHostAction }
 
-// cloudToolHost is a host with the name of the computer bound to it.
+// cloudToolHost is a host with the name of the computer bound to it and how keeping that computer online goes.
 type cloudToolHost struct {
 	wire.CloudHost
-	Machine string `json:"machine,omitempty"`
+	Machine string          `json:"machine,omitempty"`
+	Keep    *wire.CloudKeep `json:"keep,omitempty"`
 }
 
 // cloudToolHosts is cloud_hosts' answer without a computer: wire.CloudHosts with each bound host's computer named.
@@ -85,7 +87,7 @@ func (h *Manager) callCloudTool(ctx context.Context, sessionID, name string, arg
 			if f != nil {
 				return cloudToolErr(f, lang)
 			}
-			return cloudToolJSON(h.cloudToolHosts(hosts))
+			return cloudToolJSON(h.cloudToolHosts(ctx, hosts, lang))
 		}
 		view, f := h.cloudMachineView(ctx, lang, m, a.Refresh)
 		if f != nil {
@@ -139,13 +141,23 @@ func (h *Manager) callCloudTool(ctx context.Context, sessionID, name string, arg
 	return cloudToolJSON(out)
 }
 
-// cloudToolHosts names the computer of each bound host.
-func (h *Manager) cloudToolHosts(in wire.CloudHosts) cloudToolHosts {
+// cloudToolHosts names the computer of each bound host and says how keeping it online goes.
+func (h *Manager) cloudToolHosts(ctx context.Context, in wire.CloudHosts, lang i18n.Lang) cloudToolHosts {
+	keeps := map[wire.CloudMachineID]wire.CloudKeep{}
+	if bindings, err := h.cloudBindings(ctx); err == nil {
+		list, _ := h.cloudKeeps(ctx, bindings, lang)
+		for _, k := range list {
+			keeps[k.MachineID] = k
+		}
+	}
 	hosts := make([]cloudToolHost, 0, len(in.Hosts))
 	for _, host := range in.Hosts {
 		th := cloudToolHost{CloudHost: host}
 		if host.MachineID != "" {
 			th.Machine = h.machineName(string(host.MachineID))
+			if k, ok := keeps[host.MachineID]; ok {
+				th.Keep = &k
+			}
 		}
 		hosts = append(hosts, th)
 	}
@@ -159,7 +171,7 @@ func (h *Manager) cloudCardSummary(lang i18n.Lang, m *Machine, b wire.CloudBindi
 	switch {
 	case in.Action == wire.CloudActionKindCustom:
 		action = string(in.ID)
-		if c, ok := cloudCustomOf(t.p, in.ID); ok {
+		if c, ok := cloudanswer.Custom(t.p.customActions, in.ID); ok {
 			action, question = c.Title, c.Confirm
 		}
 	case in.Action == wire.CloudActionKindSnapshotCreate && in.Name != "":
@@ -178,7 +190,7 @@ func (h *Manager) cloudCardSummary(lang i18n.Lang, m *Machine, b wire.CloudBindi
 		key = "card_destructive"
 	}
 	lines := []string{i18n.T(lang, cloudI18n+key, i18n.Args{"instance": instance, "machine": m.name(), "action": action})}
-	if question = cloudLine(question, cloudTextMost); question != "" {
+	if question = cloudanswer.Line(question, cloudanswer.TextMost); question != "" {
 		lines = append(lines, question)
 	}
 	if in.Reconnect {

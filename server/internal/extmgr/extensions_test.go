@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extension/sandbox"
 	"github.com/nwverse/persona/server/internal/extension/sourcevalidate"
+	"github.com/nwverse/persona/server/internal/extmgr/cloudkeep/cloudhosttest"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
@@ -167,7 +168,7 @@ func TestMain(m *testing.M) {
 		return
 	}
 	if os.Getenv("PERSONA_TEST_PLUGIN") == "cloud" { // extension_cloud_test.go
-		serveCloudExtensionForTest()
+		cloudhosttest.Serve()
 		return
 	}
 	if os.Getenv("PERSONA_TEST_PLUGIN") == "repos" {

@@ -85,6 +85,7 @@ func (h *Manager) Run(ctx context.Context) error {
 	go h.runLoop(ctx, h.inboxLoop)
 	go h.runLoop(ctx, h.noLockLoop)
 	go h.runLoop(ctx, h.extensionLeaseLoop)
+	go h.runLoop(ctx, h.cloudKeepLoop) // rented computers their owner asked to keep online (extension_cloud_keep.go)
 	h.extensions = newExtensionsWith(h.cfg.dir, h.cfg.extensionConfigs(h.logf), h.logf, h)
 	h.extensions.processCtx, h.extensions.stopProcesses = context.WithCancel(context.WithoutCancel(ctx))
 	h.extensions.stats.redact = h.redactOwnSecrets

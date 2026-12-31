@@ -17,10 +17,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/cloudanswer"
+	"github.com/nwverse/persona/server/internal/extmgr/cloudkeep"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -32,6 +33,7 @@ const (
 	auditCloudBind   = "cloud_bind"
 	auditCloudUnbind = "cloud_unbind"
 	auditCloudAction = "cloud_action"
+	auditCloudKeep   = "cloud_keep"
 
 	cloudOutcomeDone     = "done"
 	cloudOutcomeAccepted = "accepted"
@@ -209,7 +211,11 @@ func (h *Manager) cloudMachineView(ctx context.Context, lang i18n.Lang, m *Machi
 	if b == nil {
 		return wire.CloudMachine{Bound: false}, nil
 	}
-	out := wire.CloudMachine{Bound: true, Binding: b, Recovery: h.cloudRecoveryOf(mid)}
+	recoveries, _ := h.cloudBack()
+	out := wire.CloudMachine{Bound: true, Binding: b, Recovery: recoveries.Of(mid)}
+	if keeps, err := h.cloudKeeps(ctx, []wire.CloudBinding{*b}, lang); err == nil && len(keeps) == 1 {
+		out.Keep = &keeps[0]
+	}
 	t, f := h.cloudTargetOf(b.Extension, b.Provider)
 	if f == nil {
 		var inst wire.CloudInstance
@@ -222,8 +228,8 @@ func (h *Manager) cloudMachineView(ctx context.Context, lang i18n.Lang, m *Machi
 			return out, nil
 		}
 	}
-	name := cmp.Or(t.p.name, b.ProviderName, string(b.Provider))
-	pr := cloudProblem(b.Extension, b.Provider, name, f, lang)
+	name := cmp.Or(t.p.name, cloudBindingName(*b))
+	pr := cloudProblem(b.Extension, b.Provider, name, cloudGone(f, *b), lang)
 	out.Problem = &pr
 	return out, nil
 }
@@ -264,7 +270,8 @@ func (h *Manager) cloudBind(ctx context.Context, lang i18n.Lang, actor string, m
 	if err != nil {
 		return wire.CloudMachine{}, cloudStoreFailure(err)
 	}
-	h.cloudForgetRecovery(mid)
+	recoveries, _ := h.cloudBack()
+	recoveries.Forget(mid)
 	h.cloudAudit(ctx, auditCloudBind, actor, t.p.extension, mid, t.p.contribution, in.Instance, "", "", cloudOutcomeDone)
 	h.logf("cloud: %s bound to an instance of %s/%s", mid, t.p.extension, t.p.contribution)
 	host := cloudHostOf(t.p, inst, mid)
@@ -294,7 +301,8 @@ func (h *Manager) cloudUnbind(ctx context.Context, actor string, m *Machine) (wi
 	if err != nil {
 		return wire.CloudMachine{}, cloudStoreFailure(err)
 	}
-	h.cloudForgetRecovery(mid)
+	recoveries, _ := h.cloudBack()
+	recoveries.Forget(mid)
 	h.cloudAudit(ctx, auditCloudUnbind, actor, gone.Extension, mid, gone.Provider, gone.Instance, "", "", cloudOutcomeDone)
 	h.logf("cloud: %s unbound", mid)
 	return wire.CloudMachine{Bound: false}, nil
@@ -310,7 +318,16 @@ func (h *Manager) cloudBound(ctx context.Context, m *Machine) (wire.CloudBinding
 		return wire.CloudBinding{}, cloudTarget{}, cloudFail(http.StatusNotFound, codeCloudNotBound, cloudErr("not_bound", i18n.Args{"machine": m.name()}))
 	}
 	t, f := h.cloudTargetOf(b.Extension, b.Provider)
-	return *b, t, f
+	return *b, t, cloudGone(f, *b)
+}
+
+// cloudGone words f for a computer whose provider's extension is no longer installed: which provider it was, and that
+// the computer has to be linked again.
+func cloudGone(f *cloudFailure, b wire.CloudBinding) *cloudFailure {
+	if f == nil || f.code != codeCloudNotInstalled {
+		return f
+	}
+	return cloudFail(f.status, f.code, cloudErr("not_installed", i18n.Args{"name": cloudBindingName(b)}))
 }
 
 // cloudAct asks the instance m is bound to for in.Action, after the hub's gate: the safety level of a standard action
@@ -324,17 +341,8 @@ func (h *Manager) cloudBound(ctx context.Context, m *Machine) (wire.CloudBinding
 // to CloudActionRequest whichever way it came, and a name with control characters is refused, so the name a card shows
 // is the one the program gets.
 func (h *Manager) cloudAct(ctx context.Context, lang i18n.Lang, actor string, m *Machine, in wire.CloudActionRequest, expect *wire.CloudBinding) (wire.CloudActionOutcome, *cloudFailure) {
-	bad := cloudFail(http.StatusBadRequest, codeCloudBadRequest, cloudErr("bad_request"))
-	if raw, err := json.Marshal(in); err != nil || wire.ValidateJSON("CloudActionRequest", raw) != nil {
-		return wire.CloudActionOutcome{}, bad
-	}
-	if strings.IndexFunc(in.Name, unicode.IsControl) >= 0 || strings.IndexFunc(string(in.ID), unicode.IsControl) >= 0 {
-		return wire.CloudActionOutcome{}, bad
-	}
-	if !in.Action.Valid() || in.Action == wire.CloudActionKindSnapshotList ||
-		(in.Action == wire.CloudActionKindCustom) != (in.ID != "") || (in.Reconnect && in.Action != wire.CloudActionKindStart) ||
-		(in.Name != "" && in.Action != wire.CloudActionKindSnapshotCreate) {
-		return wire.CloudActionOutcome{}, bad
+	if !cloudanswer.RequestOK(in) {
+		return wire.CloudActionOutcome{}, cloudFail(http.StatusBadRequest, codeCloudBadRequest, cloudErr("bad_request"))
 	}
 	b, t, f := h.cloudBound(ctx, m)
 	if f != nil {
@@ -344,10 +352,41 @@ func (h *Manager) cloudAct(ctx context.Context, lang i18n.Lang, actor string, m 
 		expect.Account != b.Account || expect.Instance != b.Instance) {
 		return wire.CloudActionOutcome{}, cloudFail(http.StatusBadRequest, codeCloudBadRequest, cloudErr("rebound", i18n.Args{"machine": m.name()}))
 	}
+	return h.cloudActOn(ctx, lang, actor, m, b, t, in)
+}
+
+// cloudServerAct is cloudAct for a server named by itself. One a computer is linked to is acted on as that computer's,
+// so its audit, its recovery and keeping it online see the action whichever page it came from. A server no computer is
+// linked to passes the same gate and is audited without a computer.
+func (h *Manager) cloudServerAct(ctx context.Context, lang i18n.Lang, actor string, in wire.CloudServerActionRequest) (wire.CloudActionOutcome, *cloudFailure) {
+	if !cloudanswer.RequestOK(in.Request) {
+		return wire.CloudActionOutcome{}, cloudFail(http.StatusBadRequest, codeCloudBadRequest, cloudErr("bad_request"))
+	}
+	t, f := h.cloudTargetOf(in.Extension, in.Provider)
+	if f != nil {
+		return wire.CloudActionOutcome{}, f
+	}
+	bindings, err := h.cloudBindings(ctx)
+	if err != nil {
+		return wire.CloudActionOutcome{}, cloudStoreFailure(err)
+	}
+	if b := h.cloudBindingFor(bindings, t.p, in.Account, in.Instance); b != nil {
+		if m := h.localMachine(string(b.MachineID)); m != nil {
+			return h.cloudAct(ctx, lang, actor, m, in.Request, b)
+		}
+	}
+	if in.Request.Reconnect {
+		return wire.CloudActionOutcome{}, cloudFail(http.StatusBadRequest, codeCloudBadRequest, cloudErr("bad_request"))
+	}
+	return h.cloudActOn(ctx, lang, actor, nil, wire.CloudBinding{Extension: t.p.extension, Provider: t.p.contribution, Account: in.Account, Instance: in.Instance}, t, in.Request)
+}
+
+// cloudActOn is the action itself, on the server b names at t. m is the computer linked to it, nil when there is none.
+func (h *Manager) cloudActOn(ctx context.Context, lang i18n.Lang, actor string, m *Machine, b wire.CloudBinding, t cloudTarget, in wire.CloudActionRequest) (wire.CloudActionOutcome, *cloudFailure) {
 	safety, ok := extension.CloudActionSafety(in.Action)
 	var custom wire.CloudCustomAction
 	if in.Action == wire.CloudActionKindCustom {
-		if custom, ok = cloudCustomOf(t.p, in.ID); ok {
+		if custom, ok = cloudanswer.Custom(t.p.customActions, in.ID); ok {
 			safety = custom.Safety
 		}
 	}
@@ -367,7 +406,7 @@ func (h *Manager) cloudAct(ctx context.Context, lang i18n.Lang, actor string, m 
 	if gate != nil {
 		gate.safety = safety
 	}
-	mid, kind := wire.CloudMachineID(m.cfg.ID), string(in.Action)
+	mid, kind := b.MachineID, string(in.Action)
 	if in.Action == wire.CloudActionKindCustom {
 		kind = string(wire.CloudActionKindCustom) + ":" + string(in.ID)
 	}
@@ -384,7 +423,7 @@ func (h *Manager) cloudAct(ctx context.Context, lang i18n.Lang, actor string, m 
 			return
 		}
 		h.cloudAudit(wctx, auditCloudAction, actor, t.p.extension, mid, t.p.contribution, b.Instance, kind, safety, outcome)
-		h.extensions.logf("plugin %s: cloud %s on %s: %s", t.p.extension, kind, mid, outcome)
+		h.extensions.logf("plugin %s: cloud %s on %s: %s", t.p.extension, kind, cmp.Or(string(mid), "an unlinked server"), outcome)
 	}
 	failed := func(f *cloudFailure) (wire.CloudActionOutcome, *cloudFailure) {
 		if gate != nil {
@@ -423,22 +462,22 @@ func (h *Manager) cloudAct(ctx context.Context, lang i18n.Lang, actor string, m 
 	}
 	if res.Status == wire.CloudActionStatusRefused {
 		f := cloudFail(http.StatusUnprocessableEntity, codeCloudRefused, cloudErr("refused", i18n.Args{"name": t.p.name}))
-		f.detail = cloudLine(res.Message, cloudProviderWordsMost)
+		f.detail = cloudanswer.Line(res.Message, cloudProviderWordsMost)
 		return failed(f)
 	}
-	out := wire.CloudActionOutcome{Status: res.Status, Message: cloudLine(res.Message, cloudTextMost)}
+	out := wire.CloudActionOutcome{Status: res.Status, Message: cloudanswer.Line(res.Message, cloudanswer.TextMost)}
 	if res.Instance != nil && res.Instance.Account == ref.Account && res.Instance.ID == ref.ID {
-		after := cloudCheckInstance(t.p, *res.Instance)
+		after := cloudanswer.Instance(t.p.customActions, *res.Instance)
 		host := cloudHostOf(t.p, after, mid)
 		out.Host = &host
 		h.cloudNoteSeen(wctx, []cloudSeenNote{{machineID: mid, p: t.p, inst: after}})
 	}
-	if cloudLink(res.URL) {
+	if cloudanswer.Link(res.URL) {
 		out.URL, out.ExpiresAt = res.URL, res.ExpiresAt
 	}
 	if res.Snapshot != nil {
 		s := *res.Snapshot
-		s.Name = cloudLine(s.Name, cloudSnapshotNameMost)
+		s.Name = cloudanswer.Line(s.Name, cloudSnapshotNameMost)
 		out.Snapshot = &s
 	}
 	switch {
@@ -447,8 +486,17 @@ func (h *Manager) cloudAct(ctx context.Context, lang i18n.Lang, actor string, m 
 	case in.Action == wire.CloudActionKindConsole && out.URL == "":
 		return failed(h.badCloudAnswer(t, "cloud.action", "console without an https link"))
 	}
+	if m != nil && actor != cloudkeep.Actor && (in.Action == wire.CloudActionKindStop || in.Action == wire.CloudActionKindForceStop) {
+		_, keeper := h.cloudBack()
+		keeper.ShutDown(wctx, h.store, b)
+	}
 	if in.Reconnect {
-		rec := h.cloudRecover(lang, m, b, t)
+		life := h.ctx // the recovery outlives the request, not the manager
+		if life == nil {
+			life = context.Background()
+		}
+		recoveries, _ := h.cloudBack()
+		rec := recoveries.Begin(life, lang, b)
 		out.Recovery = &rec
 	}
 	if res.Status == wire.CloudActionStatusAccepted {
@@ -484,7 +532,7 @@ func (h *Manager) cloudSnapshots(ctx context.Context, lang i18n.Lang, m *Machine
 	}
 	out := wire.CloudSnapshots{Snapshots: []wire.CloudSnapshot{}}
 	for _, s := range list.Snapshots {
-		s.Name = cloudLine(s.Name, cloudSnapshotNameMost)
+		s.Name = cloudanswer.Line(s.Name, cloudSnapshotNameMost)
 		out.Snapshots = append(out.Snapshots, s)
 	}
 	return out, nil
@@ -591,6 +639,27 @@ func (h *Manager) postCloudAction(w http.ResponseWriter, r *http.Request, m *Mac
 		h.writeCloudErr(w, r, f)
 		return
 	}
+	writeCloudOutcome(w, out)
+}
+
+// postCloudServerAction: POST /api/v1/extensions/-/cloud/actions wire.CloudServerActionRequest → 200
+// wire.CloudActionOutcome (done) or 202 (accepted).
+func (h *Manager) postCloudServerAction(w http.ResponseWriter, r *http.Request) {
+	var in wire.CloudServerActionRequest
+	if !cloudBody(w, r, "CloudServerActionRequest", &in) {
+		h.writeCloudErr(w, r, cloudFail(http.StatusBadRequest, codeCloudBadRequest, cloudErr("bad_request")))
+		return
+	}
+	out, f := h.cloudServerAct(r.Context(), h.offloadLang(r), actorOf(r.Context()), in)
+	if f != nil {
+		h.writeCloudErr(w, r, f)
+		return
+	}
+	writeCloudOutcome(w, out)
+}
+
+// writeCloudOutcome answers an action: 202 when the provider only accepted it.
+func writeCloudOutcome(w http.ResponseWriter, out wire.CloudActionOutcome) {
 	if out.Status == wire.CloudActionStatusAccepted {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusAccepted)
