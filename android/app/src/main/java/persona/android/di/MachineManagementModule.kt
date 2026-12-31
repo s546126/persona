@@ -295,10 +295,11 @@ object MachineManagementModule {
                     else -> null
                 }
             }
-        // Dashboards (#15017): the hub's assistant_pages event says the places list changed; the shell reads it again.
+        // Dashboards (#15017): the hub's assistant_pages event says the places list changed; the shell reads it again, as
+        // it does when Overview is arranged elsewhere: its layout comes with the list.
         override val placesChanged: Flow<Unit> = (application as PersonaApp).hub
             .flatMapLatest { hub -> hub?.connection?.events ?: emptyFlow() }
-            .filter { it === persona.core.contracts.AssistantPagesEvent }
+            .filter { it === persona.core.contracts.AssistantPagesEvent || (it as? persona.core.contracts.NavigationEvent)?.record?.changesOverview == true }
             .map { }
         // Source subscriptions (#2041): entry rows once the hub says they deliver.
         override val subscriptionsAvailable: Flow<Boolean> = features.map { "source_subscriptions" in it }.distinctUntilChanged()
@@ -344,6 +345,7 @@ object MachineManagementModule {
         override suspend fun removeHandoffRule(id: String, rule: String) = api().removeHandoffRule(id, rule)
         override suspend fun listing() = api().listing()
         override suspend fun uiPlaces(placement: String, launcher: String?, machine: String?) = api(richPages).uiPlaces(placement, launcher, machine)
+        override suspend fun overviewLayout() = api().overviewLayout()
         override suspend fun renderUi(extension: String, ui: String, context: ExtensionUiContext?, state: String?) =
             api().renderUi(extension, ui, context, state)
         override suspend fun uiAction(

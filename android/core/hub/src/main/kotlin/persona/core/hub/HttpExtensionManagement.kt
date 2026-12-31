@@ -33,6 +33,8 @@ import persona.core.contracts.api.ExtensionUploadInput
 import persona.core.contracts.api.ExtensionUploadProgress
 import persona.core.contracts.api.ExtensionView
 import persona.core.contracts.api.ExtensionQuickPrompt
+import persona.core.contracts.api.OverviewLayout
+import persona.core.contracts.api.OverviewNavigationWire
 import persona.core.contracts.api.ExtensionTheme
 import persona.core.contracts.api.ExtensionTriageTemplate
 import persona.core.contracts.generated.ExtensionAlertCategories
@@ -206,6 +208,27 @@ class HttpExtensionManagement internal constructor(
             launcher?.takeIf { it.isNotEmpty() }?.let { addQueryParameter("launcher", it) }
             machine?.takeIf { it.isNotEmpty() }?.let { addQueryParameter("machine", it) }
         }.build()
+        return places(uiList(url))
+    }
+
+    override suspend fun overviewLayout(): OverviewLayout? {
+        val url = hubUrl("ui").addQueryParameter("placement", "overview_card")
+            .addQueryParameter("pages_overview", "1").addQueryParameter("overview", "1").build()
+        val answer = uiList(url)
+        val overview = answer["overview"] as? JsonObject ?: return null
+        return OverviewLayout(
+            places = places(answer).filter { it.placement == "overview_card" },
+            phone = (overview["phone"] as? JsonPrimitive)?.booleanOrNull == true,
+            items = OverviewNavigationWire.decodeArrayOrNull(overview["items"]).orEmpty(),
+        )
+    }
+
+    private fun places(answer: JsonObject): List<ExtensionUiPlace> {
+        val list = answer["ui"] as? JsonArray ?: throw HubFailure(HubError.Protocol)
+        return decode { JsonCodec.decodeFromJsonElement(ListSerializer(ExtensionUiPlace.serializer()), list) }
+    }
+
+    private suspend fun uiList(url: HttpUrl): JsonObject {
         val path = url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: "")
         val headers = buildMap {
             put("X-Persona-UI-Platform", "android")
@@ -215,9 +238,7 @@ class HttpExtensionManagement internal constructor(
             if (!response.isSuccessful) throw HubFailure.from(response)
             response.body?.string() ?: throw HubFailure(HubError.Protocol)
         } ?: call(path, "GET")
-        val list = (parse(raw) as? JsonObject)?.get("ui") as? JsonArray
-            ?: throw HubFailure(HubError.Protocol)
-        return decode { JsonCodec.decodeFromJsonElement(ListSerializer(ExtensionUiPlace.serializer()), list) }
+        return parse(raw) as? JsonObject ?: throw HubFailure(HubError.Protocol)
     }
 
     override suspend fun renderUi(extension: String, ui: String, context: ExtensionUiContext?, state: String?): ExtensionView {

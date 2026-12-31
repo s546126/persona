@@ -55,6 +55,24 @@ class DashboardPagesHttpTest {
         assertTrue(pressed.body.readUtf8().contains(""""action":"open""""))
     }
 
+    @Test fun overviewComesWithItsCardsAndTheUsersArrangement() = withHub { server, api ->
+        server.enqueue(MockResponse().setBody("""{"ui":[
+            {"extension":"ats","id":"queue-card","title":"ATS","placement":"overview_card","opens":"queue"},
+            {"extension":"-pages","id":"g_0123456789abcdef","title":"Running log","placement":"overview_card","opens":"pg_0123456789abcdef"}],
+            "overview":{"phone":true,"items":[{"extension":"-pages","id":"g_0123456789abcdef","span":"full"},
+            {"section":"tokens","hidden":true},{"section":"computers"},{"extension":"ats","id":"queue-card"}]}}"""))
+        val layout = requireNotNull(api.overviewLayout())
+        assertEquals("/api/v1/extensions/-/ui?placement=overview_card&pages_overview=1&overview=1", server.takeRequest().path)
+        assertTrue(layout.phone)
+        assertEquals(listOf("queue-card", "g_0123456789abcdef"), layout.places.map { it.id })
+        assertEquals(listOf("-pages/g_0123456789abcdef", "section:tokens", "section:computers", "ats/queue-card"), layout.items.map { it.key })
+        assertTrue(layout.items[1].hidden)
+
+        // A hub from before it lists the cards alone.
+        server.enqueue(MockResponse().setBody("""{"ui":[]}"""))
+        assertEquals(null, api.overviewLayout())
+    }
+
     @Test fun theSwitchIsTheDashboardsFieldOfTheAssistantSettings() = runBlocking {
         MockWebServer().use { server ->
             val api = HttpAssistantManagement(server.url("/").toString(), "test-token", OkHttpClient())

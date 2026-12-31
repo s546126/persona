@@ -26,6 +26,7 @@ import persona.core.contracts.api.ExtensionUi
 import persona.core.contracts.api.ExtensionUiContext
 import persona.core.contracts.api.ExtensionUiPlace
 import persona.core.contracts.api.ExtensionWebBundleApi
+import persona.core.contracts.api.OverviewLayout
 import persona.core.contracts.api.RequestManager
 import persona.core.contracts.generated.ExtensionUIUpload
 import persona.core.designsystem.*
@@ -131,6 +132,8 @@ data class ExtensionSlotsState(
     val webPages: List<ExtensionUiPlace> = emptyList(),
     /** Pages across all placements that declare `upload` (`nav_page`, `extension_page`, `side_panel`). */
     val uploadPages: List<ExtensionUiPlace> = emptyList(),
+    /** Overview as the user arranged it, once they chose to have phones follow it; null keeps this app's own Overview. */
+    val overview: OverviewLayout? = null,
 ) {
     val navPages: List<ExtensionUiPlace> get() = places.filter { it.placement == ExtensionSlotText.NavPage }
     val cards: List<ExtensionUiPlace> get() = places.filter { it.placement == ExtensionSlotText.Card && !DashboardPages.httpOnly(it.extension) }
@@ -188,10 +191,20 @@ class ExtensionSlots internal constructor(
             val places = all.filter(ExtensionSlotText::known)
             val webPages = all.filter { it.webBundle != null && it.placement in setOf(ExtensionSlotText.NavPage, "extension_page") }
             val uploadPages = all.filter { it.upload != null }
+            loadOverview()
             mutable.update { it.copy(available = true, places = places, webPages = webPages, uploadPages = uploadPages, error = null) }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { mutable.update { it.copy(error = ExtensionFailure(R.string.settings_ext_slots_failed, failureReasonText(error))) } }
         loadInboxItems()
+    }
+
+    /** Read before the places are shown, so the cards do not come in one order and move to another. A failure keeps the last one. */
+    private suspend fun loadOverview() {
+        try {
+            val layout = api.overviewLayout()?.takeIf { it.phone }
+            mutable.update { it.copy(overview = layout) }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Overview stays as it was. */ }
     }
 
     /**

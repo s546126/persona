@@ -53,6 +53,7 @@ private class PinnedExtensionManagement(val source: ExtensionManagement, private
 
     override suspend fun uiPlaces(placement: String, launcher: String?, machine: String?) =
         withContext(pins) { source.uiPlaces(placement, launcher, machine) }
+    override suspend fun overviewLayout() = withContext(pins) { source.overviewLayout() }
     override suspend fun renderUi(extension: String, ui: String, context: ExtensionUiContext?, state: String?) =
         withContext(pins) { source.renderUi(extension, ui, context, state) }
     override suspend fun uiAction(extension: String, ui: String, action: String, context: ExtensionUiContext?, state: String?,
@@ -92,6 +93,7 @@ private class PinnedExtensionManagement(val source: ExtensionManagement, private
 private class PinnedExtensionUi(private val source: ExtensionUi, private val pins: ManagerPins) : ExtensionUi by source {
     override suspend fun uiPlaces(placement: String, launcher: String?, machine: String?) =
         withContext(pins) { source.uiPlaces(placement, launcher, machine) }
+    override suspend fun overviewLayout() = withContext(pins) { source.overviewLayout() }
     override suspend fun renderUi(extension: String, ui: String, context: ExtensionUiContext?, state: String?) =
         withContext(pins) { source.renderUi(extension, ui, context, state) }
     override suspend fun uiAction(extension: String, ui: String, action: String, context: ExtensionUiContext?, state: String?,
