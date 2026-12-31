@@ -34,6 +34,8 @@ class ExtensionSlotsTest {
     private class FakeSlots(var places: List<ExtensionUiPlace>) : ExtensionApiStub() {
         val asked = mutableListOf<String>()
         var fail: Exception? = null
+        var layout: OverviewLayout? = null
+        override suspend fun overviewLayout(): OverviewLayout? = layout
         override suspend fun uiPlaces(placement: String, launcher: String?, machine: String?): List<ExtensionUiPlace> {
             asked += placement
             fail?.let { throw it }
@@ -58,6 +60,30 @@ class ExtensionSlotsTest {
         assertSame(PhIcons.PuzzlePiece, ExtensionSlotText.icon("plugin"))
         assertSame(PhIcons.PuzzlePiece, ExtensionSlotText.icon("rocket"))
         assertSame(PhIcons.PuzzlePiece, ExtensionSlotText.icon(null))
+    }
+
+    // Until the user has phones follow their arrangement, this app keeps its own Overview, on any hub.
+    @Test fun overviewFollowsTheArrangementOnlyOnceChosen() = runTest {
+        val page = ExtensionUiPlace("-pages", "g_0123456789abcdef", "跑步记录", "overview_card")
+        val api = FakeSlots(listOf(card))
+        val changed = MutableSharedFlow<Unit>()
+        val slots = ExtensionSlots(api, MutableStateFlow(true), MutableSharedFlow(), changed)
+        backgroundScope.launch { slots.run(MutableStateFlow(true)) }
+        runCurrent()
+        assertNull(slots.state.value.overview)
+        api.layout = OverviewLayout(listOf(card, page), phone = false, items = emptyList())
+        changed.emit(Unit)
+        runCurrent()
+        assertNull(slots.state.value.overview)
+        api.layout = api.layout?.copy(phone = true)
+        changed.emit(Unit)
+        runCurrent()
+        assertEquals(listOf(card, page), slots.state.value.overview?.places)
+        assertEquals("Settings keeps the extensions' cards alone", listOf(card), slots.state.value.cards)
+        api.layout = api.layout?.copy(phone = false)
+        changed.emit(Unit)
+        runCurrent()
+        assertNull(slots.state.value.overview)
     }
 
     @Test fun aCardOpensThePageItNames() {

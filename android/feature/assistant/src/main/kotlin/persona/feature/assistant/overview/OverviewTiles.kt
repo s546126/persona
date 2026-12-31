@@ -24,6 +24,8 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import persona.core.contracts.TokenFormat
+import persona.core.contracts.api.OverviewEntry
+import persona.core.contracts.api.OverviewLayout
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcon
@@ -32,17 +34,26 @@ import persona.feature.assistant.proactive.phaseStatusWord
 import persona.feature.assistant.proactive.rememberProactiveText
 import persona.feature.assistant.proactive.runPhaseVisual
 
-private enum class Tile(val title: Int, val icon: PhIcon, val hue: JHue) {
-    Computers(R.string.assistant_morning_computers, PersonaIcons.machine, JHue.Blue),
-    Tokens(R.string.assistant_morning_tokens, PersonaIcons.healthTrends, JHue.Indigo),
-    Knowledge(R.string.assistant_morning_knowledge, PersonaIcons.knowledge, JHue.Teal),
-    Calendar(R.string.assistant_morning_calendar, PersonaIcons.calendarView, JHue.Orange),
+/** [section]: the Overview section the tile stands for (`SECTIONS` in `web/src/lib/overview-cards.ts`); none for Calendar. */
+private enum class Tile(val title: Int, val icon: PhIcon, val hue: JHue, val section: String?) {
+    Computers(R.string.assistant_morning_computers, PersonaIcons.machine, JHue.Blue, "computers"),
+    Tokens(R.string.assistant_morning_tokens, PersonaIcons.healthTrends, JHue.Indigo, "tokens"),
+    Knowledge(R.string.assistant_morning_knowledge, PersonaIcons.knowledge, JHue.Teal, "knowledge"),
+    Calendar(R.string.assistant_morning_calendar, PersonaIcons.calendarView, JHue.Orange, null),
+}
+
+/** The tiles in the shared arrangement's order without the ones hidden there; Calendar, which it does not have, stays last. */
+private fun tiles(shared: OverviewLayout?): List<Tile> {
+    if (shared == null) return Tile.entries
+    val sections = shared.items.filterIsInstance<OverviewEntry.Section>()
+    return sections.filterNot { it.hidden }.mapNotNull { e -> Tile.entries.find { it.section == e.section } } +
+        Tile.entries.filter { it.section == null }
 }
 
 @Composable
-internal fun OverviewTiles(morning: OverviewMorning, now: ZonedDateTime, actions: OverviewActions) {
+internal fun OverviewTiles(morning: OverviewMorning, now: ZonedDateTime, actions: OverviewActions, shared: OverviewLayout? = null) {
     val meeting = nextMeeting(morning.agenda, now.toInstant())
-    val tiles = Tile.entries.filter { it != Tile.Knowledge || morning.showKnowledge }
+    val tiles = tiles(shared).filter { it != Tile.Knowledge || morning.showKnowledge }
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("overview-tiles")) {
         val columns = if (maxWidth >= Tokens.Size.box300 * LocalDensity.current.fontScale) 2 else 1
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {

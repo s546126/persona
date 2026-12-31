@@ -73,6 +73,9 @@ interface ExtensionUi {
      */
     suspend fun uiPlaces(placement: String, launcher: String? = null, machine: String? = null): List<ExtensionUiPlace>
 
+    /** `GET /api/v1/extensions/-/ui?overview=1`: Overview as the user arranged it; null on a hub that does not resolve it. */
+    suspend fun overviewLayout(): OverviewLayout? = null
+
     /** `POST /api/v1/extensions/{id}/-/ui/{ui}` without an action: draws the view. */
     suspend fun renderUi(extension: String, ui: String, context: ExtensionUiContext? = null, state: String? = null): ExtensionView
 

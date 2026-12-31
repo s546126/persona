@@ -8,6 +8,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
@@ -26,6 +28,8 @@ import persona.core.contracts.JsonCodec
 import persona.core.contracts.Session
 import persona.core.contracts.api.KnowledgeEntry
 import persona.core.contracts.api.KnowledgeOverview
+import persona.core.contracts.api.OverviewEntry
+import persona.core.contracts.api.OverviewLayout
 import persona.core.contracts.api.UsageDay
 import persona.core.designsystem.*
 import persona.core.domain.tasks.OverviewActiveItem
@@ -83,6 +87,34 @@ class OverviewMorningTest {
         tile.performScrollTo().performClick()
         rule.onNode(hasText("Project sync") and hasAnyAncestor(isDialog())).assertIsDisplayed()
         assertEquals("schedule", picked)
+    }
+
+    // The tiles come in the shared arrangement's order without the ones hidden there; Calendar, which it lacks, stays.
+    @Test
+    @Config(sdk = [35], qualifiers = "en-w400dp-h860dp-xhdpi")
+    fun tilesFollowTheSharedArrangement() {
+        val now = ZonedDateTime.parse("2026-12-22T09:12:00Z")
+        var shared by mutableStateOf<OverviewLayout?>(null)
+        rule.setContent {
+            PersonaTheme(reduceMotion = true) {
+                val morning = OverviewMorning(ComputerSummary(2, 2, 34.0, 62.0, null), listOf(UsageDay(input = 100_000L)),
+                    KnowledgeOverview(1256, 322, 48, 0), true, emptyList(), calendarStatus = CalendarStatus.Ready)
+                OverviewScreen(OverviewSnapshot(), emptyList(), emptyList(), null, OverviewActions(), now = now, onBack = {},
+                    morning = morning, sharedLayout = shared)
+            }
+        }
+        fun tiles() = rule.onAllNodes(SemanticsMatcher("an Overview tile") {
+            it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("overview-tile-") == true
+        }).fetchSemanticsNodes().sortedWith(compareBy({ it.boundsInRoot.top }, { it.boundsInRoot.left }))
+            .map { it.config[SemanticsProperties.TestTag].removePrefix("overview-tile-") }
+        rule.waitForIdle()
+        assertEquals(listOf("Computers", "Tokens", "Knowledge", "Calendar"), tiles())
+        rule.runOnIdle {
+            shared = OverviewLayout(emptyList(), phone = true, items = listOf(OverviewEntry.Section("knowledge"),
+                OverviewEntry.Section("persona"), OverviewEntry.Section("tokens", hidden = true), OverviewEntry.Section("computers")))
+        }
+        rule.waitForIdle()
+        assertEquals(listOf("Knowledge", "Computers", "Calendar"), tiles())
     }
 
     @Test

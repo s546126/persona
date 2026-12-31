@@ -38,6 +38,7 @@ import persona.core.contracts.api.ExtensionUiPlace
 import persona.core.contracts.api.NavigationSyncStatus
 import persona.core.contracts.api.OverviewCardSpan
 import persona.core.contracts.api.OverviewEntry
+import persona.core.contracts.api.OverviewLayout
 import persona.core.contracts.api.OverviewNavigationState
 import persona.core.contracts.api.OverviewNavigationStore
 import persona.core.contracts.api.TodoSendReceiptSource
@@ -129,6 +130,8 @@ fun OverviewScreen(
     onBack: (() -> Unit)? = null,
     now: ZonedDateTime = ZonedDateTime.now(),
     morning: OverviewMorning? = null,
+    /** The user's arrangement, when they chose to have phones follow it: the tiles then follow it too. */
+    sharedLayout: OverviewLayout? = null,
 ) {
     val context = LocalContext.current
     val resolvedFoldStore = foldStore ?: remember(context, scopeKey) { SharedPrefsOverviewFoldStore(context, scopeKey) }
@@ -245,7 +248,7 @@ fun OverviewScreen(
         }
 
         if (!arranging && morning != null) {
-            item("overview-morning") { OverviewTiles(morning, now, actions) }
+            item("overview-morning") { OverviewTiles(morning, now, actions, sharedLayout) }
             if (morning.failed) item("overview-refresh-error") {
                 JNotice(
                     stringResource(R.string.assistant_morning_failed),

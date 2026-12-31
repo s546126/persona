@@ -168,6 +168,19 @@ object OverviewNavigationWire {
     }
 }
 
+/**
+ * Overview as the user arranged it, resolved by the hub (`GET /api/v1/extensions/-/ui?overview=1`,
+ * docs/protocol/protocol.md "Navigation").
+ */
+data class OverviewLayout(
+    /** The cards there are now, kept dashboards (`-pages`) among them. */
+    val places: List<ExtensionUiPlace>,
+    /** The user chose to have phones draw Overview as arranged; until then a phone's Overview stays its own. */
+    val phone: Boolean,
+    /** Every card and section in order. One this app does not draw is passed over. */
+    val items: List<OverviewEntry>,
+)
+
 /** Outcome of reading the `overview` field via `GET /api/v1/navigation`. */
 sealed interface OverviewFetchResult {
     /** Route supported; [entries] is null when no overview arrangement has been stored on the hub yet. */

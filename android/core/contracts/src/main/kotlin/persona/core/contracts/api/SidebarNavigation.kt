@@ -312,7 +312,10 @@ data class NavigationRecord(
     val start: String? = null,
     val overview: JsonElement? = null,
     internal val extraFields: Map<String, JsonElement> = emptyMap(),
-)
+) {
+    /** Whether this change is to how Overview is arranged, or to whether phones follow it (`overview_phone`). */
+    val changesOverview: Boolean get() = overview != null || "overview_phone" in extraFields
+}
 
 object NavigationWire {
     fun decode(raw: String): NavigationRecord {

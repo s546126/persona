@@ -275,7 +275,7 @@ private fun ShellOverviewPage(
         }
     }
 
-    val extensionCards: List<ExtensionUiPlace> = slotsState.cards
+    val extensionCards: List<ExtensionUiPlace> = slotsState.overview?.places ?: slotsState.cards
     val extensionUi = services.extensions?.takeUnless { services.demo }
     val invalidations = extensionSlots?.invalidations ?: emptyFlow()
     val managerGroup = LocalManagerGroup.current
@@ -437,6 +437,7 @@ private fun ShellOverviewPage(
         snapshot = snapshot,
         needsYouLines = needsYouLines,
         extensionCards = extensionCards,
+        sharedLayout = slotsState.overview,
         extensionUi = extensionUi,
         actions = actions,
         extensionInvalidations = invalidations,
