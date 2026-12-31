@@ -14,6 +14,15 @@
 | 4. 恢复默认写入 `sidebar_enabled: []` 后，所有内置页与扩展页重新回到隐藏状态，且不依赖清空历史 `pages.shown`。 | `server/internal/assistant/navprefs/navprefshttp/routes.go`、`web/src/views/settings-v2/AppearancePagesCard.tsx` | `reset_clears_sidebar_enabled_and_restores_all_builtin_hidden` |
 | 5. 显式写入 `sidebar_enabled` 的扩展页按既有分组/显示配置进入主列表或「更多」；未写入 `sidebar_enabled` 或同时命中 `sidebar_omitted` 的扩展页保持隐藏。 | `server/internal/assistant/navprefs/sidebar.go` (`EditSidebarEnabled`)、`web/src/lib/sidebar-pages.ts` (`arrangeSections`) | `explicit_opt_in_extension_pages_respects_groups_and_omission` |
 
+## Overview 布局的解析
+
+`overview-arrangement.json` 固化 Overview 已存布局对照当前卡片的解析结果（`docs/protocol/protocol.md` "Navigation"，`navprefs.ResolveOverview`）。`cases[].cards` 是当前有的卡片（`<扩展>/<卡片>`，按 hub 顺序），`prefs` 是存下的 `overview`，`items` 是 `overview.items` 应答。按顺序精确比对，自行排布的客户端也必须画出同样的卡片顺序、隐藏与宽度。
+
+- 服务端（Go）：`cd server && go test -count=1 ./internal/assistant/navprefs -run Overview`
+- Web：`cd web && npx vitest run src/lib/overview-cards.test.ts`
+- 安卓：`cd android && ./gradlew :core:domain:test --tests '*OverviewArrangementFixtureTest*'`
+- iOS：`PersonaTests/OverviewCardsTests`
+
 ## JSON 结构与缺省语义
 
 `sidebar-default-hidden.json` 采用顶层 `{"version": 1, "capability": "navigation_sidebar_visibility_v2", "description": "...", "cases": [...]}`：
