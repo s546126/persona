@@ -32,6 +32,9 @@ type Record struct {
 	// (web/src/lib/overview-cards.ts). An empty list explicitly restores the original defaults. Keep it distinct
 	// from a missing arrangement so reconnect cannot re-import an old layout or opt into newly added Core entries.
 	Overview *[]OverviewPlace `json:"overview,omitempty"`
+	// OverviewPhone says the user's phones draw Overview as arranged in Overview: the same cards in the same order,
+	// with the same ones hidden. Off until chosen, so an upgrade changes no phone's Overview.
+	OverviewPhone *bool `json:"overview_phone,omitempty"`
 	// Tabs are the pages pinned to a phone's tab bar (#24479), in order: page keys as for Start. One list for all the
 	// user's devices; each takes from the front the pages it has, up to its own room, and skips (keeps) the rest. An
 	// empty list is every pin taken off, not "never chosen". Top level, not in Pages: every app writes Pages whole and
@@ -64,7 +67,7 @@ func CheckTabs(tabs []string) error {
 // answers 400 with it (docs/protocol/protocol.md "Navigation").
 func (r Record) Check() error {
 	if !r.HasLegacyFields() && r.SidebarOmitted == nil && r.SidebarEnabled == nil {
-		return errors.New("start, pages, sidebar_omitted, sidebar_enabled, overview or tabs is required")
+		return errors.New("start, pages, sidebar_omitted, sidebar_enabled, overview, overview_phone or tabs is required")
 	}
 	if r.Start != nil && !ValidStartPage(*r.Start) {
 		return errors.New("start must be empty, a page's key or p:<extension>/<page>")
@@ -92,7 +95,7 @@ func (r Record) Check() error {
 }
 
 func (r Record) HasLegacyFields() bool {
-	return r.Start != nil || r.Pages != nil || r.Overview != nil || r.Tabs != nil
+	return r.Start != nil || r.Pages != nil || r.Overview != nil || r.OverviewPhone != nil || r.Tabs != nil
 }
 
 // Apply stores the fields supplied by the writer and returns those fields for the broadcast. Overview keeps the
@@ -123,6 +126,9 @@ func (r *Record) Apply(body Record) Record {
 		kept := KeepSections(stored, *body.Overview)
 		body.Overview = &kept
 		r.Overview = body.Overview
+	}
+	if body.OverviewPhone != nil {
+		r.OverviewPhone = body.OverviewPhone
 	}
 	if body.Tabs != nil {
 		r.Tabs = body.Tabs
