@@ -68,6 +68,20 @@
     <string name="assistant_overview_ext_loading">Loading…</string>
     <string name="assistant_overview_ext_retry">Retry</string>
     <string name="assistant_overview_ext_load_failed">Could not load card</string>
+    <string name="assistant_overview_ext_update_failed">Couldn’t update. This is from %1$s.</string>
+    <string name="assistant_overview_ext_age_now">just now</string>
+    <plurals name="assistant_overview_ext_age_minutes">
+        <item quantity="one">%1$d min ago</item>
+        <item quantity="other">%1$d min ago</item>
+    </plurals>
+    <plurals name="assistant_overview_ext_age_hours">
+        <item quantity="one">%1$d hr ago</item>
+        <item quantity="other">%1$d hr ago</item>
+    </plurals>
+    <plurals name="assistant_overview_ext_age_days">
+        <item quantity="one">%1$d day ago</item>
+        <item quantity="other">%1$d days ago</item>
+    </plurals>
     <string name="assistant_overview_ext_action_failed">Action failed</string>
     <string name="assistant_overview_ext_open_page">Open %1$s</string>
     <string name="assistant_overview_ext_confirm_title">Confirm action</string>

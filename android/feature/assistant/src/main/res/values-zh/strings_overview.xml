@@ -64,6 +64,17 @@
     <string name="assistant_overview_ext_loading">加载中…</string>
     <string name="assistant_overview_ext_retry">重试</string>
     <string name="assistant_overview_ext_load_failed">卡片加载失败</string>
+    <string name="assistant_overview_ext_update_failed">没更新成功，这是%1$s的内容。</string>
+    <string name="assistant_overview_ext_age_now">刚刚</string>
+    <plurals name="assistant_overview_ext_age_minutes">
+        <item quantity="other">%1$d 分钟前</item>
+    </plurals>
+    <plurals name="assistant_overview_ext_age_hours">
+        <item quantity="other">%1$d 小时前</item>
+    </plurals>
+    <plurals name="assistant_overview_ext_age_days">
+        <item quantity="other">%1$d 天前</item>
+    </plurals>
     <string name="assistant_overview_ext_action_failed">操作执行失败</string>
     <string name="assistant_overview_ext_open_page">打开 %1$s</string>
     <string name="assistant_overview_ext_confirm_title">确认操作</string>

@@ -195,6 +195,38 @@ class OverviewExtensionCardTest {
         rule.onNodeWithText("Recovered").assertExists()
     }
 
+    @Test fun failedRefreshKeepsTheLastViewAndSaysSo() {
+        var fail = false
+        val api = FakeExtensionUi(
+            onRender = {
+                if (fail) throw IllegalStateException("hub unreachable")
+                ExtensionView(sections = listOf(ExtensionViewSection(items = listOf(ExtensionViewItem(type = "text", text = "2 waiting")))))
+            },
+        )
+        val invalidations = MutableSharedFlow<ExtensionUiEvent>(extraBufferCapacity = 4)
+        val place = ExtensionUiPlace(extension = "ats", id = "queue-card", title = "ATS", placement = "overview_card")
+
+        rule.setContent {
+            PersonaTheme(reduceMotion = true) {
+                OverviewExtensionCard(api = api, place = place, onOpenRoute = {}, invalidations = invalidations)
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("2 waiting").assertExists()
+
+        fail = true
+        invalidations.tryEmit(ExtensionUiEvent(extension = "ats", id = "queue-card", invalidate = true))
+        rule.waitForIdle()
+        rule.onNodeWithText("2 waiting").assertExists()
+        rule.onNodeWithText("Couldn’t update. This is from just now.").assertExists()
+
+        fail = false
+        rule.onNodeWithText("Retry").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("2 waiting").assertExists()
+        rule.onAllNodesWithText("Retry").assertCountEquals(0)
+    }
+
     @Test fun multiCardSameExtensionRefreshesOnlyMatchingCardOnTargetedEventAndAllOnBroadcast() {
         val invalidations = MutableSharedFlow<ExtensionUiEvent>(extraBufferCapacity = 8)
         val api = FakeExtensionUi(
