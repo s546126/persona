@@ -755,4 +755,10 @@
   "Layout.Timeline.Style.card": "卡片",
   "Layout.Timeline.OtherSettings": "其他设置（%@ 项）",
   "Layout.tooLarge": "本次布局更改超出服务端大小限制，请减少勾选项后重试。"
+  "Common.OK": "好",
+  "Web.Back": "后退",
+  "Web.Forward": "前进",
+  "Web.LoadFailed": "无法加载此页面。请检查网络和 Hub，或在浏览器中打开。",
+  "Settings.WebInApp": "在应用内打开网页",
+  "Settings.WebInAppNote": "没有原生界面的页面会在此窗口的网页视图中打开。关闭后改用浏览器打开。仅保存在此设备上。"
 }

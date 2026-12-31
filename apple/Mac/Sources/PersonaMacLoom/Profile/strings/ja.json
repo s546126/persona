@@ -755,4 +755,10 @@
   "Layout.Timeline.Style.card": "カード",
   "Layout.Timeline.OtherSettings": "その他の設定（%@ 件）",
   "Layout.tooLarge": "変更内容がサーバーの上限を超えています。選択を減らしてもう一度お試しください。"
+  "Common.OK": "OK",
+  "Web.Back": "戻る",
+  "Web.Forward": "進む",
+  "Web.LoadFailed": "このページを読み込めませんでした。接続とハブを確認するか、ブラウザで開いてください。",
+  "Settings.WebInApp": "Web ページをアプリ内で開く",
+  "Settings.WebInAppNote": "ネイティブ画面のないページをこのウインドウ内の Web ビューで開きます。オフにするとブラウザで開きます。このデバイスにのみ保存されます。"
 }

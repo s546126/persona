@@ -1336,8 +1336,17 @@ final class AppController {
         if route.opensNatively(screens: Set(profile.screens)) {
             window.show(route: route)
         } else {
-            openWeb(path: raw)
+            openWebPage(path: raw)
         }
+    }
+
+    /// A hub page no native screen covers: in the main window's web pane, or in the default browser when the pane is turned
+    /// off in Settings or cannot show it.
+    func openWebPage(path: String) {
+        guard settings.webInApp, path.hasPrefix("/"), !path.hasPrefix("//") else { return openWeb(path: path) }
+        let parts = path.split(separator: "?", maxSplits: 1).map(String.init)
+        let route = AppRoute.parse(path: parts.first ?? "/", query: parts.count > 1 ? parts[1] : "")
+        if !window.showWeb(route: route, path: path) { openWeb(path: path) }
     }
 
     func openWeb(path: String) {
@@ -1367,7 +1376,7 @@ final class AppController {
             // a session with no terminal to show stays on its chat, as on the web
             if route.name == "session", !SessionTerminal.canShow(sessions, machineID: route.params["mid"], sessionID: route.params["sid"]) { return }
             if let path = route.chatTerminalCounterpart { open(path: path) }
-        case .openInBrowser: openWeb(path: window.currentRoute.path)
+        case .openInBrowser: openWeb(path: window.currentWebPath ?? window.currentRoute.path)
         case .signOut: Task { await signOut() }
         case .showMainWindow: window.show()
         }

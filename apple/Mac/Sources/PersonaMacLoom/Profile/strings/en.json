@@ -755,4 +755,10 @@
   "Layout.Timeline.Style.card": "Card",
   "Layout.Timeline.OtherSettings": "Other settings (%@)",
   "Layout.tooLarge": "Too many layout changes to save at once. Select fewer changes and try again."
+  "Common.OK": "OK",
+  "Web.Back": "Back",
+  "Web.Forward": "Forward",
+  "Web.LoadFailed": "This page could not be loaded. Check your connection and the hub, or open it in your browser.",
+  "Settings.WebInApp": "Open web pages in the app",
+  "Settings.WebInAppNote": "Pages without a native screen open in a web view in this window. Off opens them in your browser. Saved on this device only."
 }

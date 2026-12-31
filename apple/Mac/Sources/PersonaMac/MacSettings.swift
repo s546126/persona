@@ -15,7 +15,7 @@ final class MacSettings {
 
     static let conversationTreeSetting = "conversationTree"
     private static let conversationTreeKey = ConversationSidebar.conversationTreeKey
-    static let switches = ["launchAtLogin", "island", "notifications", "closeToMenuBar", "dictation", "dictationPaste", conversationTreeSetting]
+    static let switches = ["launchAtLogin", "island", "notifications", "closeToMenuBar", "webInApp", "dictation", "dictationPaste", conversationTreeSetting]
     static let choices: [String: [String]] = [
         "dictationKey": DictationKey.allCases.map(\.rawValue),
         "dictationLanguage": DictationLanguage.allCases.map(\.rawValue),
@@ -24,6 +24,8 @@ final class MacSettings {
     var island: Bool { defaults.object(forKey: "island") as? Bool ?? true }
     var notifications: Bool { defaults.object(forKey: "notifications") as? Bool ?? true }
     var closeToMenuBar: Bool { defaults.object(forKey: "closeToMenuBar") as? Bool ?? true }
+    /// Hub pages without a native screen open in the app's web pane (on) or the default browser (off).
+    var webInApp: Bool { defaults.object(forKey: "webInApp") as? Bool ?? true }
     private(set) lazy var conversationTree = ConversationSidebar.readConversationTreeEnabled(defaults: defaults)
     var launchAtLogin: Bool { SMAppService.mainApp.status == .enabled }
     /// Off until turned on: it needs the microphone and speech recognition, and Accessibility to paste.
@@ -61,6 +63,7 @@ final class MacSettings {
             "island": .bool(island),
             "notifications": .bool(notifications),
             "closeToMenuBar": .bool(closeToMenuBar),
+            "webInApp": .bool(webInApp),
             Self.conversationTreeSetting: .bool(conversationTree),
             "dictation": .bool(dictation),
             "dictationPaste": .bool(dictationPaste),
