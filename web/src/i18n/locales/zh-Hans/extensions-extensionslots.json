@@ -10,5 +10,7 @@
   "back_to_main": "返回主对话",
   "side_panel_open": "在右侧栏打开",
   "side_panel_close": "关闭右侧栏",
-  "side_panel_place": "在右侧栏打开{title}"
+  "side_panel_place": "在右侧栏打开{title}",
+  "card_updated": "更新于{age}",
+  "card_updated_now": "刚刚更新"
 }

@@ -3,15 +3,15 @@
 // pages, so they load with them, not with the first screen (the extension page and the sidebar's entries are
 // ExtensionSlots.tsx). Each draws the extension's declarative View with ExtensionUI; the list comes from
 // lib/extension-slots.ts.
-import { Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { UIPlace } from "../../lib/extension-ui-slots";
 import { useExtensionSlot } from "../../lib/extension-slots";
 import { halvesPaired, type ArrangedCard, type ArrangedItem, type CardSpan, type SectionId } from "../../lib/overview-cards";
 import { href, navigate, onLinkClick } from "../../lib/router";
 import { useKnownDefault } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
-import { t } from "../../i18n";
-import { cx, EASE, IconButton, Loading, Spinner } from "../../ui/atoms";
+import { formatRelative, t } from "../../i18n";
+import { cx, EASE, IconButton, Loading, Spinner, useNow } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { lazyPage } from "../../lib/lazy-page";
 import { ExtensionOwnerScope } from "../../lib/extension-owner";
@@ -107,6 +107,18 @@ const INTERACTIVE = "a,button,input,select,textarea,label,[role=radio],[role=swi
 const CARD_MAX = "max-h-[18.75rem]";
 const CARD_FADE = "[mask-image:linear-gradient(to_bottom,black_calc(100%-2.75rem),transparent)]";
 
+/** How old what the card still shows is, once a refresh failed: it keeps its last view, and this keeps counting. */
+function CardUpdated({ at }: { at: number }) {
+  const minutes = Math.max(0, Math.floor((useNow(30_000) - at) / 60_000));
+  const ago = (n: number, unit: Intl.RelativeTimeFormatUnit) => formatRelative(-n, unit, { numeric: "always" });
+  const age = minutes < 1 ? "" : minutes < 60 ? ago(minutes, "minute") : minutes < 1440 ? ago(Math.floor(minutes / 60), "hour") : ago(Math.floor(minutes / 1440), "day");
+  return (
+    <p data-card-updated className="hidden px-4 pt-1 pb-0.5 text-submeta text-ink-3 group-has-[[data-update-failed]]/card:block">
+      {age ? t("extensions-extensionslots.card_updated", { age }) : t("extensions-extensionslots.card_updated_now")}
+    </p>
+  );
+}
+
 /** One card; `edit`: Overview's cards and sections being arranged, this one among them (its controls and drag are the
  *  editor's). */
 function OverviewCard({ place, manager, i, span = "half", hidden = false, edit }: { place: UIPlace; manager?: string; i: number; span?: CardSpan; hidden?: boolean; edit?: readonly ArrangedItem<UIPlace>[] }) {
@@ -133,6 +145,9 @@ function OverviewCard({ place, manager, i, span = "half", hidden = false, edit }
     check();
     return () => ro.disconnect();
   }, [limited, gone]);
+  // when its extension last drew it; the hub's own cards (a kept dashboard) carry the time of their content themselves
+  const [updatedAt, setUpdatedAt] = useState(0);
+  const onView = useCallback(() => setUpdatedAt(Date.now()), []);
   if (gone) return null;
   // the whole card opens the page; a button, a row or the chart inside it keeps its own click
   const open = (e: React.MouseEvent) => {
@@ -189,10 +204,11 @@ function OverviewCard({ place, manager, i, span = "half", hidden = false, edit }
           <div data-card-view data-cut={limited && cut ? true : undefined} className={cx(limited && `${CARD_MAX} overflow-hidden`, limited && cut && CARD_FADE)}>
             <div ref={view} className="flex flex-col">
               <Suspense fallback={<Loading />}>
-                <ExtensionUI extension={place.extension} ui={place.id} manager={manager} context={context} compact remember onMissing={() => setGone(true)} />
+                <ExtensionUI extension={place.extension} ui={place.id} manager={manager} context={context} compact remember onMissing={() => setGone(true)} onView={onView} />
               </Suspense>
             </div>
           </div>
+          {updatedAt > 0 && <CardUpdated at={updatedAt} />}
           {limited && cut && to && (
             // at the card's foot, also when its row neighbour makes the card taller than its own view
             <a data-card-see-all href={href(to)} onClick={(e) => onLinkClick(e, to)} className="group mt-auto flex items-center gap-1 px-4 pt-1.5 pb-1 text-label text-ink-3 outline-none hover:text-ink-2 focus-visible:underline">

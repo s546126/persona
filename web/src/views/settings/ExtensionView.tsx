@@ -1361,7 +1361,7 @@ export function LegacyExtensionUI({
         </div>
       ))}
       {error && compact && (
-        <div className="flex items-center gap-2 px-4 py-2.5">
+        <div data-update-failed={view ? true : undefined} className="flex items-center gap-2 px-4 py-2.5">
           <p className="min-w-0 flex-1 truncate text-label text-red" title={error}>
             {view ? t("settings-extensionview.update_failed_inline", { error }) : t("settings-extensionview.draw_failed_inline", { error })}
           </p>

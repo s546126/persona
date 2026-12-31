@@ -14,6 +14,7 @@ const hub = vi.hoisted(() => ({
   cards: [] as UIPlace[],
   cardsByManager: null as Record<string, UIPlace[]> | null,
   missing: new Set<string>(),
+  failing: new Set<string>(),
   synced: true as boolean | null,
   mounts: [] as string[],
   mountedByManager: [] as Array<{ key: string; manager?: string }>,
@@ -27,12 +28,13 @@ vi.mock("../../lib/start-page-choice", () => ({ useStartPageSynced: () => hub.sy
 vi.mock("../settings/ExtensionView", async () => {
   const { useEffect } = await import("react");
   return {
-    ExtensionUI: ({ extension, ui, manager, onMissing }: { extension: string; ui: string; manager?: string; onMissing?: () => void }) => {
+    ExtensionUI: ({ extension, ui, manager, onMissing, onView }: { extension: string; ui: string; manager?: string; onMissing?: () => void; onView?: () => void }) => {
       useEffect(() => {
         const key = `${extension}/${ui}`;
         hub.mounts.push(key);
         hub.mountedByManager.push({ key, manager });
         if (hub.missing.has(`${manager ?? ""}:${key}`)) onMissing?.();
+        else if (!hub.failing.has(key)) onView?.();
         // eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per mounted (extension, ui, manager) instance
       }, [extension, ui, manager]);
       return <div data-view={`${extension}/${ui}`} data-manager={manager ?? ""} />;
@@ -40,7 +42,7 @@ vi.mock("../settings/ExtensionView", async () => {
   };
 });
 
-import { t } from "../../i18n";
+import { formatRelative, t } from "../../i18n";
 import { feedCacheScope, scopedKey } from "../../lib/feed-cache";
 import { loadPages } from "../../lib/lazy-page";
 import { chooseManager, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
@@ -72,6 +74,7 @@ beforeEach(() => {
   hub.cards = CARDS;
   hub.cardsByManager = null;
   hub.missing = new Set();
+  hub.failing = new Set();
   hub.synced = true;
   hub.mounts = [];
   hub.mountedByManager = [];
@@ -146,6 +149,23 @@ describe("Overview's cards", () => {
     expect(saved.at(-1)).toEqual([]);
     press(byText(t("extensions-overviewarrange.undo")));
     expect(order()).toContain("-pages/future");
+  });
+
+  it("says how old what a card shows is, only once a refresh failed; not one never drawn", () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-31T12:00:00Z") });
+    try {
+      hub.failing.add("example-quota/left");
+      draw();
+      const updated = (key: string) => card(key).querySelector("[data-card-updated]")?.textContent;
+      expect(updated("example-gateway/today")).toBe(t("extensions-extensionslots.card_updated_now"));
+      expect(updated("example-quota/left")).toBeUndefined();
+      // the stylesheet shows it only beside ExtensionView's failure line, which a card with a view to keep has
+      expect(card("example-gateway/today").querySelector("[data-card-updated]")!.className.split(" ")).toEqual(expect.arrayContaining(["hidden", "group-has-[[data-update-failed]]/card:block"]));
+      act(() => vi.advanceTimersByTime(2 * 3600_000));
+      expect(updated("example-gateway/today")).toBe(t("extensions-extensionslots.card_updated", { age: formatRelative(-2, "hour", { numeric: "always" }) }));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a hidden card is not drawn, and its view is never asked for", () => {

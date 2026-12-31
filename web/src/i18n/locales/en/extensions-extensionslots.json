@@ -10,5 +10,7 @@
   "back_to_main": "Back to main chat",
   "side_panel_open": "Open in side panel",
   "side_panel_close": "Close side panel",
-  "side_panel_place": "{title} in side panel"
+  "side_panel_place": "{title} in side panel",
+  "card_updated": "Updated {age}",
+  "card_updated_now": "Updated just now"
 }
