@@ -1,0 +1,532 @@
+{
+  "width": 900,
+  "height": 640,
+  "libraries": {
+    "app.savedPromptDraft": "Review the plan.",
+    "app.selectPromptConversation": null,
+    "hub.clientID": "c-1",
+    "hub.followUpSteer": null,
+    "hub.get": {
+      "sequence": [
+        {
+          "value": {
+            "sessions": [
+              {
+                "machine_id": "hub",
+                "session_id": "main-1",
+                "title": "Persona",
+                "assistant": true,
+                "state": "idle"
+              },
+              {
+                "machine_id": "hub",
+                "session_id": "main-2",
+                "title": "Trip planning",
+                "assistant": true,
+                "state": "idle"
+              },
+              {
+                "machine_id": "laptop",
+                "session_id": "s-2",
+                "title": "Fix the build",
+                "assistant": false,
+                "state": "working"
+              }
+            ]
+          },
+          "delayMs": 5
+        },
+        {
+          "value": {
+            "directions": [
+              {
+                "id": "main-1",
+                "name": "",
+                "secretary": true,
+                "counts": {
+                  "working": 3,
+                  "needs_you": 1,
+                  "stuck": 0,
+                  "review": 0,
+                  "planned": 1
+                },
+                "running": true,
+                "tasks": [
+                  {
+                    "id": "t-weather",
+                    "title": "Ship the weather app 1.3",
+                    "state": "needs_you",
+                    "agents": [
+                      {
+                        "machine_id": "laptop",
+                        "session_id": "a-1",
+                        "title": "Network layer tests",
+                        "agent": "claude",
+                        "state": "needs_you"
+                      },
+                      {
+                        "machine_id": "laptop",
+                        "session_id": "a-2",
+                        "title": "Home screen widget",
+                        "agent": "claude",
+                        "state": "working"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "t-orders",
+                    "title": "Find why /orders got slow",
+                    "state": "working",
+                    "agents": [
+                      {
+                        "machine_id": "laptop",
+                        "session_id": "a-3",
+                        "title": "Profile /orders",
+                        "agent": "claude",
+                        "state": "working"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "t-blog",
+                    "title": "Move the blog to Astro",
+                    "state": "working",
+                    "agents": [
+                      {
+                        "machine_id": "laptop",
+                        "session_id": "a-4",
+                        "title": "Astro migration",
+                        "agent": "claude",
+                        "state": "unread"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "t-review",
+                    "title": "Review PR #42",
+                    "state": "working",
+                    "agents": [
+                      {
+                        "machine_id": "laptop",
+                        "session_id": "a-5",
+                        "title": "Review",
+                        "agent": "claude",
+                        "state": "idle"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "t-nas",
+                    "title": "Back up the NAS",
+                    "state": "planned",
+                    "agents": []
+                  }
+                ]
+              }
+            ]
+          },
+          "delayMs": 5
+        },
+        {
+          "value": {
+            "todos": [
+              {
+                "id": "t-weather",
+                "title": "Ship the weather app 1.3",
+                "stage": "develop",
+                "pr_url": "https://example.com/pull/128",
+                "done_at": null
+              },
+              {
+                "id": "t-blog",
+                "title": "Move the blog to Astro",
+                "stage": "review",
+                "pr_url": "https://example.com/blog/pull/12",
+                "done_at": null
+              },
+              {
+                "id": "t-orders",
+                "title": "Find why /orders got slow",
+                "done_at": null
+              },
+              {
+                "id": "t-done",
+                "title": "Unify connector logo sizes",
+                "origin": "conv-1",
+                "done_at": "2026-12-06T08:00:00Z"
+              },
+              {
+                "id": "t-old",
+                "title": "Refactor the mail parser",
+                "done_at": "2026-12-01T08:00:00Z"
+              }
+            ]
+          },
+          "delayMs": 5
+        },
+        {
+          "value": {
+            "items": [
+              {
+                "id": "i1",
+                "seq": 1,
+                "ts": "2026-12-06T09:00:00Z",
+                "role": "user",
+                "kind": "text",
+                "text": "What is on today?"
+              },
+              {
+                "id": "fold:i2",
+                "seq": 2,
+                "ts": "2026-12-06T09:00:02Z",
+                "role": "assistant",
+                "kind": "fold",
+                "fold": {
+                  "items": 3,
+                  "tools": 1,
+                  "thoughts": 1,
+                  "errors": 0,
+                  "tool_names": [
+                    "calendar_events"
+                  ],
+                  "until": "2026-12-06T09:00:04Z",
+                  "through_seq": 4,
+                  "through_id": "i4",
+                  "changes": []
+                }
+              },
+              {
+                "id": "i5",
+                "seq": 5,
+                "ts": "2026-12-06T09:00:05Z",
+                "role": "assistant",
+                "kind": "text",
+                "text": "Two meetings and one task waiting for you."
+              }
+            ],
+            "has_more": false
+          },
+          "delayMs": 5
+        },
+        {
+          "value": {
+            "interactions": [
+              {
+                "id": "pq1",
+                "kind": "question",
+                "machine_id": "hub",
+                "session_id": "main-1",
+                "session_title": "Persona",
+                "created_at": "2026-12-06T09:00:06Z",
+                "tool_name": "AskUserQuestion",
+                "questions": [
+                  {
+                    "question": "Which day?",
+                    "header": "Trip",
+                    "multi_select": false,
+                    "options": [
+                      {
+                        "label": "Friday"
+                      },
+                      {
+                        "label": "Saturday"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "px1",
+                "kind": "permission",
+                "machine_id": "laptop",
+                "session_id": "s-2",
+                "session_title": "Fix the build",
+                "created_at": "2026-12-06T09:00:07Z",
+                "tool_name": "Bash",
+                "summary": "ls"
+              }
+            ]
+          },
+          "delayMs": 5
+        },
+        {
+          "value": {
+            "collaboration_roles": false,
+            "main": "main-1",
+            "background_supervisor": "bg",
+            "leaders": ["lead-x"]
+          },
+          "delayMs": 5
+        },
+        {
+          "value": {
+            "tasks": []
+          },
+          "delayMs": 5
+        },
+        {
+          "value": {
+            "interactions": [
+              {
+                "id": "pq1",
+                "kind": "question",
+                "machine_id": "hub",
+                "session_id": "main-1",
+                "session_title": "Persona",
+                "created_at": "2026-12-06T09:00:06Z",
+                "tool_name": "AskUserQuestion",
+                "questions": [
+                  {
+                    "question": "Which day?",
+                    "header": "Trip",
+                    "multi_select": false,
+                    "options": [
+                      {
+                        "label": "Friday"
+                      },
+                      {
+                        "label": "Saturday"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "px1",
+                "kind": "permission",
+                "machine_id": "laptop",
+                "session_id": "s-2",
+                "session_title": "Fix the build",
+                "created_at": "2026-12-06T09:00:07Z",
+                "tool_name": "Bash",
+                "summary": "ls"
+              }
+            ]
+          },
+          "delayMs": 5
+        },
+        {
+          "value": {
+            "items": [],
+            "has_more": false
+          },
+          "delayMs": 5
+        },
+        {
+          "value": {
+            "interactions": []
+          },
+          "delayMs": 5
+        },
+        {
+          "value": {
+            "items": [],
+            "has_more": false
+          },
+          "delayMs": 5
+        },
+        {
+          "value": {
+            "interactions": []
+          },
+          "delayMs": 5
+        },
+        {
+          "value": {
+            "directions": [
+              {
+                "id": "main-1",
+                "name": "",
+                "secretary": true,
+                "counts": {
+                  "working": 3,
+                  "needs_you": 1,
+                  "stuck": 0,
+                  "review": 0,
+                  "planned": 1
+                },
+                "running": true,
+                "tasks": [
+                  {
+                    "id": "t-weather",
+                    "title": "Ship the weather app 1.3",
+                    "state": "needs_you",
+                    "agents": [
+                      {
+                        "machine_id": "laptop",
+                        "session_id": "a-1",
+                        "title": "Network layer tests",
+                        "agent": "claude",
+                        "state": "needs_you"
+                      },
+                      {
+                        "machine_id": "laptop",
+                        "session_id": "a-2",
+                        "title": "Home screen widget",
+                        "agent": "claude",
+                        "state": "working"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "t-orders",
+                    "title": "Find why /orders got slow",
+                    "state": "working",
+                    "agents": [
+                      {
+                        "machine_id": "laptop",
+                        "session_id": "a-3",
+                        "title": "Profile /orders",
+                        "agent": "claude",
+                        "state": "working"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "t-blog",
+                    "title": "Move the blog to Astro",
+                    "state": "working",
+                    "agents": [
+                      {
+                        "machine_id": "laptop",
+                        "session_id": "a-4",
+                        "title": "Astro migration",
+                        "agent": "claude",
+                        "state": "unread"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "t-review",
+                    "title": "Review PR #42",
+                    "state": "working",
+                    "agents": [
+                      {
+                        "machine_id": "laptop",
+                        "session_id": "a-5",
+                        "title": "Review",
+                        "agent": "claude",
+                        "state": "idle"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "t-nas",
+                    "title": "Back up the NAS",
+                    "state": "planned",
+                    "agents": []
+                  }
+                ]
+              }
+            ]
+          },
+          "delayMs": 5
+        },
+        {
+          "value": {
+            "todos": [
+              {
+                "id": "t-weather",
+                "title": "Ship the weather app 1.3",
+                "stage": "develop",
+                "pr_url": "https://example.com/pull/128",
+                "done_at": null
+              },
+              {
+                "id": "t-blog",
+                "title": "Move the blog to Astro",
+                "stage": "review",
+                "pr_url": "https://example.com/blog/pull/12",
+                "done_at": null
+              },
+              {
+                "id": "t-orders",
+                "title": "Find why /orders got slow",
+                "done_at": null
+              },
+              {
+                "id": "t-done",
+                "title": "Unify connector logo sizes",
+                "origin": "conv-1",
+                "done_at": "2026-12-06T08:00:00Z"
+              },
+              {
+                "id": "t-old",
+                "title": "Refactor the mail parser",
+                "done_at": "2026-12-01T08:00:00Z"
+              }
+            ]
+          },
+          "delayMs": 5
+        }
+      ]
+    },
+    "hub.post": {
+      "value": {
+        "ok": true
+      },
+      "delayMs": 5
+    },
+    "hub.watch": null,
+    "app.copy": null,
+    "app.passKey": null,
+    "app.openURL": null,
+    "time.now": {
+      "publish": [
+        {
+          "value": 1796547750,
+          "delayMs": 1
+        }
+      ]
+    }
+  },
+  "scenarios": {
+    "loaded": {
+      "actions": [
+        {
+          "handle": "appear"
+        },
+        {
+          "advance": 50
+        }
+      ]
+    },
+    "dark": {
+      "theme": "dark",
+      "actions": [
+        {
+          "handle": "appear"
+        },
+        {
+          "advance": 50
+        }
+      ]
+    },
+    "progress": {
+      "actions": [
+        {
+          "handle": "appear"
+        },
+        {
+          "advance": 50
+        },
+        {
+          "tap": "tray-progress"
+        }
+      ]
+    },
+    "needs": {
+      "actions": [
+        {
+          "handle": "appear"
+        },
+        {
+          "advance": 50
+        },
+        {
+          "tap": "tray-needs"
+        }
+      ]
+    }
+  }
+}

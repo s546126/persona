@@ -1,0 +1,498 @@
+title "Sidebar"
+meta width = 284
+meta height = 800
+import motion
+import hub
+
+// The web sidebar (web/src/views/Sidebar*.tsx) in its measured geometry: the assistant header, the page list with
+// "More", the "Persona chats" group (main chat and a card of recent chats), the "Agents" tree grouped by to-do, History,
+// and the connection footer.
+state current = "persona"
+state currentChat = ""
+state needsYou = 0
+state inboxCount = 0
+state todosCount = 0
+state link = "connecting"
+state hubName = ""
+state conversations = ["main": nil, "directions": [], "pinned": [], "groups": [], "recent": [], "agents": [], "agentsBeyond": nil, "chatTotal": nil]
+state directionMarkVisible = false
+state openWork = []
+state sidebarOmitted = []
+state sidebarEnabled = []
+state sidebarVisible = false
+state reduceMotion = false from motion.reduced()
+state chromeInset = 0
+state now = 0
+state machinesHint = ""
+state quotaName = ""
+state quotaLeft = -1
+state moreOpen = false
+// The More page the user folded the section on: it opens by itself again on another one.
+state moreFoldedOn = ""
+state agentFilter = "all"
+
+let morePages = ["machines", "kb", "starred", "routines", "settings"]
+
+func isPrimary(route) = route == "persona" || route == "agent-list"
+func isNotOmitted(route) = indexOf(sidebarOmitted, route) < 0 &&
+    (route != "agent-list" || indexOf(sidebarOmitted, "agents") < 0)
+func showsEntry(route) = isNotOmitted(route) && (isPrimary(route) || indexOf(sidebarEnabled, route) >= 0)
+func named(title, fallback) = title == "" ? l10n(fallback) : title
+// openWork holds the to-dos the user folded; a to-do starts open, as on the web.
+func isOpen(id) = indexOf(openWork, id) < 0
+func toggleWork(id) {
+    if isOpen(id) { openWork.append(id) }
+    else { openWork = filter(openWork, key => key != id) }
+}
+// The machine page belongs to Resources.
+func sel(route) = current == route || (route == "machines" && current == "machine")
+let moreEntries = ["health", "workspace-board", "review-center", "routines", "kb", "meetings", "machines", "starred", "settings"]
+func hasMore() = count(filter(moreEntries, route => showsEntry(route))) > 0
+func moreShown() = moreOpen || (moreFoldedOn != current && (indexOf(morePages, current) >= 0 || current == "machine"))
+func toggleMore() {
+    let shown = moreShown()
+    moreOpen = !shown
+    moreFoldedOn = shown ? current : ""
+}
+func chats() = filter([conversations.main] + (conversations.directions ?? []) + (conversations.pinned ?? []) + reduce(conversations.groups ?? [], [], (acc, group) => acc + group.chats) + (conversations.recent ?? []), row => row != nil)
+func work() = reduce(chats(), [], (acc, row) => acc + map(row.tasks ?? [], task => ["key": "chat-\(row.id)-\(task.id)", "task": task]))
+func attentionRank(state) = state == "needs_you" ? 0 : state == "working" ? 1 : 2
+// conversations.agents: the Agents no chat here holds; agentsBeyond: how many more of a state there are than it takes.
+func looseAgents() = reduce(chats(), [], (acc, row) => acc + map(row.agents ?? [], agent => ["key": "chat-\(row.id)-\(agent.id)", "agent": agent])) +
+    map(conversations.agents ?? [], agent => ["key": "own-\(agent.id)", "agent": agent])
+// The manager's rank (docs/protocol/agent-states.md "Rank"); an Agent inside a chat has no view, only a state.
+func agentRank(agent) = agent.rank ?? (agent.state == "needs_you" ? 10 : agent.state == "unread" ? 20 : agent.state == "working" ? 30 : 40)
+// A muted or quiet Agent shows that it waits, and stays out of Needs you: the number and the filter leave out the same.
+func inState(agent, state) = (agent.state ?? "") == state && (state != "needs_you" || agent.counted != false)
+func workState(task) = task.state ?? ""
+// A to-do is in a state when it or an Agent under it is: the hub never calls a to-do unread, only its Agents. The chips
+// count to-dos and loose Agents, each once, and the filter lists the same ones.
+func hasState(task, state) = workState(task) == state || count(filter(task.agents ?? [], agent => inState(agent, state))) > 0
+func countState(state) = count(filter(work(), w => hasState(w.task, state))) + count(filter(looseAgents(), a => inState(a.agent, state))) + (conversations.agentsBeyond[state] ?? 0)
+func stateLabel(state) = state == "working" ? l10n("State.Working") : state == "needs_you" ? l10n("State.NeedsYou") : state == "unread" ? l10n("Sidebar.Unread") : state == "error" ? l10n("State.Error") : ""
+// What a chat's row stands for in words, for VoiceOver and the pointer: the row itself draws only a dot and one number.
+func workStatus(row) = join(filter([
+    row.running == true ? l10n("Sidebar.Working") : "",
+    row.needsYou > 0 ? l10n("Sidebar.NeedsYou", row.needsYou) : "",
+    row.stuck > 0 ? l10n("Sidebar.Stuck", row.stuck) : "",
+    row.review > 0 ? l10n("Sidebar.Review", row.review) : "",
+    row.userCheck > 0 ? l10n("Sidebar.UserCheck", row.userCheck) : ""
+], word => word != ""), " · ")
+func chipName(value) = value == "all" ? l10n("Sidebar.All") : stateLabel(value)
+func stateInk(state) = state == "working" ? cOrange : state == "needs_you" ? cBadge : cInk3
+func dotColor(state) = state == "working" ? cOrange : state == "needs_you" ? "#007aff|#0a84ff" : state == "unread" ? "#30a46c|#30a46c" : state == "error" ? cRed : cInk3
+func ago(t) = t > 0 && now > 0 ? relativeDate(t, now) : ""
+func linkText() = link == "live" ? l10n("Link.Online") : link == "connecting" ? l10n("Link.Connecting") : link == "app_too_old" ? l10n("Link.AppTooOld") : link == "hub_too_old" ? l10n("Link.HubTooOld") : l10n("Link.Retrying")
+func linkColor() = link == "live" ? cGreen : (link == "connecting" || link == "app_too_old" || link == "hub_too_old") ? cOrange : cRed
+func badgeLabel(route, n) = route == "home" ? l10n("Sidebar.AgentsNeedYou", n) : route == "inbox" ? l10n("Sidebar.InboxUnread", n) : route == "todos" ? l10n("Sidebar.TodosNeedYou", n) : "\(n)"
+
+let activityRingPath = "M10 1 C15 1 19 5 19 10 C19 15 15 19 10 19 C5 19 1 15 1 10 C1 5 5 1 10 1 Z"
+
+// The working ring. It stands still while the sidebar is hidden or Reduce Motion is on.
+component ActivityRing(size) {
+    if sidebarVisible && !reduceMotion {
+        Path(activityRingPath).border(cOrange, width: 1.8).stroke(start: 0, end: 0.3).lineCap("round")
+            .frame(width: size, height: size).keyframes(rotation: [0, 360], duration: 1, repeat: true, curve: "linear")
+    } else {
+        Path(activityRingPath).border(cOrange, width: 1.8).stroke(start: 0, end: 0.3).lineCap("round").frame(width: size, height: size)
+    }
+}
+
+component StateDot(state) {
+    if state == "working" {
+        ActivityRing(size: 11)
+    } else {
+        Circle().fill(dotColor(state)).frame(width: 7, height: 7)
+    }
+}
+
+component NavItem(route, title, symbol, badge = 0, indent = 0, hint = "") {
+    if showsEntry(route) {
+        HStack(spacing: 8) {
+            Image(symbol).frame(width: 14, height: 14).color(sel(route) ? cInk : cNav)
+            Text(title).font(size: 13, weight: sel(route) ? .medium : .regular).color(sel(route) ? cInk : cNav).lineLimit(1).grow()
+            if badge > 0 { CountBadge(n: badge, label: badgeLabel(route, badge)) }
+            else if hint != "" { Text(hint).font(size: 11).color(cInk3) }
+        }.padding(h: 8).frame(height: 32).fillWidth().background(sel(route) ? cHover2 : "clear").cornerRadius(7)
+            .hoverColor(cHover).margin(leading: indent).onTap { current = route; emit("navigate", route) }
+            .accessibilityLabel(title).accessibilitySelected(sel(route)).id("nav-\(route)")
+    }
+}
+
+// A page the app has no native screen for: it opens in the browser. `page` is its key in the hub's navigation
+// preferences, so a page the user hid stays hidden here too.
+component WebItem(key, page, path, title, symbol) {
+    if showsEntry(page) {
+        HStack(spacing: 8) {
+            Image(symbol).frame(width: 14, height: 14).color(cNav)
+            Text(title).font(size: 13).color(cNav).lineLimit(1).grow()
+        }.padding(h: 8).frame(height: 32).fillWidth().cornerRadius(7).hoverColor(cHover).margin(leading: 12)
+            .onTap { emit("openPath", path) }.accessibilityLabel(title).id("web-\(key)")
+    }
+}
+
+component ConversationRow(row, symbol = "", badge = false) {
+    let title = named(row.title, "Sidebar.UntitledChat")
+    let status = workStatus(row)
+    let attention = row.needsYou + row.stuck + row.review + row.userCheck
+    let glyph = symbol != "" && !row.running && attention == 0
+    HStack(spacing: glyph ? 6 : 11) {
+        if glyph { Image(symbol).frame(width: 12, height: 12).color(cInk3) } else { StateDot(state: row.running ? "working" : row.needsYou > 0 ? "needs_you" : "") }
+        Text(title).font(size: 13).color(cInk).lineLimit(1).grow()
+        // A direction kept among pinned or recent chats carries the direction badge when it is external or the user
+        // opted in; as on the web, the badge trails the title and leaves the row's own glyph or state dot alone.
+        if badge && row.isDirection == true && (row.external == true || directionMarkVisible) {
+            Image("arrow.triangle.turn.up.right.diamond").frame(width: 11, height: 11).color(cInk3)
+                .accessibilityLabel(l10n("Layout.Secondary.core/navigation.conversation-row-direction-badge")).id("direction-\(row.id)")
+        }
+        // Blue only for what needs the user, as on the web; stuck, in review and to verify are counted in grey.
+        if attention > 0 { Pill(text: "\(attention)", tone: row.needsYou > 0 ? "accent" : "secondary") }
+    }.padding(leading: 16, trailing: 12).frame(height: 33).fillWidth().background(currentChat == row.id ? cHover2 : "clear")
+        .cornerRadius(8).hoverColor(cHover).onTap { if row.path != "" { emit("openPath", row.path) } }
+        .accessibilityLabel(title).accessibilityValue(status).accessibilitySelected(currentChat == row.id).tooltip(status).id("chat-\(row.id)")
+}
+
+component AgentRow(agent, key) {
+    let title = named(agent.title, "Sidebar.Agent")
+    HStack(spacing: 8) {
+        ZStack {
+            Rect().fill(contains(lower(str(agent.agent ?? agent.launcher ?? "")), "claude") ? "#d97757|#e08a6c" : contains(lower(str(agent.agent ?? agent.launcher ?? "")), "codex") ? cInk : cHover2).cornerRadius(5)
+            Image(contains(lower(str(agent.agent ?? agent.launcher ?? "")), "claude") ? "staroflife.fill" : "terminal").frame(width: 11, height: 11)
+                // White only on Claude's own colour: Codex's ink tile and the grey one of the others change with the theme.
+                .color(contains(lower(str(agent.agent ?? agent.launcher ?? "")), "codex") ? cSurface : contains(lower(str(agent.agent ?? agent.launcher ?? "")), "claude") ? .white : cInk2)
+        }.frame(width: 20, height: 20)
+        StateDot(state: agent.state ?? "")
+        Text(title).font(size: 13, weight: (agent.state ?? "") == "" ? .regular : .medium).color(cInk).lineLimit(1).grow()
+        if inState(agent, "needs_you") { CountBadge(n: 1) }
+        else if ago(agent.updated ?? 0) != "" { Text(ago(agent.updated ?? 0)).font(size: 11.5).color(cInk3).lineLimit(1) }
+    }.padding(leading: 21 + 8 * min(3, agent.depth ?? 0), trailing: 8).frame(height: 33).fillWidth().cornerRadius(7).hoverColor(cHover)
+        .onTap { emit("openPath", agent.path) }.accessibilityLabel(title).accessibilityValue(stateLabel(agent.state ?? "")).tooltip(stateLabel(agent.state ?? "")).id("agent-\(key)")
+}
+
+component TaskGroup(task, key) {
+    let title = named(task.title, "Sidebar.UntitledTask")
+    VStack(spacing: 0, alignment: .leading) {
+        HStack(spacing: 6) {
+            Button { Image(isOpen(key) ? "chevron.down" : "chevron.right").frame(width: 9, height: 9).color(cInk3) }
+                .onTap { toggleWork(key) }.frame(width: 12, height: 26)
+                .accessibilityLabel(isOpen(key) ? l10n("Sidebar.CollapseWork", title) : l10n("Sidebar.ExpandWork", title))
+                .tooltip(isOpen(key) ? l10n("Sidebar.CollapseWork", title) : l10n("Sidebar.ExpandWork", title)).id("fold-\(key)")
+            HStack(spacing: 6) {
+                Image("square").frame(width: 11, height: 11).color(cInk3)
+                Text(title).font(size: 12, weight: .medium).color(cInk).lineLimit(1).grow()
+                if stateLabel(workState(task)) != "" { Text(stateLabel(workState(task))).font(size: 11, weight: .semibold).color(stateInk(workState(task))).lineLimit(1) }
+            }.frame(height: 26).grow().onTap { emit("openPath", task.path) }
+                .accessibilityLabel(title).accessibilityValue(stateLabel(workState(task))).id("task-\(key)")
+        }.padding(leading: 6, trailing: 8).frame(height: 26).fillWidth().cornerRadius(7).hoverColor(cHover)
+        if isOpen(key) {
+            for agent in slice(task.agents ?? [], 0, 20) key agent.id { AgentRow(agent: agent, key: "\(key)-\(agent.id)") }
+        }
+    }
+}
+
+component GroupName(text) {
+    HStack(spacing: 4) {
+        Text(text).font(size: 16, weight: .semibold).color(cInk).lineLimit(1)
+        Image("chevron.down").frame(width: 10, height: 10).color(cInk3)
+        Spacer()
+    }.frame(height: 28)
+}
+
+// With a route, the name opens it. Only the name is tappable, never the whole line: VoiceOver takes a tappable view for
+// one element, and the actions beside the name would lose their own.
+component GroupTitle(text, top, route = "", name = "") {
+    HStack(spacing: 4) {
+        if route != "" {
+            GroupName(text: text).grow().onTap { current = route; emit("navigate", route) }.accessibilityLabel(text).id(name)
+        } else {
+            GroupName(text: text).grow()
+        }
+        slot actions { Spacer().frame(width: 1, height: 1) }
+    }.padding(leading: 8, trailing: 4).frame(height: 28).fillWidth().margin(top: top)
+}
+
+component FilterChip(value, n = 0) {
+    HStack(spacing: 4) {
+        if value == "all" { Text(l10n("Sidebar.All")).font(size: 11.5, weight: .medium).color(agentFilter == value ? cInk : cInk3) }
+        else {
+            if value == "needs_you" { Circle().border(dotColor(value), width: 1.5).frame(width: 8, height: 8) }
+            else { StateDot(state: value) }
+            Text("\(n)").font(size: 11.5).color(cInk3).id("filter-\(value)-count")
+        }
+    }.padding(h: 8).frame(height: 24).background(agentFilter == value ? cSurface : "clear").cornerRadius(12)
+        .onTap { agentFilter = agentFilter == value ? "all" : value }
+        .accessibilityLabel(chipName(value)).accessibilityValue(value == "all" ? "" : "\(n)")
+        .tooltip(value == "all" ? "" : "\(chipName(value)) \(n)").accessibilitySelected(agentFilter == value).id("filter-\(value)")
+}
+
+// The bottom usage row and its popover (web/src/views/UsageBars.tsx `UsageBars`, UsagePopover.tsx): the row is a
+// button with the web's hover fill; a click opens the subscription limits above it, a second click, a click outside or
+// Escape closes it. The popover lists every live account of GET /api/v1/usage/windows, grouped by provider.
+state quotaProvider = ""
+state usageOpen = false
+state usageAccounts = []
+state usageLoaded = false
+state usageFailed = false
+
+func markOf(provider, name) = (lower(trim(str(provider ?? ""))) == "agy" || lower(trim(str(provider ?? ""))) == "antigravity" || contains(lower(str(name ?? "")), "antigravity") || contains(lower(str(name ?? "")), "google ai")) ? "agy"
+    : (lower(trim(str(provider ?? ""))) == "gemini" || contains(lower(str(name ?? "")), "gemini")) ? "gemini"
+    : (lower(trim(str(provider ?? ""))) == "claude" || contains(lower(str(name ?? "")), "claude")) ? "claude"
+    : (lower(trim(str(provider ?? ""))) == "codex" || lower(trim(str(provider ?? ""))) == "openai" || contains(lower(str(name ?? "")), "codex") || contains(lower(str(name ?? "")), "chatgpt")) ? "codex"
+    : lower(trim(str(provider ?? ""))) != "" ? lower(trim(str(provider ?? ""))) : lower(str(name ?? ""))
+func letterOf(name) = upper(substring(trim(str(name ?? "")), 0, 1))
+func leftOf(w) = max(0, 100 - (w.used_percent ?? 0))
+func toneOf(v) = v < 10 ? cRed : v < 25 ? cOrange : cGreen
+func winLabelOf(w) = (w.label ?? "") != "" ? w.label : (w.window_minutes ?? 0) >= 1440 ? l10n("Machines.Days", round((w.window_minutes ?? 0) / 1440)) : l10n("Machines.Hours", round((w.window_minutes ?? 0) / 60))
+func usageProviderId(a) = lower(trim(str(a.provider ?? ""))) == "agy" ? "antigravity" : lower(trim(str(a.provider ?? "")))
+func usageLive() = filter(usageAccounts, a => count(a.windows ?? []) > 0)
+func usageProviders() = unique(map(usageLive(), a => usageProviderId(a)))
+func usageOf(p) = filter(usageLive(), a => usageProviderId(a) == p)
+func rowMark() = markOf(quotaProvider, quotaName)
+
+async func toggleUsage() {
+    if usageOpen { usageOpen = false }
+    else {
+        usageOpen = true
+        usageLoaded = false
+        usageFailed = false
+        try {
+            let w = await hub.get("/api/v1/usage/windows")
+            usageAccounts = w.accounts ?? []
+        } catch err {
+            usageFailed = true
+        }
+        usageLoaded = true
+    }
+}
+
+// The web's strip ring (UsageBars `StripRing`): a ring in the remaining tone with the provider mark inside.
+component QuotaRing(mark, name, left, size = 18) {
+    ZStack {
+        Circle().border(cLineStrong, width: 2).frame(width: size - 2, height: size - 2)
+        if left > 0 {
+            Path(activityRingPath).border(toneOf(left), width: 2).stroke(start: 0, end: left / 100).lineCap("round").frame(width: size * 0.9, height: size * 0.9)
+        }
+        if mark == "claude" { Svg("""<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#D97757" d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg>""").frame(width: size * 0.55, height: size * 0.55) }
+        else if mark == "codex" { Svg("""<svg width="358" height="358" viewBox="179 179 358 358" fill="none" xmlns="http://www.w3.org/2000/svg"> <path d="M508.749 317.399C516.777 287.314 508.991 253.884 485.389 230.282C461.788 206.681 428.36 198.895 398.273 206.923C376.231 184.928 343.39 174.956 311.148 183.596C278.906 192.234 255.45 217.292 247.36 247.361C217.291 255.451 192.233 278.91 183.595 311.149C174.957 343.391 184.927 376.232 206.924 398.274C198.896 428.359 206.683 461.789 230.284 485.391C253.885 508.992 287.313 516.779 317.401 508.75C339.442 530.745 372.286 540.717 404.525 532.079C436.767 523.441 460.223 498.384 468.313 468.315C498.383 460.224 523.44 436.766 532.078 404.526C540.716 372.285 530.747 339.443 508.749 317.402V317.399ZM470.899 244.776C486.892 260.77 493.488 282.601 490.687 303.412L415.577 260.046C412.411 258.218 408.509 258.218 405.345 260.046L317.401 310.82V277.526C317.401 275.191 318.652 273.005 320.676 271.837L387.644 233.174C414.178 218.353 448.346 222.223 470.901 244.776H470.899ZM357.837 311.144L398.275 334.491V381.185L357.837 404.532L317.398 381.185V334.491L357.837 311.144ZM264.776 269.693C265.207 239.305 285.644 211.649 316.453 203.393C338.3 197.54 360.505 202.744 377.127 215.573L302.014 258.937C298.848 260.764 296.898 264.144 296.898 267.798V369.346L268.065 352.699C266.043 351.531 264.776 349.353 264.776 347.017V269.691V269.693ZM203.391 316.454C209.244 294.608 224.854 277.978 244.276 269.999V356.73C244.276 360.384 246.226 363.763 249.392 365.591L337.337 416.365L308.503 433.013C306.481 434.181 303.961 434.188 301.939 433.02L234.971 394.357C208.868 378.789 195.138 347.261 203.391 316.454ZM244.775 470.9C228.781 454.906 222.186 433.075 224.986 412.264L300.096 455.63C303.263 457.457 307.164 457.457 310.328 455.63L398.273 404.856V438.149C398.273 440.485 397.022 442.671 394.997 443.839L328.029 482.502C301.495 497.322 267.327 493.452 244.772 470.9H244.775ZM450.897 445.982C450.466 476.371 430.029 504.027 399.22 512.283C377.373 518.136 355.168 512.932 338.547 500.102L413.659 456.738C416.826 454.911 418.775 451.532 418.775 447.877V346.329L447.609 362.977C449.631 364.145 450.897 366.323 450.897 368.659V445.985V445.982ZM512.282 399.221C506.429 421.068 490.819 437.697 471.397 445.676V358.946C471.397 355.292 469.448 351.912 466.281 350.085L378.336 299.311L407.17 282.663C409.192 281.495 411.712 281.487 413.734 282.655L480.702 321.318C506.805 336.887 520.536 368.415 512.282 399.221Z" fill="currentColor"/> </svg>""").frame(width: size * 0.55, height: size * 0.55).color(cInk) }
+        else if mark == "gemini" { Svg("""<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="#3186FF"></path><path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="url(#lobe-icons-gemini-0-_R_0_)"></path><path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="url(#lobe-icons-gemini-1-_R_0_)"></path><path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="url(#lobe-icons-gemini-2-_R_0_)"></path><defs><linearGradient gradientUnits="userSpaceOnUse" id="lobe-icons-gemini-0-_R_0_" x1="7" x2="11" y1="15.5" y2="12"><stop stop-color="#08B962"></stop><stop offset="1" stop-color="#08B962" stop-opacity="0"></stop></linearGradient><linearGradient gradientUnits="userSpaceOnUse" id="lobe-icons-gemini-1-_R_0_" x1="8" x2="11.5" y1="5.5" y2="11"><stop stop-color="#F94543"></stop><stop offset="1" stop-color="#F94543" stop-opacity="0"></stop></linearGradient><linearGradient gradientUnits="userSpaceOnUse" id="lobe-icons-gemini-2-_R_0_" x1="3.5" x2="17.5" y1="13.5" y2="12"><stop stop-color="#FABC12"></stop><stop offset=".46" stop-color="#FABC12" stop-opacity="0"></stop></linearGradient></defs></svg>""").frame(width: size * 0.55, height: size * 0.55) }
+        else if mark == "agy" { Svg("""<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z" fill="#3186FF"/><path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z" fill="url(#agy-green)"/><path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z" fill="url(#agy-yellow)"/><path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z" fill="url(#agy-red)"/><defs><radialGradient id="agy-green" cx="4.5" cy="9.5" r="10.5" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#00B95C"/><stop offset="1" stop-color="#00B95C" stop-opacity="0"/></radialGradient><radialGradient id="agy-yellow" cx="8.5" cy="3.5" r="7.5" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFE432"/><stop offset=".45" stop-color="#FBBC04"/><stop offset="1" stop-color="#FBBC04" stop-opacity="0"/></radialGradient><radialGradient id="agy-red" cx="16.8" cy="5.5" r="9" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FC413D"/><stop offset="1" stop-color="#FC413D" stop-opacity="0"/></radialGradient></defs></svg>""").frame(width: size * 0.55, height: size * 0.55) }
+        else {
+            ZStack {
+                Rect().fill(cInset).cornerRadius(3)
+                Text(letterOf(name)).font(size: size * 0.38, weight: .semibold).color(cInk2)
+            }.frame(width: size * 0.6, height: size * 0.6)
+        }
+    }.frame(width: size, height: size)
+}
+
+component UsageWindowRow(a, w) {
+    HStack(spacing: 8) {
+        Text(winLabelOf(w)).font(size: 12).color(cInk3).lineLimit(1).frame(minWidth: 28)
+        // A share of the track, whose width follows the label's and the sidebar's.
+        Progress(leftOf(w) / 100).tint(toneOf(leftOf(w))).background(cField).cornerRadius(3).frame(height: 6).grow()
+            .id("usage-bar-\(a.id ?? a.name ?? "")-\(w.label ?? "")")
+        Text("\(round(leftOf(w)))%").font(size: 12, weight: .semibold).color(leftOf(w) < 25 ? toneOf(leftOf(w)) : cInk).lineLimit(1)
+    }.frame(height: 22).fillWidth().id("usage-window-\(a.id ?? a.name ?? "")-\(w.label ?? "")")
+}
+
+component UsagePopover() {
+    VStack(spacing: 0, alignment: .leading) {
+        HStack(spacing: 6) {
+            Text(l10n("Sidebar.UsageTitle")).font(size: 13, weight: .semibold).color(cInk).lineLimit(1).grow()
+            Text(l10n("Machines.Left")).font(size: 11.5).color(cInk3)
+        }.padding(h: 12).frame(height: 34).fillWidth().border(cLine, bottom: 1)
+        VStack(spacing: 0, alignment: .leading) {
+                if !usageLoaded {
+                    Text(l10n("Sidebar.UsageLoading")).font(size: 12).color(cInk3).padding(h: 12, v: 12)
+                } else if usageFailed {
+                    Text(l10n("Sidebar.UsageFailed")).font(size: 12).color(cInk3).padding(h: 12, v: 12)
+                } else if count(usageLive()) == 0 {
+                    Text(l10n("Sidebar.UsageEmpty")).font(size: 12).color(cInk3).padding(h: 12, v: 12)
+                } else {
+                    for p in slice(usageProviders(), 0, 12) key p {
+                        for a in slice(usageOf(p), 0, 8) key (a.id ?? a.name ?? p) {
+                            HStack(spacing: 6) {
+                                QuotaRing(mark: markOf(a.provider, a.name), name: a.name ?? a.provider ?? "", left: reduce(a.windows ?? [], 100, (m, w) => min(m, leftOf(w))))
+                                Text(a.name ?? a.provider ?? "").font(size: 12, weight: .semibold).color(cInk).lineLimit(1).grow()
+                            }.margin(top: 10).fillWidth()
+                            for w in slice(a.windows ?? [], 0, 4) key "\(a.id ?? a.name ?? "")-\(w.label ?? "")" { UsageWindowRow(a: a, w: w) }
+                        }
+                    }
+                }
+            }.padding(h: 12, bottom: 12).fillWidth()
+        HStack(spacing: 4) {
+            Text(l10n("Sidebar.UsageComputers")).font(size: 12, weight: .medium).color(cInk3)
+            Image("chevron.right").frame(width: 9, height: 9).color(cInk3)
+            Spacer()
+        }.padding(h: 12).frame(height: 32).fillWidth().border(cLine, top: 1).hoverColor(cHover).pressColor(cHover2)
+            .onTap { usageOpen = false; emit("navigate", "machines") }.id("usage-computers")
+    }.fillWidth().background(cSurface).cornerRadius(12).border(cLine, 1).shadow(radius: 14, y: 4, opacity: 0.16)
+        .accessibilityLabel(l10n("Sidebar.UsageTitle")).id("usage-popover")
+}
+
+on key(name, modifiers) {
+    if name == "escape" && usageOpen { usageOpen = false }
+}
+
+ZStack(alignment: .bottom) {
+VStack(spacing: 0, alignment: .leading) {
+    HStack(spacing: 0) {
+        ZStack {
+            Circle().fill("#f4eadf|#332a26").frame(width: 32, height: 32)
+            PersonaAvatar(size: 26)
+            Circle().fill(linkColor()).border(cCanvas, width: 2).frame(width: 11, height: 11).offset(x: 12, y: 12)
+            if needsYou > 0 { Circle().fill("#007aff|#0a84ff").border(cCanvas, width: 2).frame(width: 9, height: 9).offset(x: 12, y: -12) }
+        }.frame(width: 32, height: 32)
+        VStack(spacing: 0, alignment: .leading) {
+            Text(l10n("Sidebar.Assistant")).font(size: 13, weight: .medium).color(cInk).lineLimit(1)
+            Text(link == "live" && hubName != "" ? "\(linkText()) · \(hubName)" : linkText()).font(size: 11).color(cInk3).lineLimit(1)
+        }.padding(leading: 10).onTap {
+            if link == "app_too_old" || link == "hub_too_old" { emit("showCompatibility") }
+        }.id("link")
+        Image("chevron.down").frame(width: 12, height: 12).color(cInk3).margin(leading: 10)
+        Spacer()
+        // The Mac has no search palette: the web's All chats page searches every conversation.
+        Button { Image("magnifyingglass").frame(width: 16, height: 16).color(cInk2) }.onTap { emit("openPath", "/history") }
+            .frame(width: 30, height: 30).cornerRadius(8).hoverColor(cHover).accessibilityLabel(l10n("Sidebar.Search")).tooltip(l10n("Sidebar.Search")).id("search")
+        Button { Image("square.grid.2x2").frame(width: 15, height: 15).color(cInk2) }.onTap { current = "home"; emit("navigate", "home") }
+            .frame(width: 30, height: 30).cornerRadius(8).hoverColor(cHover).accessibilityLabel(l10n("Nav.Overview")).tooltip(l10n("Nav.Overview")).id("overview")
+        Button { Image("sidebar.left").frame(width: 15, height: 15).color(cInk2) }.onTap { emit("toggleSidebar") }
+            .frame(width: 30, height: 30).cornerRadius(8).hoverColor(cHover).accessibilityLabel(l10n("Sidebar.Hide")).tooltip(l10n("Sidebar.Hide")).id("hide")
+    }.padding(leading: 6, trailing: 0, top: 16 + chromeInset).frame(height: 48 + chromeInset).fillWidth()
+    ScrollView {
+        VStack(spacing: 1, alignment: .leading) {
+            NavItem(route: "home", title: l10n("Nav.Overview"), symbol: "square.grid.2x2", badge: needsYou)
+            NavItem(route: "inbox", title: l10n("Nav.Inbox"), symbol: "tray", badge: inboxCount)
+            NavItem(route: "todos", title: l10n("Nav.Todos"), symbol: "checkmark.square", badge: todosCount)
+            if hasMore() {
+                HStack(spacing: 8) {
+                    Image(moreShown() ? "chevron.down" : "chevron.right").frame(width: 11, height: 11).color(cNav)
+                    Text(l10n("Sidebar.More")).font(size: 13, weight: .medium).color(cNav).grow()
+                }.padding(leading: 11, trailing: 8).frame(height: 32).fillWidth().cornerRadius(7).hoverColor(cHover)
+                    .onTap { toggleMore() }.accessibilityLabel(l10n("Sidebar.More")).id("nav-more")
+            }
+            if hasMore() && moreShown() {
+                WebItem(key: "health", page: "health", path: "/health", title: l10n("Nav.Health"), symbol: "heart")
+                WebItem(key: "board", page: "workspace-board", path: "/workspace-board", title: l10n("Nav.Board"), symbol: "square.stack.3d.up")
+                WebItem(key: "reviews", page: "review-center", path: "/review-center", title: l10n("Nav.Reviews"), symbol: "doc")
+                NavItem(route: "routines", title: l10n("Nav.Routines"), symbol: "clock", indent: 12)
+                NavItem(route: "kb", title: l10n("Nav.Knowledge"), symbol: "book.closed", indent: 12)
+                WebItem(key: "meetings", page: "meetings", path: "/meetings", title: l10n("Nav.Meetings"), symbol: "person.2")
+                NavItem(route: "machines", title: l10n("Nav.Machines"), symbol: "display", indent: 12, hint: machinesHint)
+                NavItem(route: "starred", title: l10n("Nav.Starred"), symbol: "star", indent: 12)
+                NavItem(route: "settings", title: l10n("Nav.Settings"), symbol: "gearshape", indent: 12)
+            }
+            // Hiding Persona or Agents takes away its own entry only, as on the web, where neither is a page one can hide:
+            // the other chats and the work under them stay, so nothing that waits for the user goes with it.
+            VStack(spacing: 0, alignment: .leading) {
+                GroupTitle(text: l10n("Sidebar.PersonaChats"), top: 9) {
+                    slot actions {
+                        HStack(spacing: 0) {
+                            IconButton(symbol: "slider.horizontal.3", label: l10n("Sidebar.RowDisplay")).onTap { emit("openPath", "/settings") }.id("chats-display")
+                            IconButton(symbol: "square.and.pencil", label: l10n("Sidebar.NewChat")).onTap { emit("openPath", "/persona/new") }.id("chats-new")
+                        }
+                    }
+                }
+                if conversations.main != nil && showsEntry("persona") {
+                    let main = conversations.main
+                    let attention = main.needsYou + main.stuck + main.review + main.userCheck
+                    let status = workStatus(main)
+                    let active = current == "persona" && (currentChat == "" || currentChat == main.id)
+                    HStack(spacing: 6) {
+                        ZStack {
+                            PersonaAvatar(size: 18)
+                            if main.running { ZStack { ActivityRing(size: 22) }.frame(width: 22, height: 22).id("main-working") }
+                        }.frame(width: 22, height: 22)
+                        Text(l10n("Sidebar.MainChat")).font(size: 13, weight: .medium).color(cInk).lineLimit(1).grow()
+                        if attention > 0 { Pill(text: "\(attention)", tone: main.needsYou > 0 ? "accent" : "secondary") }
+                    }.padding(leading: 6, trailing: 8).frame(height: 32).fillWidth().background(active ? cHover2 : "clear").cornerRadius(7)
+                        .hoverColor(cHover).onTap { if main.path != "" { emit("openPath", main.path) } }
+                        .accessibilityLabel(l10n("Sidebar.MainChat")).accessibilityValue(status).accessibilitySelected(active).tooltip(status).margin(top: 2).id("chat-\(main.id)")
+                } else {
+                    NavItem(route: "persona", title: l10n("Nav.Persona"), symbol: "bubble.left.and.bubble.right")
+                }
+                let directions = conversations.directions ?? []
+                let pinned = conversations.pinned ?? []
+                let recent = conversations.recent ?? []
+                if count(directions) > 0 {
+                    Text(l10n("Sidebar.Directions")).font(size: 11.5, weight: .medium).color(cInk3).lineLimit(1).margin(top: 10, leading: 8).id("directions-title")
+                    VStack(spacing: 0, alignment: .leading) {
+                        for row in slice(directions, 0, 50) key row.id { ConversationRow(row: row, symbol: "arrow.triangle.turn.up.right.diamond") }
+                    }.padding(v: 4).background(cSurface).cornerRadius(11).fillWidth().margin(top: 4)
+                }
+                if count(pinned) > 0 {
+                    Text(l10n("Sidebar.Pinned")).font(size: 11.5, weight: .medium).color(cInk3).lineLimit(1).margin(top: 10, leading: 8).id("pinned-title")
+                    VStack(spacing: 0, alignment: .leading) {
+                        for row in slice(pinned, 0, 50) key row.id { ConversationRow(row: row, symbol: "pin", badge: true) }
+                    }.padding(v: 4).background(cSurface).cornerRadius(11).fillWidth().margin(top: 4)
+                }
+                for group in slice(conversations.groups ?? [], 0, 50) key group.tag {
+                    Text(group.tag).font(size: 11.5, weight: .medium).color(cInk3).lineLimit(1).margin(top: 10, leading: 8).id("group-\(group.tag)")
+                    VStack(spacing: 0, alignment: .leading) {
+                        for row in slice(group.chats, 0, 50) key row.id { ConversationRow(row: row, symbol: "folder", badge: true) }
+                    }.padding(v: 4).background(cSurface).cornerRadius(11).fillWidth().margin(top: 4)
+                }
+                VStack(spacing: 0, alignment: .leading) {
+                    for row in slice(recent, 0, 50) key row.id { ConversationRow(row: row, badge: true) }
+                    HStack(spacing: 4) {
+                        Text(l10n("Sidebar.ViewAllChats")).font(size: 12, weight: .medium).color(cInk3)
+                        Image("chevron.right").frame(width: 9, height: 9).color(cInk3)
+                        Spacer()
+                        // The hub's own total: the rows here are only a window of the chats. Older hubs send none.
+                        if conversations.chatTotal != nil { Text("\(conversations.chatTotal)").font(size: 10.5, weight: .medium).color(cInk3).id("all-chats-total") }
+                    }.padding(h: 12).frame(height: 32).fillWidth().onTap { emit("openPath", "/history") }.id("all-chats")
+                }.padding(v: 4).background(cSurface).cornerRadius(11).fillWidth().margin(top: 10)
+            }.border(cLine, top: 1).margin(top: 8).fillWidth()
+            VStack(spacing: 0, alignment: .leading) {
+                GroupTitle(text: l10n("Sidebar.Agents"), top: 17, route: "agent-list", name: "agents-title") {
+                    slot actions {
+                        HStack(spacing: 0) {
+                            IconButton(symbol: "flag", label: l10n("State.NeedsYou")).onTap { agentFilter = "needs_you" }.id("agents-flag")
+                            IconButton(symbol: "ellipsis", label: l10n("Sidebar.More")).onTap { emit("navigate", "agent-list") }.id("agents-more")
+                            IconButton(symbol: "plus", label: l10n("Sidebar.NewAgent")).onTap { emit("openPath", "/agents/new") }.id("agents-new")
+                        }
+                    }
+                }
+                HStack(spacing: 0) {
+                    FilterChip(value: "all")
+                    FilterChip(value: "needs_you", n: countState("needs_you"))
+                    FilterChip(value: "unread", n: countState("unread"))
+                    FilterChip(value: "working", n: countState("working"))
+                }.padding(2).background("#11111312|#f5f5f712").cornerRadius(14).margin(leading: 4, top: 6, bottom: 5)
+                for w in slice(sortBy(filter(work(), w => agentFilter == "all" || hasState(w.task, agentFilter)), w => attentionRank(workState(w.task))), 0, 30) key w.key { TaskGroup(task: w.task, key: w.key) }
+                // Quiet Agents already stop at 30 (ConversationSidebar); the rest are all here, up to 200 of a state.
+                for a in slice(sortBy(filter(looseAgents(), a => agentFilter == "all" || inState(a.agent, agentFilter)), a => agentRank(a.agent)), 0, 200) key a.key { AgentRow(agent: a.agent, key: a.key) }
+                if showsEntry("agent-list") {
+                    HStack(spacing: 8) {
+                        Image("waveform.path.ecg").frame(width: 14, height: 14).color(cNav)
+                        Text(l10n("Sidebar.History")).font(size: 13).color(cNav).lineLimit(1).grow()
+                    }.padding(h: 8).frame(height: 32).fillWidth().cornerRadius(7).hoverColor(cHover)
+                        .onTap { current = "agent-list"; emit("navigate", "agent-list") }
+                        .accessibilityLabel(l10n("Sidebar.History")).id("nav-agent-list")
+                }
+            }.border(cLine, top: 1).margin(top: 16).fillWidth()
+        }.padding(top: 14, bottom: 12).fillWidth()
+    }.grow()
+    if link != "live" {
+        HStack(spacing: 8) {
+            Circle().fill(linkColor()).frame(width: 7, height: 7)
+            Text(linkText()).font(size: 11.5).color(cNav).lineLimit(1).grow()
+        }.padding(h: 12).frame(height: 30).fillWidth().background(cSurface).cornerRadius(8).margin(bottom: 8).id("footer")
+    } else if quotaName != "" && quotaLeft >= 0 {
+        HStack(spacing: 6) {
+            QuotaRing(mark: rowMark(), name: quotaName, left: quotaLeft)
+            Text(quotaName).font(size: 12).color(cNav).lineLimit(1).grow()
+            Text("\(quotaLeft)%").font(size: 12, weight: .semibold).color(quotaLeft < 10 ? cRed : quotaLeft < 25 ? cOrange : cInk).lineLimit(1)
+        }.padding(h: 10).frame(height: 30).fillWidth().background(usageOpen ? cHover : cSurface).cornerRadius(12)
+            .hoverColor(cHover).pressColor(cHover2).onTap { await toggleUsage() }
+            .accessibilityLabel(l10n("Sidebar.UsageRow", quotaName, quotaLeft)).tooltip(l10n("Sidebar.UsageTitle")).margin(bottom: 8).id("footer")
+    }
+}.padding(h: 10)
+    if usageOpen && link == "live" && quotaName != "" && quotaLeft >= 0 {
+        Rect().fill("#00000000").fillWidth().fillHeight().onTap { usageOpen = false }.id("usage-scrim")
+        VStack(spacing: 0) {
+            Spacer()
+            UsagePopover()
+        }.padding(h: 10, bottom: 46).transition(.fade).zIndex(1)
+    }
+}.background(cCanvas).fillHeight()

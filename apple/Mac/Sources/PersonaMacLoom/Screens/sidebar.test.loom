@@ -1,0 +1,330 @@
+test "all built-in pages including settings are hidden by default while persona and agents stay visible" {
+    expect(element("nav-persona").exists && element("nav-agent-list").exists)
+    expect(!element("nav-home").exists && !element("nav-todos").exists && !element("nav-inbox").exists)
+    expect(!element("nav-machines").exists && !element("nav-kb").exists && !element("nav-starred").exists)
+    expect(!element("nav-routines").exists && !element("nav-settings").exists)
+}
+
+test "a click selects an enabled page and tells the host" {
+    set(sidebarEnabled: ["todos"])
+    tap("nav-todos")
+    expect(state("current") == "todos")
+    expectEvent("navigate", args: ["todos"])
+}
+
+test "the header's search opens All chats, whichever page is shown" {
+    set(current: "inbox")
+    tap("search")
+    expectEvent("openPath", args: ["/history"])
+}
+
+test "enabling and omitting built-in entries including settings follows v2 rules" {
+    set(sidebarEnabled: ["inbox", "settings"])
+    expect(element("nav-inbox").exists && element("nav-settings").exists)
+    tap("nav-inbox")
+    set(sidebarOmitted: ["inbox", "settings", "agents"])
+    expect(!element("nav-agent-list").exists)
+    expect(!element("nav-inbox").exists && !element("nav-settings").exists)
+    expect(state("current") == "inbox")
+    set(sidebarOmitted: [])
+    expect(element("nav-inbox").exists && element("nav-settings").exists)
+    set(sidebarEnabled: [])
+    expect(!element("nav-inbox").exists && !element("nav-settings").exists)
+}
+
+test "More opens by itself on one of its pages and opens web-only pages in the browser" {
+    set(sidebarEnabled: ["home", "inbox", "todos", "health", "workspace-board", "review-center", "routines", "kb", "meetings", "machines", "starred", "settings"])
+    expect(!element("nav-routines").exists)
+    set(current: "routines")
+    expect(element("nav-routines").exists && element("web-board").exists)
+    tap("web-board")
+    expectEvent("openPath", args: ["/workspace-board"])
+}
+
+test "More folds on one of its pages and opens again on another" {
+    set(sidebarEnabled: ["routines", "kb"])
+    set(current: "routines")
+    tap("nav-more")
+    expect(!element("nav-routines").exists)
+    tap("nav-more")
+    expect(element("nav-routines").exists)
+    tap("nav-more")
+    set(current: "kb")
+    expect(element("nav-kb").exists)
+}
+
+test "More is not drawn while none of its pages is enabled" {
+    expect(!element("nav-more").exists)
+    set(sidebarEnabled: ["home"])
+    expect(!element("nav-more").exists)
+    set(sidebarEnabled: ["kb"])
+    expect(element("nav-more").exists)
+    set(sidebarOmitted: ["kb"])
+    expect(!element("nav-more").exists)
+}
+
+test "a hidden page leaves More even when it opens in the browser" {
+    set(sidebarEnabled: ["home", "inbox", "todos", "health", "workspace-board", "review-center", "routines", "kb", "meetings", "machines", "starred", "settings"])
+    tap("nav-more")
+    expect(element("web-health").exists && element("web-board").exists && element("web-reviews").exists && element("web-meetings").exists)
+    set(sidebarOmitted: ["health", "workspace-board", "review-center", "meetings"])
+    expect(!element("web-health").exists && !element("web-board").exists && !element("web-reviews").exists && !element("web-meetings").exists)
+    expect(element("nav-settings").exists)
+}
+
+test "View all chats opens All chats and shows only the hub's total" {
+    set(conversations: ["main": nil, "directions": [], "pinned": [], "recent": []])
+    expect(!element("all-chats-total").exists)
+    tap("all-chats")
+    expectEvent("openPath", args: ["/history"])
+    set(conversations: ["main": nil, "directions": [], "pinned": [], "recent": [], "chatTotal": 0])
+    expect(element("all-chats-total").exists)
+}
+
+test "the Needs you badge follows the count when enabled" {
+    set(sidebarEnabled: ["home"], needsYou: 3)
+    expect(element("nav-home").exists)
+}
+
+test "to-do work is listed open under Agents and folds" {
+    set(conversations: ["main": ["id": "main", "path": "/persona/main", "running": true, "needsYou": 2,
+        "stuck": 0, "review": 0, "userCheck": 0, "agents": [], "tasks": [["id": "task", "title": "Plan a picnic",
+            "path": "/todos/task", "state": "working", "agents": [["id": "a1", "path": "/s/node/agent", "title": "Find a park", "state": "working"]]]]],
+        "directions": [], "pinned": [], "recent": []])
+    expect(!element("nav-persona").exists && element("chat-main").exists)
+    set(sidebarOmitted: ["persona"])
+    expect(!element("nav-persona").exists && !element("chat-main").exists)
+    set(sidebarOmitted: [])
+    expect(element("task-chat-main-task").exists && element("agent-chat-main-task-a1").exists)
+    tap("agent-chat-main-task-a1")
+    expectEvent("openPath", args: ["/s/node/agent"])
+    tap("fold-chat-main-task")
+    expect(!element("agent-chat-main-task-a1").exists)
+    tap("task-chat-main-task")
+    expectEvent("openPath", args: ["/todos/task"])
+    set(conversations: ["main": nil, "directions": [], "pinned": [], "recent": []])
+    expect(element("nav-persona").exists && !element("chat-main").exists)
+}
+
+test "hiding Persona or Agents leaves the work that waits for the user" {
+    set(conversations: ["main": ["id": "main", "path": "/persona/main", "running": false, "needsYou": 1, "stuck": 0, "review": 0,
+        "userCheck": 0, "agents": [], "tasks": [["id": "t1", "title": "Pick a date", "path": "/todos/t1", "state": "needs_you", "agents": []]]],
+        "directions": [["id": "d1", "path": "/persona/d1", "title": "Trip", "running": false, "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []]],
+        "pinned": [["id": "p1", "path": "/persona/p1", "title": "Checklist", "running": false, "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []]],
+        "recent": [["id": "r1", "path": "/persona/r1", "title": "Dinner", "running": false, "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []]]])
+    set(sidebarOmitted: ["persona", "agents"])
+    expect(!element("chat-main").exists && !element("nav-persona").exists && !element("nav-agent-list").exists)
+    expect(element("chat-d1").exists && element("chat-p1").exists && element("chat-r1").exists && element("task-chat-main-t1").exists)
+    set(sidebarOmitted: [])
+    expect(element("chat-main").exists && element("nav-agent-list").exists)
+}
+
+test "the Agents title and each of its buttons do their own thing" {
+    set(current: "inbox")
+    tap("agents-flag")
+    expect(state("agentFilter") == "needs_you" && state("current") == "inbox")
+    expectEvent("navigate", count: 0)
+    tap("agents-new")
+    expectEvent("openPath", args: ["/agents/new"], count: 1)
+    expectEvent("navigate", count: 0)
+    tap("agents-title")
+    expect(state("current") == "agent-list")
+    expectEvent("navigate", args: ["agent-list"], count: 1)
+}
+
+test "Agents outside every chat are counted, listed and filtered" {
+    set(conversations: ["main": nil, "directions": [], "pinned": [], "recent": [], "agents": [
+        ["id": "/s/m/a1", "path": "/s/m/a1", "title": "Compare inns", "state": "needs_you", "depth": 0, "updated": 0],
+        ["id": "/s/m/a2", "path": "/s/m/a2", "title": "Sort photos", "state": "working", "depth": 0, "updated": 0],
+        ["id": "/s/m/a3", "path": "/s/m/a3", "title": "Pick a cover", "state": "unread", "depth": 0, "updated": 0],
+        ["id": "/s/m/a4", "path": "/s/m/a4", "title": "Read the lease", "state": "idle", "depth": 0, "updated": 0]]])
+    expect(element("filter-needs_you-count").text == "1" && element("filter-unread-count").text == "1" && element("filter-working-count").text == "1")
+    expect(element("agent-own-/s/m/a1").exists && element("agent-own-/s/m/a4").exists)
+    tap("filter-unread")
+    expect(element("agent-own-/s/m/a3").exists && !element("agent-own-/s/m/a1").exists)
+    tap("agent-own-/s/m/a3")
+    expectEvent("openPath", args: ["/s/m/a3"])
+}
+
+test "an Agent that waits without being counted shows it and stays out of Needs you" {
+    set(conversations: ["main": nil, "directions": [], "pinned": [], "recent": [], "agents": [
+        ["id": "/s/m/a1", "path": "/s/m/a1", "title": "Asks", "state": "needs_you", "counted": true, "rank": 10, "depth": 0, "updated": 0],
+        ["id": "/s/m/a2", "path": "/s/m/a2", "title": "Muted", "state": "needs_you", "counted": false, "rank": 19, "depth": 0, "updated": 0]]])
+    expect(element("filter-needs_you-count").text == "1" && element("agent-own-/s/m/a2").exists)
+    tap("filter-needs_you")
+    expect(element("agent-own-/s/m/a1").exists && !element("agent-own-/s/m/a2").exists)
+}
+
+test "an uncounted Agent does not put its to-do under Needs you" {
+    set(conversations: ["main": ["id": "main", "path": "/persona/main", "running": false, "needsYou": 0, "stuck": 0, "review": 0, "userCheck": 0, "agents": [],
+        "tasks": [["id": "t1", "title": "One", "path": "/todos/t1", "state": "working", "agents": [["id": "/s/m/a1", "path": "/s/m/a1", "title": "Muted", "state": "needs_you", "counted": false, "rank": 19]]],
+            ["id": "t2", "title": "Two", "path": "/todos/t2", "state": "working", "agents": [["id": "/s/m/a2", "path": "/s/m/a2", "title": "Asks", "state": "needs_you", "counted": true, "rank": 10]]]]],
+        "directions": [], "pinned": [], "recent": []])
+    expect(element("filter-needs_you-count").text == "1")
+    tap("filter-needs_you")
+    expect(element("task-chat-main-t2").exists && !element("task-chat-main-t1").exists)
+}
+
+test "a chip counts the Agents the list has no room for" {
+    set(conversations: ["main": nil, "directions": [], "pinned": [], "recent": [], "agentsBeyond": ["unread": 40], "agents": [
+        ["id": "/s/m/a1", "path": "/s/m/a1", "title": "One", "state": "unread", "counted": false, "rank": 20, "depth": 0, "updated": 0]]])
+    expect(element("filter-unread-count").text == "41" && element("filter-working-count").text == "0")
+}
+
+test "Recent goes on past a dozen chats" {
+    set(conversations: ["main": nil, "directions": [], "pinned": [], "recent": [
+        ["id": "r1", "path": "/persona/r1", "title": "Chat 1", "running": false, "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []],
+        ["id": "r2", "path": "/persona/r2", "title": "Chat 2", "running": false, "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []],
+        ["id": "r3", "path": "/persona/r3", "title": "Chat 3", "running": false, "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []],
+        ["id": "r4", "path": "/persona/r4", "title": "Chat 4", "running": false, "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []],
+        ["id": "r5", "path": "/persona/r5", "title": "Chat 5", "running": false, "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []],
+        ["id": "r6", "path": "/persona/r6", "title": "Chat 6", "running": false, "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []],
+        ["id": "r7", "path": "/persona/r7", "title": "Chat 7", "running": false, "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []],
+        ["id": "r8", "path": "/persona/r8", "title": "Chat 8", "running": false, "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []],
+        ["id": "r9", "path": "/persona/r9", "title": "Chat 9", "running": false, "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []],
+        ["id": "r10", "path": "/persona/r10", "title": "Chat 10", "running": false, "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []],
+        ["id": "r11", "path": "/persona/r11", "title": "Chat 11", "running": false, "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []],
+        ["id": "r12", "path": "/persona/r12", "title": "Chat 12", "running": false, "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []],
+        ["id": "r13", "path": "/persona/r13", "title": "Chat 13", "running": false, "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []],
+        ["id": "r14", "path": "/persona/r14", "title": "Chat 14", "running": false, "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []]]])
+    expect(element("chat-r13").exists && element("chat-r14").exists)
+}
+
+test "the main chat's avatar carries the working ring while it runs, moving or still" {
+    set(sidebarVisible: true, conversations: ["main": ["id": "main", "path": "/persona/main", "running": true, "needsYou": 0,
+        "stuck": 0, "review": 0, "userCheck": 0, "agents": [], "tasks": []], "directions": [], "pinned": [], "recent": []])
+    expect(element("main-working").exists)
+    set(reduceMotion: true)
+    expect(element("main-working").exists)
+    set(conversations: ["main": ["id": "main", "path": "/persona/main", "running": false, "needsYou": 0,
+        "stuck": 0, "review": 0, "userCheck": 0, "agents": [], "tasks": []], "directions": [], "pinned": [], "recent": []])
+    expect(element("chat-main").exists && !element("main-working").exists)
+}
+
+test "the Agents filter keeps the work in one state" {
+    set(conversations: ["main": ["id": "main", "path": "/persona/main", "running": false, "needsYou": 0,
+        "stuck": 0, "review": 0, "userCheck": 0, "agents": [], "tasks": [
+            ["id": "t1", "title": "One", "path": "/todos/t1", "state": "working", "agents": []],
+            ["id": "t2", "title": "Two", "path": "/todos/t2", "state": "needs_you", "agents": []]]],
+        "directions": [], "pinned": [], "recent": []])
+    expect(element("task-chat-main-t1").exists && element("task-chat-main-t2").exists)
+    tap("filter-needs_you")
+    expect(!element("task-chat-main-t1").exists && element("task-chat-main-t2").exists)
+    tap("filter-all")
+    expect(element("task-chat-main-t1").exists)
+}
+
+test "the unread filter finds to-dos through their Agents, sub-agents included, and counts what it lists" {
+    set(conversations: ["main": ["id": "main", "path": "/persona/main", "running": false, "needsYou": 0,
+        "stuck": 0, "review": 0, "userCheck": 0, "agents": [], "tasks": [
+            ["id": "t1", "title": "One", "path": "/todos/t1", "state": "review", "agents": [
+                ["id": "/s/m/a1", "path": "/s/m/a1", "title": "Lead", "state": "unread", "depth": 0, "updated": 0],
+                ["id": "/s/m/a2", "path": "/s/m/a2", "title": "Helper", "state": "unread", "depth": 1, "updated": 0]]],
+            ["id": "t2", "title": "Two", "path": "/todos/t2", "state": "waiting", "agents": [
+                ["id": "/s/m/a3", "path": "/s/m/a3", "title": "Lead", "state": "idle", "depth": 0, "updated": 0],
+                ["id": "/s/m/a4", "path": "/s/m/a4", "title": "Helper", "state": "unread", "depth": 1, "updated": 0]]],
+            ["id": "t3", "title": "Three", "path": "/todos/t3", "state": "planned", "agents": []]]],
+        "directions": [], "pinned": [], "recent": []])
+    expect(element("filter-unread-count").text == "2" && element("filter-needs_you-count").text == "0")
+    tap("filter-unread")
+    expect(element("task-chat-main-t1").exists && element("task-chat-main-t2").exists && !element("task-chat-main-t3").exists)
+}
+
+test "directions and ordinary pinned conversations render in separate sections" {
+    set(conversations: [
+        "main": nil,
+        "directions": [["id": "dir-1", "path": "/persona/dir-1", "title": "Product direction", "running": false,
+            "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []]],
+        "pinned": [["id": "pin-1", "path": "/persona/pin-1", "title": "Trip checklist", "running": false,
+            "needsYou": 0, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []]],
+        "recent": []
+    ])
+    expect(element("chat-dir-1").exists && element("chat-pin-1").exists && element("directions-title").exists && element("pinned-title").exists)
+    tap("chat-pin-1")
+    expectEvent("openPath", args: ["/persona/pin-1"])
+    set(conversations: ["main": nil, "directions": [], "pinned": [], "recent": []])
+    expect(!element("chat-dir-1").exists && !element("chat-pin-1").exists)
+}
+
+test "orthogonal mode renders pinned and recent directions with expandable work trees" {
+    set(conversations: [
+        "main": nil,
+        "directions": [],
+        "pinned": [
+            ["id": "dir-pin", "path": "/persona/dir-pin", "title": "Release roadmap", "isDirection": true, "running": false,
+             "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0,
+             "tasks": [["id": "t1", "title": "Ship build", "path": "/todos/t1", "state": "working", "agents": []]], "agents": []],
+            ["id": "chat-pin", "path": "/persona/chat-pin", "title": "Trip notes", "isDirection": false, "running": false,
+             "needsYou": 0, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []]
+        ],
+        "recent": [
+            ["id": "dir-recent", "path": "/persona/dir-recent", "title": "Quiet direction", "isDirection": true, "running": false,
+             "needsYou": 0, "stuck": 0, "review": 0, "userCheck": 0,
+             "tasks": [["id": "t2", "title": "Audit logs", "path": "/todos/t2", "state": "working", "agents": []]], "agents": []]
+        ]
+    ])
+    expect(element("chat-dir-pin").exists && element("chat-chat-pin").exists && element("chat-dir-recent").exists)
+    // Their to-dos sit in the Agents tree, open by default, and fold from their own disclosure.
+    expect(element("task-chat-dir-pin-t1").exists && element("task-chat-dir-recent-t2").exists)
+    tap("fold-chat-dir-pin-t1")
+    expect(element("task-chat-dir-pin-t1").exists)
+    set(conversations: ["main": nil, "directions": [], "pinned": [], "recent": []])
+}
+
+test "an app too old for the hub opens the compatibility guide on tap" {
+    set(link: "app_too_old")
+    tap("link")
+    expectEvent("showCompatibility", args: [])
+}
+
+test "a hub too old for the app opens the compatibility guide on tap" {
+    set(link: "hub_too_old")
+    tap("link")
+    expectEvent("showCompatibility", args: [])
+}
+
+test "the quota pill names the provider and its remaining share once the link is live" {
+    expect(element("footer").exists)
+    set(quotaLeft: -1)
+    expect(!element("footer").exists)
+}
+
+test "the Persona and Agents titles carry the web's new chat and new agent buttons" {
+    tap("chats-new")
+    expectEvent("openPath", args: ["/persona/new"], count: 1)
+    tap("agents-new")
+    expectEvent("openPath", args: ["/agents/new"], count: 1)
+}
+
+test "the usage row opens the subscription limits popover and closes it again" {
+    expect(!element("usage-popover").exists)
+    tap("footer")
+    advance(20)
+    expect(state("usageOpen"))
+    expect(element("usage-popover").exists)
+    expectCall("hub.get", args: ["/api/v1/usage/windows"], count: 1)
+    expect(element("usage-window-agy-1-5h").exists && element("usage-window-claude-1-7d").exists)
+    tap("footer")
+    advance(20)
+    expect(!state("usageOpen") && !element("usage-popover").exists)
+}
+
+test "a click outside or Escape closes the usage popover" {
+    tap("footer")
+    advance(20)
+    tap("usage-scrim")
+    expect(!state("usageOpen"))
+    tap("footer")
+    advance(20)
+    expect(element("usage-popover").exists)
+    key("escape")
+    expect(!state("usageOpen") && !element("usage-popover").exists)
+}
+
+test "the usage popover links to the Computers page with the quotas" {
+    tap("footer")
+    advance(20)
+    tap("usage-computers")
+    expectEvent("navigate", args: ["machines"], count: 1)
+    expect(!state("usageOpen"))
+}
