@@ -13,7 +13,7 @@ state inboxCount = 0
 state todosCount = 0
 state link = "connecting"
 state hubName = ""
-state conversations = ["main": nil, "directions": [], "pinned": [], "groups": [], "recent": [], "agents": [], "chatTotal": nil]
+state conversations = ["main": nil, "directions": [], "pinned": [], "groups": [], "recent": [], "agents": [], "agentsBeyond": nil, "chatTotal": nil]
 state directionMarkVisible = false
 state openWork = []
 state sidebarOmitted = []
@@ -56,7 +56,7 @@ func toggleMore() {
 func chats() = filter([conversations.main] + (conversations.directions ?? []) + (conversations.pinned ?? []) + reduce(conversations.groups ?? [], [], (acc, group) => acc + group.chats) + (conversations.recent ?? []), row => row != nil)
 func work() = reduce(chats(), [], (acc, row) => acc + map(row.tasks ?? [], task => ["key": "chat-\(row.id)-\(task.id)", "task": task]))
 func attentionRank(state) = state == "needs_you" ? 0 : state == "working" ? 1 : 2
-// conversations.agents: the Agents no chat here holds.
+// conversations.agents: the Agents no chat here holds; agentsBeyond: how many more of a state there are than it takes.
 func looseAgents() = reduce(chats(), [], (acc, row) => acc + map(row.agents ?? [], agent => ["key": "chat-\(row.id)-\(agent.id)", "agent": agent])) +
     map(conversations.agents ?? [], agent => ["key": "own-\(agent.id)", "agent": agent])
 // The manager's rank (docs/protocol/agent-states.md "Rank"); an Agent inside a chat has no view, only a state.
@@ -67,7 +67,7 @@ func workState(task) = task.state ?? ""
 // A to-do is in a state when it or an Agent under it is: the hub never calls a to-do unread, only its Agents. The chips
 // count to-dos and loose Agents, each once, and the filter lists the same ones.
 func hasState(task, state) = workState(task) == state || count(filter(task.agents ?? [], agent => inState(agent, state))) > 0
-func countState(state) = count(filter(work(), w => hasState(w.task, state))) + count(filter(looseAgents(), a => inState(a.agent, state)))
+func countState(state) = count(filter(work(), w => hasState(w.task, state))) + count(filter(looseAgents(), a => inState(a.agent, state))) + (conversations.agentsBeyond[state] ?? 0)
 func stateLabel(state) = state == "working" ? l10n("State.Working") : state == "needs_you" ? l10n("State.NeedsYou") : state == "unread" ? l10n("Sidebar.Unread") : state == "error" ? l10n("State.Error") : ""
 // What a chat's row stands for in words, for VoiceOver and the pointer: the row itself draws only a dot and one number.
 func workStatus(row) = join(filter([
@@ -349,7 +349,7 @@ VStack(spacing: 0, alignment: .leading) {
                     FilterChip(value: "working", n: countState("working"))
                 }.padding(2).background("#11111312|#f5f5f712").cornerRadius(14).margin(leading: 4, top: 6, bottom: 5)
                 for w in slice(sortBy(filter(work(), w => agentFilter == "all" || hasState(w.task, agentFilter)), w => attentionRank(workState(w.task))), 0, 30) key w.key { TaskGroup(task: w.task, key: w.key) }
-                // Quiet Agents already stop at 30 (ConversationSidebar); the rest are all here, or a chip would count more than it lists.
+                // Quiet Agents already stop at 30 (ConversationSidebar); the rest are all here, up to 200 of a state.
                 for a in slice(sortBy(filter(looseAgents(), a => agentFilter == "all" || inState(a.agent, agentFilter)), a => agentRank(a.agent)), 0, 200) key a.key { AgentRow(agent: a.agent, key: a.key) }
                 if showsEntry("agent-list") {
                     HStack(spacing: 8) {

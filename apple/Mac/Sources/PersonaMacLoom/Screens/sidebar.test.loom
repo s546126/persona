@@ -165,6 +165,12 @@ test "an uncounted Agent does not put its to-do under Needs you" {
     expect(element("task-chat-main-t2").exists && !element("task-chat-main-t1").exists)
 }
 
+test "a chip counts the Agents the list has no room for" {
+    set(conversations: ["main": nil, "directions": [], "pinned": [], "recent": [], "agentsBeyond": ["unread": 40], "agents": [
+        ["id": "/s/m/a1", "path": "/s/m/a1", "title": "One", "state": "unread", "counted": false, "rank": 20, "depth": 0, "updated": 0]]])
+    expect(element("filter-unread-count").text == "41" && element("filter-working-count").text == "0")
+}
+
 test "Recent goes on past a dozen chats" {
     set(conversations: ["main": nil, "directions": [], "pinned": [], "recent": [
         ["id": "r1", "path": "/persona/r1", "title": "Chat 1", "running": false, "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []],

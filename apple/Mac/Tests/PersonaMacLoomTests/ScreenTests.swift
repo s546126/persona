@@ -40,7 +40,7 @@ final class ScreenTests: XCTestCase {
             XCTAssertTrue(english.contains("Error.\(code)"), code)
         }
         for key in [
-            "Link.AppTooOld", "Link.HubTooOld",
+            "Link.AppTooOld", "Link.HubTooOld", "Sidebar.Show",
             "Compat.AppTooOld.Title", "Compat.AppTooOld.Body", "Compat.AppTooOld.OpenWeb",
             "Compat.HubTooOld.Title", "Compat.HubTooOld.Body", "Compat.HubTooOld.OpenSettings",
             "Compat.CheckAgain", "Compat.Checking",

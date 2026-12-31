@@ -12,7 +12,15 @@
   },
   "scenarios": {
     "loaded": {"actions": [{"handle": "appear"}, {"advance": 20}]},
-    "views": {"height": 1200, "libraries": {"hub.get": {"value": {"sessions": [
+    "views": {"height": 1500, "libraries": {"hub.get": {"value": {"sessions": [
+      {"machine_id": "m", "session_id": "tucked", "title": "Tucked", "hidden_in_agents": true, "state": "needs_you", "view": {"phase": "needs_you", "reason": {"kind": "cards", "n": 1}, "counted": false, "rank": 11}},
+      {"machine_id": "m", "session_id": "helper", "title": "Helper", "folded_under": "tucked", "folded_as": "worker", "state": "working", "view": {"phase": "working", "reason": {"kind": "turn"}, "counted": false, "rank": 30}},
+      {"machine_id": "m", "session_id": "sub", "title": "Sub", "is_subagent": true, "state": "working", "view": {"phase": "working", "reason": {"kind": "turn"}, "counted": false, "rank": 30}},
+      {"machine_id": "m", "session_id": "orphan", "title": "Orphan", "agent": "claude", "folded_under": "gone", "state": "unread", "view": {"phase": "done", "reason": {"kind": "unseen"}, "counted": false, "rank": 20}},
+      {"machine_id": "m", "session_id": "chat", "title": "Chat", "assistant": true, "state": "working", "view": {"phase": "working", "reason": {"kind": "turn"}, "counted": false, "rank": 30}},
+      {"machine_id": "m", "session_id": "moved", "title": "Moved", "agent": "claude", "assistant": true, "listed_in_agents": true, "state": "idle", "updated_at": "2026-01-04T00:00:00Z", "view": {"phase": "idle", "reason": {"kind": "seen"}, "counted": false, "rank": 40}},
+      {"machine_id": "m", "session_id": "old", "title": "Old", "archived": true, "state": "unread", "view": {"phase": "done", "reason": {"kind": "unseen"}, "counted": false, "rank": 20}},
+      {"machine_id": "m", "session_id": "fit", "title": "Fit", "space": "health", "state": "unread", "view": {"phase": "done", "reason": {"kind": "unseen"}, "counted": false, "rank": 20}},
       {"machine_id": "m", "session_id": "off", "title": "Off", "agent": "claude", "state": "offline", "updated_at": "2026-01-06T00:00:00Z", "view": {"phase": "idle", "reason": {"kind": "not_running"}, "counted": false, "rank": 42}},
       {"machine_id": "m", "session_id": "seen", "title": "Seen", "agent": "claude", "state": "idle", "updated_at": "2026-01-05T00:00:00Z", "view": {"phase": "idle", "reason": {"kind": "seen"}, "counted": false, "rank": 40}},
       {"machine_id": "m", "session_id": "busy", "title": "Busy", "agent": "claude", "state": "working", "updated_at": "2026-01-05T09:00:00Z", "state_since": "2026-01-05T01:00:00Z", "view": {"phase": "working", "reason": {"kind": "turn"}, "counted": false, "rank": 30}},

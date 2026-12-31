@@ -7,11 +7,14 @@ final class MockTransport: HubTransporting {
     var answers: [(Int, String)]
     /// Optional response headers per answer, consumed in order; an empty or shorter list means no headers.
     var headers: [[String: String]] = []
+    /// Runs while a request is under way, before its answer.
+    var whileWaiting: (() -> Void)?
 
     init(_ answers: [(Int, String)]) { self.answers = answers }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         requests.append(request)
+        whileWaiting?()
         guard !answers.isEmpty else { throw HubError.unreachable("no answer") }
         let (status, body) = answers.removeFirst()
         let header = headers.isEmpty ? [:] : headers.removeFirst()
@@ -346,5 +349,39 @@ final class PairingTests: XCTestCase {
         XCTAssertNil(store.load())
         XCTAssertEqual(transport.requests.first?.httpMethod, "DELETE")
         XCTAssertEqual(transport.requests.first?.url?.path, "/api/v1/auth/tokens/c1")
+    }
+
+    func testSignOutForgetsBeforeTheHubAnswersAndKeepsAPairingMadeMeanwhile() async {
+        let old = HubAccount(url: URL(string: "https://old.example.com")!, token: "jd_old", credentialID: "c1", deviceName: "Mac")
+        let new = HubAccount(url: URL(string: "https://new.example.com")!, token: "jd_new", credentialID: "c2", deviceName: "Mac")
+        let store = MemoryHubAccountStore(old)
+        let transport = MockTransport([(204, "")])
+        transport.whileWaiting = {
+            XCTAssertNil(store.load(), "the credential is gone while the hub is still thinking")
+            store.save(new)
+        }
+        await Pairing(store: store, deviceName: "Mac") { _ in transport }.signOut()
+        XCTAssertEqual(store.load(), new)
+        XCTAssertEqual(transport.requests.map { $0.url?.host }, ["old.example.com"])
+        XCTAssertEqual(transport.requests.first?.value(forHTTPHeaderField: "Authorization"), "Bearer jd_old")
+    }
+
+    func testSignOutForgetsWhenTheHubFailsOrIsAway() async {
+        for answer in [(500, "{}"), (401, "{}"), (0, "")] {
+            let store = MemoryHubAccountStore(HubAccount(url: URL(string: "https://hub.example.com")!, token: "jd", credentialID: "c1", deviceName: "Mac"))
+            let transport = MockTransport([answer])
+            await Pairing(store: store, deviceName: "Mac") { _ in transport }.signOut()
+            XCTAssertNil(store.load())
+            XCTAssertEqual(transport.requests.map(\.httpMethod), ["DELETE"])
+        }
+    }
+
+    func testSigningOutTwiceRevokesOnce() async {
+        let store = MemoryHubAccountStore(HubAccount(url: URL(string: "https://hub.example.com")!, token: "jd", credentialID: "c1", deviceName: "Mac"))
+        let transport = MockTransport([(204, ""), (204, "")])
+        let pairing = Pairing(store: store, deviceName: "Mac") { _ in transport }
+        await pairing.signOut()
+        await pairing.signOut()
+        XCTAssertEqual(transport.requests.count, 1)
     }
 }

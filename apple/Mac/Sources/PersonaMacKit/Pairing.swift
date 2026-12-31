@@ -59,11 +59,21 @@ public final class Pairing {
 
     /// Forgets the hub on this Mac and, when the hub answers, revokes this device's credential there.
     public func signOut() async {
-        guard let account = store.load() else { return }
-        if let id = account.credentialID {
-            let client = HubClient(base: account.url, token: account.token, transport: makeTransport(account.url, account.pinSet))
-            _ = try? await client.call(.delete, "/api/v1/auth/tokens/\(id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id)")
-        }
+        if let account = forget() { await revoke(account) }
+    }
+
+    /// Takes the account off this Mac at once. Whoever signs out does this before any wait: a slow hub cannot keep the
+    /// credential here, and a hub paired during the wait is not forgotten in its place.
+    public func forget() -> HubAccount? {
+        let account = store.load()
         store.clear()
+        return account
+    }
+
+    /// Asks the hub to revoke the credential of an account already forgotten here; one that is away or refuses is let be.
+    public func revoke(_ account: HubAccount) async {
+        guard let id = account.credentialID else { return }
+        let client = HubClient(base: account.url, token: account.token, transport: makeTransport(account.url, account.pinSet))
+        _ = try? await client.call(.delete, "/api/v1/auth/tokens/\(id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id)")
     }
 }

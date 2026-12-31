@@ -416,6 +416,7 @@
   "Sidebar.Unread": "Unread",
   "Sidebar.Assistant": "Assistant",
   "Sidebar.Search": "Search",
+  "Sidebar.Show": "Show sidebar",
   "Sidebar.Hide": "Hide sidebar",
   "Sidebar.AgentsNeedYou": "{0} agents need you",
   "Sidebar.InboxUnread": "Inbox: {0} unread",

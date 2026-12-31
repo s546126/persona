@@ -240,9 +240,10 @@ final class ConversationSidebarTests: XCTestCase {
         for key in ["scenarios", "views", "libraries", "hub.get", "value", "sessions"] { cases = fields(cases)[key] ?? .null }
         let agents = rows(fields(project(expanded: nil, enabled: true, sessions: cases.asList ?? []))["agents"])
         XCTAssertEqual(agents.compactMap { $0["id"]?.asString },
-                       ["broken", "asks", "muted", "fresh", "answered", "later", "busy", "seen", "off"].map { "/s/m/\($0)" })
+                       ["broken", "asks", "muted", "fresh", "orphan", "answered", "later", "busy", "seen", "moved", "off"].map { "/s/m/\($0)" })
         XCTAssertEqual(agents.compactMap { $0["state"]?.asString },
-                       ["error", "needs_you", "needs_you", "unread", "idle", "working", "working", "idle", "idle"])
+                       ["error", "needs_you", "needs_you", "unread", "unread", "idle", "working", "working", "idle", "idle", "idle"])
+        XCTAssertEqual(agents.first { $0["id"] == .string("/s/m/moved") }?["path"], .string("/persona/moved"))
         XCTAssertEqual(agents.filter { $0["counted"] == .bool(true) }.map { $0["id"] }, [.string("/s/m/asks")])
         XCTAssertEqual(agents.first { $0["id"] == .string("/s/m/fresh") }?["agent"], .string("codex"))
     }
@@ -315,6 +316,102 @@ final class ConversationSidebarTests: XCTestCase {
         }
         XCTAssertEqual(rows(fields(project(expanded: nil, enabled: false, sessions: sessions))["agents"]).count, 40)
         XCTAssertEqual(rows(fields(project(expanded: nil, enabled: false, sessions: Array(sessions[40...])))["agents"]).count, 30)
+    }
+
+    func testFoldedSessionsAreTheirParentsRowWhileItIsListedHere() throws {
+        let rowsSent = try value(#"""
+        [{"machine_id":"m","session_id":"lead","state":"idle","children":{"total":2,"working":1,"needs_you":0}},
+         {"machine_id":"m","session_id":"helper","state":"working","folded_under":"lead","folded_as":"worker"},
+         {"machine_id":"m2","session_id":"far","state":"idle","folded_under":"lead","folded_under_machine_id":"m"},
+         {"machine_id":"m","session_id":"orphan","state":"unread","folded_under":"gone"}]
+        """#).asList ?? []
+        let shown = fields(project(expanded: nil, enabled: true, sessions: rowsSent))
+        XCTAssertEqual(rows(shown["agents"]).map { $0["id"] }, [.string("/s/m/orphan"), .string("/s/m/lead")])
+        XCTAssertEqual(rows(shown["agents"]).map { $0["state"] }, [.string("unread"), .string("working")])
+        // As on the web, a child is part of its parent's row even where a chat carries that.
+        let tree = try value(#"{"directions":[{"id":"main","secretary":true,"sessions":[{"machine_id":"m","session_id":"lead","state":"working"}]}]}"#)
+        let held = fields(project(expanded: tree, enabled: true, sessions: Array(rowsSent.prefix(2))))
+        XCTAssertEqual(rows(held["agents"]), [])
+    }
+
+    func testAnAgentHiddenFromTheAgentsStaysUnderItsChatAndInItsNumber() throws {
+        let tree = try value(#"""
+        {"directions":[{"id":"main","secretary":true}],"conversations":[{"id":"chat","counts":{"needs_you":0},
+            "tasks":[{"id":"t","state":"working","agents":[{"machine_id":"m","session_id":"worker","state":"unread"}]}],
+            "sessions":[{"machine_id":"m","session_id":"tucked","state":"needs_you","source":"leader"}]}]}
+        """#)
+        let sessions = try [value(#"{"session_id":"chat","assistant":true,"title":"Trip"}"#),
+                            value(#"{"machine_id":"m","session_id":"tucked","state":"needs_you","hidden_in_agents":true,"view":{"phase":"needs_you","counted":false,"rank":11}}"#),
+                            value(#"{"machine_id":"m","session_id":"worker","state":"unread","hidden_in_agents":true,"view":{"phase":"done","reason":{"kind":"unseen"},"counted":false,"rank":20}}"#),
+                            value(#"{"machine_id":"m","session_id":"elsewhere","state":"needs_you","hidden_in_agents":true,"view":{"phase":"needs_you","counted":false,"rank":11}}"#)]
+        let shown = fields(project(expanded: tree, enabled: true, sessions: sessions))
+        XCTAssertEqual(rows(shown["agents"]), [])
+        let chat = try XCTUnwrap(rows(shown["recent"]).first)
+        XCTAssertEqual(rows(chat["agents"]).map { $0["id"] }, [.string("/s/m/tucked")])
+        XCTAssertEqual(rows(rows(chat["tasks"]).first?["agents"]).map { $0["id"] }, [.string("/s/m/worker")])
+        XCTAssertEqual(chat["needsYou"], .int(1))
+        XCTAssertEqual(rows(chat["agents"]).first?["counted"], .bool(false))
+    }
+
+    func testAConversationMovedToTheAgentsLeavesTheChats() throws {
+        let tree = try value(#"{"directions":[{"id":"main","secretary":true}],"conversations":[]}"#)
+        let sessions = try [value(#"{"machine_id":"m","session_id":"moved","assistant":true,"listed_in_agents":true,"state":"idle"}"#),
+                            value(#"{"machine_id":"m","session_id":"stays","assistant":true,"state":"idle"}"#)]
+        let shown = fields(project(expanded: tree, enabled: true, sessions: sessions))
+        XCTAssertEqual(rows(shown["recent"]).map { $0["id"] }, [.string("stays")])
+        XCTAssertEqual(rows(shown["agents"]).map { $0["path"] }, [.string("/persona/moved")])
+    }
+
+    func testAnOlderHubsQuietAndFoldedRequestsAreNotCounted() throws {
+        let sent = try value(#"""
+        [{"machine_id":"m","session_id":"quiet","state":"needs_you","quiet":true},
+         {"machine_id":"m","session_id":"asks","state":"needs_you"},
+         {"machine_id":"m","session_id":"child","state":"needs_you","folded_under":"gone"}]
+        """#).asList ?? []
+        let agents = rows(fields(project(expanded: nil, enabled: true, sessions: sent))["agents"])
+        XCTAssertEqual(agents.filter { $0["counted"] == .bool(true) }.map { $0["id"] }, [.string("/s/m/asks")])
+        XCTAssertEqual(agents.count, 3)
+    }
+
+    func testWhatIsDrawnDoesNotGrowWithTheFleetAndTheRestIsCounted() async throws {
+        let states = ["unread", "working", "idle"]
+        let sent = (0..<5000).map { n in
+            let state = states[n % 3]
+            return #"{"machine_id":"m","session_id":"s\#(n)","state":"\#(state)"}"#
+        }
+        let input = ConversationSidebar.Input(sessions: Data("{\"sessions\":[\(sent.joined(separator: ","))]}".utf8))
+        let projection = await ConversationSidebar.compute(input)
+        XCTAssertEqual(rows(fields(projection.value)["agents"]).count, 400)
+        XCTAssertEqual(fields(fields(projection.value)["agentsBeyond"]), ["unread": .int(1467), "working": .int(1467)])
+        let again = await ConversationSidebar.compute(input)
+        XCTAssertEqual(again.fingerprint, projection.fingerprint)
+        XCTAssertNotEqual(ConversationSidebar.Projection.empty.fingerprint, projection.fingerprint)
+    }
+
+    func testARequestCountedOnAChildOfAnotherComputerKeepsItsRow() throws {
+        func child(_ id: String, on machine: String, counted: Bool) throws -> Value {
+            try value(#"""
+            {"machine_id":"\#(machine)","session_id":"\#(id)","state":"needs_you","folded_under":"lead","folded_under_machine_id":"m",
+             "view":{"phase":"needs_you","reason":{"kind":"cards","n":1},"counted":\#(counted),"rank":\#(counted ? 10 : 11)}}
+            """#)
+        }
+        let quietLead = try value(#"{"machine_id":"m","session_id":"lead","state":"idle","view":{"phase":"idle","reason":{"kind":"seen"},"counted":false,"rank":40}}"#)
+        let far = try [quietLead, child("asks", on: "m2", counted: true), child("muted", on: "m2", counted: false)]
+        let shown = rows(fields(project(expanded: nil, enabled: true, sessions: far))["agents"])
+        XCTAssertEqual(shown.map { $0["id"] }, [.string("/s/m2/asks"), .string("/s/m/lead")])
+        XCTAssertEqual(shown.map { $0["counted"] }, [.bool(true), .bool(false)])
+
+        // On one computer the parent's own view counts the request, once.
+        let askedLead = try value(#"{"machine_id":"m","session_id":"lead","state":"idle","children":{"total":1,"needs_you":1},"view":{"phase":"needs_you","reason":{"kind":"cards","n":1},"counted":true,"rank":10}}"#)
+        let near = try [askedLead, child("asks", on: "m", counted: false)]
+        let folded = rows(fields(project(expanded: nil, enabled: true, sessions: near))["agents"])
+        XCTAssertEqual(folded.map { $0["id"] }, [.string("/s/m/lead")])
+        XCTAssertEqual(folded.map { $0["counted"] }, [.bool(true)])
+    }
+
+    private func agent(_ id: String, state: String, view: LoomRecord = [:]) -> Value {
+        .record(["machine_id": .string("m"), "session_id": .string(id), "title": .string("Agent \(id)"),
+                 "state": .string(state), "view": .record(view)])
     }
 
     func testManagerRosterKeepsOlderRunningChatAbsentFromTheMachineList() throws {

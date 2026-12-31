@@ -58,15 +58,20 @@ test "the manager's view decides each Agent's state, order and count" {
     scenario("views")
     handle("appear")
     advance(20)
+    expect(count(sessions) == 11)
     expect(state("sessions")[0].session_id == "broken" && state("sessions")[1].session_id == "asks" && state("sessions")[2].session_id == "muted")
-    expect(state("sessions")[3].session_id == "fresh" && state("sessions")[4].session_id == "answered" && state("sessions")[5].session_id == "later")
-    expect(state("sessions")[6].session_id == "busy" && state("sessions")[7].session_id == "seen" && state("sessions")[8].session_id == "off")
+    expect(state("sessions")[3].session_id == "fresh" && state("sessions")[4].session_id == "orphan" && state("sessions")[5].session_id == "answered")
+    expect(state("sessions")[6].session_id == "later" && state("sessions")[7].session_id == "busy" && state("sessions")[8].session_id == "seen")
+    expect(state("sessions")[9].session_id == "moved" && state("sessions")[10].session_id == "off")
     expect(element("state-error-broken").exists && element("state-needs_you-asks").exists && element("state-needs_you-muted").exists)
     expect(element("state-unread-fresh").exists && element("state-idle-answered").exists && element("state-working-busy").exists && element("state-offline-off").exists)
     select("filter", 1)
     expect(element("agent-asks").exists && !element("agent-muted").exists && !element("agent-broken").exists)
     select("filter", 3)
-    expect(element("agent-fresh").exists && !element("agent-answered").exists)
+    expect(element("agent-fresh").exists && element("agent-orphan").exists && !element("agent-answered").exists && !element("agent-old").exists)
+    select("filter", 0)
+    tap("agent-moved")
+    expectCall("app.open", args: ["/s/m/moved"], count: 1)
 }
 
 test "only Claude and Codex have marks of their own" {

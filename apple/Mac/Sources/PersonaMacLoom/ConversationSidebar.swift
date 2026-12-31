@@ -149,6 +149,50 @@ public enum ConversationSidebar {
         }
     }
 
+    /// What the projection is made of, as the hub sent it: `Data` can go to another thread, Loom's values cannot.
+    public struct Input: Sendable {
+        public var sessions, classic, expanded, assistant: Data?
+        public var enabled: Bool
+        public var current: String?
+
+        public init(sessions: Data? = nil, classic: Data? = nil, expanded: Data? = nil, assistant: Data? = nil,
+                    enabled: Bool = true, current: String? = nil) {
+            self.sessions = sessions
+            self.classic = classic
+            self.expanded = expanded
+            self.assistant = assistant
+            self.enabled = enabled
+            self.current = current
+        }
+    }
+
+    /// The sidebar's value and its hash, so that telling two projections apart takes no walk through them on the main actor.
+    public struct Projection {
+        public let value: Value
+        public let fingerprint: Int
+
+        fileprivate init(_ value: Value) {
+            self.value = value
+            fingerprint = value.hashValue
+        }
+
+        /// Before the hub said anything, and after a sign-out.
+        public static var empty: Projection {
+            Projection(ConversationSidebar.project(classic: nil, expanded: nil, enabled: true, sessions: [], current: nil, assistant: nil))
+        }
+    }
+
+    /// The projection grows with the number of sessions, so it is read and worked out off the main actor.
+    @concurrent
+    public static func compute(_ input: Input) async -> sending Projection {
+        func read(_ data: Data?) -> Value? { data.flatMap { try? ValueJSON.value(data: $0) } }
+        return Projection(project(
+            classic: read(input.classic), expanded: read(input.expanded), enabled: input.enabled,
+            sessions: read(input.sessions)?.sidebarFields["sessions"]?.asList ?? [],
+            current: input.current, assistant: read(input.assistant).map(AssistantRoster.init)
+        ))
+    }
+
     public static func project(
         classic: Value?, expanded: Value?, enabled: Bool, sessions: [Value],
         current: String?, assistant: AssistantRoster?
@@ -156,11 +200,12 @@ public enum ConversationSidebar {
         let unified = enabled ? expanded : nil
         let tree = (unified ?? classic ?? expanded)?.sidebarFields ?? [:]
         let agents = listedAgents(sessions)
-        let views = Dictionary(agents.filter(\.hasView).map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        let views = Dictionary(agents.filter { $0.hasView && !$0.isConversation }.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         let directions = tree["directions"]?.asList?.map { viewed($0.sidebarFields, by: views) } ?? []
         let main = directions.first { $0["secretary"] == .bool(true) }
         let directionHomes = directions.filter { $0["secretary"] != .bool(true) }
-        let chatByID = sidebarChats(sessions, assistant: assistant)
+        // A conversation moved to the Agents is listed there instead.
+        let chatByID = sidebarChats(sessions, assistant: assistant).filter { $0.value["listed_in_agents"] != .bool(true) }
         let mainID = nonblank(main?["id"]) ?? assistant?.main
         let mainRow = unified.flatMap { _ in
             main.flatMap { home in
@@ -199,6 +244,7 @@ public enum ConversationSidebar {
         }
         let definedGroups = assistant?.conversationGroups ?? []
         var tagGroupSections: [Value] = []
+        var buckets: [[Value]] = Array(repeating: [], count: definedGroups.count)
         var groupedIDs = Set<String>()
         if !definedGroups.isEmpty {
             let groupCandidates = chatByID.compactMap { id, chat -> (id: String, chat: Fields, updated: Date)? in
@@ -210,7 +256,6 @@ public enum ConversationSidebar {
             }.sorted { lhs, rhs in
                 lhs.updated == rhs.updated ? lhs.id < rhs.id : lhs.updated > rhs.updated
             }
-            var buckets: [[Value]] = Array(repeating: [], count: definedGroups.count)
             var place: [[UInt8]: Int] = [:]
             for (index, group) in definedGroups.enumerated() {
                 let bytes = Array(group.tag.utf8)
@@ -265,13 +310,15 @@ public enum ConversationSidebar {
                 if let value = row(home, chat: chat, kind: .recent, isDirection: true) { recentRows.append(value) }
             }
         }
+        let own = ownAgents(agents, besides: [mainRow].compactMap { $0 } + directionRows + pinnedRows
+            + buckets.flatMap { $0 } + recentRows)
         return .record([
             "main": mainRow ?? .null,
             "directions": .list(directionRows),
             "pinned": .list(pinnedRows),
             "groups": .list(tagGroupSections),
             "recent": .list(recentRows),
-            "agents": .list(ownAgents(agents, besides: [mainRow].compactMap { $0 } + directionRows + pinnedRows + recentRows)),
+            "agents": .list(own.rows), "agentsBeyond": .record(own.beyond.mapValues { Value.int($0) }),
             "chatTotal": assistant?.unarchivedChatCount.map { Value.int($0) } ?? .null,
         ])
     }
@@ -383,10 +430,9 @@ public enum ConversationSidebar {
     }
 
     /// The fleet's Agents the rows given do not carry, whatever the work setting is: as on the web, the Agents section is
-    /// about every Agent. The same sessions as the Agents page, in the manager's order. Every Agent in a state the section
-    /// counts is here; the quiet ones stop at 30. A session the manager folds under another one listed here is part of that
-    /// row, and one the owner's folder rules hide (`hidden_by_directory`) is in no list or count.
-    private static func ownAgents(_ agents: [ListedAgent], besides rows: [Value]) -> [Value] {
+    /// about every Agent. The same sessions as the Agents page, in the manager's order. The quiet ones stop at 30, and the
+    /// others at `mostPerState`, so what the main actor draws does not grow with the fleet; `beyond` counts those left out.
+    private static func ownAgents(_ agents: [ListedAgent], besides rows: [Value]) -> (rows: [Value], beyond: [String: Int]) {
         var seen = Set<String>()
         for row in rows.map(\.sidebarFields) {
             let underTasks: [Value] = (row["tasks"]?.asList ?? []).flatMap { $0.sidebarFields["agents"]?.asList ?? [] }
@@ -394,21 +440,24 @@ public enum ConversationSidebar {
                 if let id = agent.sidebarFields["id"]?.asString { seen.insert(id) }
             }
         }
-        let listed = agents.filter { $0.fields["hidden_by_directory"] != .bool(true) }
-        let own = Set(listed.map(\.path)).subtracting(seen)
-        var shown: [ListedAgent] = []
-        for agent in listed {
-            let fields = agent.fields
-            if let parent = nonblank(fields["folded_under"]), let machine = nonblank(fields["folded_under_machine_id"]) ?? nonblank(fields["machine_id"]),
-               own.contains(AppRoute.sessionPath(machineID: machine, sessionID: parent)) { continue }
-            if seen.insert(agent.path).inserted { shown.append(agent) }
+        let known = Set(agents.filter { !$0.isHiddenByDirectory }.map(\.path))
+        let shown = agents.filter { $0.isListed(among: known) && seen.insert($0.path).inserted }.sorted { $0.goesBefore($1) }
+        var drawn: [Value] = [], taken: [String: Int] = [:], beyond: [String: Int] = [:]
+        for (offset, agent) in shown.enumerated() where offset < 30 || agent.state != "idle" {
+            let waitsUncounted = agent.state == "needs_you" && !agent.counted
+            let group = waitsUncounted ? "uncounted" : agent.state
+            taken[group, default: 0] += 1
+            if taken[group, default: 0] <= mostPerState { drawn += agentRows(agent.drawn, depth: 0).prefix(1) }
+            else { beyond[group, default: 0] += 1 }
         }
-        shown.sort { $0.goesBefore($1) }
-        return shown.enumerated().filter { $0.offset < 30 || $0.element.state != "idle" }.compactMap { agentRows($0.element.drawn, depth: 0).first }
+        return (drawn, beyond)
     }
 
+    private static let mostPerState = 200
+
+    /// Every session the hub still lists, the assistant's conversations among them: one can be a parent others fold under.
     private static func listedAgents(_ sessions: [Value]) -> [ListedAgent] {
-        sessions.map(\.sidebarFields).filter { $0["assistant"] != .bool(true) && $0["deleted"] != .bool(true) }.map { ListedAgent($0) }
+        sessions.map(\.sidebarFields).filter { $0["deleted"] != .bool(true) }.map { ListedAgent($0) }
     }
 
     /// A home whose Agents are drawn by their sessions' views: the tree sends a state alone, which cannot say that a muted
@@ -424,6 +473,8 @@ public enum ConversationSidebar {
                 if agent["assistant"] != .bool(true), let own = views[agentPath(agent)],
                    own.state != "needs_you" || own.counted || agent["state"] != .string("working") {
                     own.draw(on: &agent)
+                    // The Agents list neither shows nor counts it, so its chat's own number has to.
+                    agent["only_here"] = .bool(own.fields["hidden_in_agents"] == .bool(true) && own.fields["quiet"] != .bool(true))
                 }
                 return .record(agent)
             })
@@ -469,11 +520,27 @@ public enum ConversationSidebar {
                 let folded = foldedState(session)
                 state = ["needs_you", "working", "unread"].contains(folded) ? folded : "idle"
                 rank = ["needs_you": 10, "unread": 20, "working": 30][state] ?? 40
-                counted = state == "needs_you"
+                counted = state == "needs_you" && session["quiet"] != .bool(true) && !foldsAtHome(session)
             }
             // A working session's updated_at moves with every step.
             since = state == "working" && nonblank(session["state_since"]) != nil
                 ? activityDate(["updated_at": session["state_since"] ?? .null]) : activityDate(session)
+        }
+
+        /// The assistant's own conversation, unless it was moved to the Agents.
+        var isConversation: Bool { fields["assistant"] == .bool(true) }
+
+        /// The owner's folder rules hide it: it is in no list, count or fold.
+        var isHiddenByDirectory: Bool { fields["hidden_by_directory"] == .bool(true) }
+
+        /// Whether it has a row of its own among the Agents (the web's `listedShared` and `foldRows`): not one hidden from
+        /// them, archived or of the health space, and not a child, which is part of its parent's row wherever that is drawn.
+        /// A request counted on the child itself keeps its row: its parent on another computer does not count it
+        /// (docs/protocol/agent-states.md, "Per computer").
+        func isListed(among known: Set<String>) -> Bool {
+            guard !isHiddenByDirectory, fields["hidden_in_agents"] != .bool(true), fields["archived"] != .bool(true), fields["space"] != .string("health") else { return false }
+            if isConversation { return fields["listed_in_agents"] == .bool(true) }
+            return counted || !(fields["is_subagent"] == .bool(true) || parentPath(fields).map { known.contains($0) } == true)
         }
 
         /// The order every client shares: rank, newest first, then session and machine id.
@@ -495,6 +562,20 @@ public enum ConversationSidebar {
             draw(on: &row)
             return row
         }
+    }
+
+    /// The session the manager folds this one under.
+    private static func parentPath(_ session: Fields) -> String? {
+        guard let parent = nonblank(session["folded_under"]),
+              let machine = nonblank(session["folded_under_machine_id"]) ?? nonblank(session["machine_id"]) else { return nil }
+        let path = AppRoute.sessionPath(machineID: machine, sessionID: parent)
+        return path == agentPath(session) ? nil : path
+    }
+
+    /// Folded under a session of its own computer, whose row then counts for both.
+    private static func foldsAtHome(_ session: Fields) -> Bool {
+        guard parentPath(session) != nil else { return false }
+        return (nonblank(session["folded_under_machine_id"]) ?? nonblank(session["machine_id"])) == nonblank(session["machine_id"])
     }
 
     /// One state for a session and the ones folded under it (docs/protocol/protocol.md "Session hierarchy", Folded state).
@@ -520,7 +601,7 @@ public enum ConversationSidebar {
         guard !isDirection else { return tasks }
         return tasks + Set(agents.compactMap { agent -> String? in
             let record = agent.sidebarFields
-            return record["state"]?.asString == "needs_you" && record["counted"] != .bool(false) ? record["id"]?.asString : nil
+            return record["state"]?.asString == "needs_you" && (record["counted"] != .bool(false) || record["onlyHere"] == .bool(true)) ? record["id"]?.asString : nil
         }).count
     }
 
@@ -560,7 +641,7 @@ public enum ConversationSidebar {
             "id": .string(identity), "path": .string(path), "title": .string(nonblank(fields["title"]) ?? ""),
             "state": .string(fields["state"]?.asString ?? ""), "depth": .int(depth), "updated": .int(unixSeconds(fields)),
             "agent": .string(nonblank(fields["agent"]) ?? nonblank(fields["launcher"]) ?? ""),
-            "rank": fields["rank"] ?? .null, "counted": fields["counted"] ?? .null,
+            "rank": fields["rank"] ?? .null, "counted": fields["counted"] ?? .null, "onlyHere": fields["only_here"] ?? .null,
         ])
         return [row] + (fields["children"]?.asList ?? []).flatMap { agentRows($0.sidebarFields, depth: depth + 1) }
     }

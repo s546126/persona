@@ -204,9 +204,11 @@ final class HostLibraries {
         Task { @MainActor in
             do {
                 let data = try await client.call(method, path, body: body, manager: manager)
+                guard controller.client === client else { return call.fail(.string("unauthorized")) }
                 call.reply(try ValueJSON.value(data: data))
             } catch let error as HubError {
-                if case .unauthorized = error { controller.hubSaidUnauthorized() }
+                // A hub this Mac has left refuses the revoked credential: that says nothing about the one paired since.
+                if case .unauthorized = error, controller.client === client { controller.hubSaidUnauthorized() }
                 call.fail(.string(controller.profile.errorCode(error.code)))
             } catch {
                 call.fail(.string("bad_response"))

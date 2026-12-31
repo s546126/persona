@@ -16,15 +16,24 @@ state error = ""
 state layout = ["search": "pinned", "filters": "pinned"]
 state showMore = false
 
-func agents() = filter(sessions, s => s.assistant != true && s.deleted != true && s.hidden_by_directory != true)
+// Which sessions are Agents, as on the web (`listedShared`, `foldRows`) and in the sidebar (ListedAgent.isListed).
+func isAgent(s) = s.hidden_in_agents != true && s.archived != true && s.space != "health" && (s.assistant != true || s.listed_in_agents == true)
+func parentKey(s) = "\((s.folded_under_machine_id ?? "") != "" ? s.folded_under_machine_id : s.machine_id)/\(s.folded_under)"
+func folds(s) = (s.folded_under ?? "") != "" && s.folded_under != s.session_id
+func isChild(s, parents) = s.assistant != true && (s.is_subagent == true || (folds(s) && contains(parents, parentKey(s))))
+func foldsAtHome(s) = folds(s) && ((s.folded_under_machine_id ?? "") == "" || s.folded_under_machine_id == s.machine_id)
+func agents() = sessions
 // The manager's view of a session, drawn as it is (docs/protocol/agent-states.md "Five phases"); `state` only from a hub
 // without views. The sidebar has the same rules in Swift (ConversationSidebar.ListedAgent), as a screen reads the hub by
 // itself: change both, their tests share the cases.
 func isUnseen(reason) = reason.kind == "unseen" || (reason.kind == "asks" && reason.unseen == true)
-func stateOf(s) = s.view == nil ? (s.state ?? "") : s.view.phase == "done" ? (isUnseen(s.view.reason) ? "unread" : "idle") :
+func foldedState(s) = s.state == "needs_you" || (s.children.needs_you ?? 0) > 0 ? "needs_you" :
+    (s.children.working ?? 0) > 0 && s.state != "unread" && !(s.state == "idle" && s.awaits_reply == true) ? "working" :
+    (s.children.sides_unread ?? 0) > 0 && s.state != "working" ? "unread" : (s.state ?? "")
+func stateOf(s) = s.view == nil ? foldedState(s) : s.view.phase == "done" ? (isUnseen(s.view.reason) ? "unread" : "idle") :
     s.view.phase == "idle" ? (s.view.reason.kind == "not_running" ? "offline" : "idle") : s.view.phase
-func isCounted(s) = s.view == nil ? s.state == "needs_you" : s.view.counted == true
-func rank(s) = s.view != nil ? (s.view.rank ?? 40) : s.state == "needs_you" ? 10 : s.state == "unread" ? 20 : s.state == "working" ? 30 : s.state == "offline" ? 42 : 40
+func isCounted(s) = s.view == nil ? foldedState(s) == "needs_you" && s.quiet != true && !foldsAtHome(s) : s.view.counted == true
+func rank(s) = s.view != nil ? (s.view.rank ?? 40) : stateOf(s) == "needs_you" ? 10 : stateOf(s) == "unread" ? 20 : stateOf(s) == "working" ? 30 : stateOf(s) == "offline" ? 42 : 40
 func since(s) = stateOf(s) == "working" ? (s.state_since ?? s.updated_at ?? "") : (s.updated_at ?? "")
 func toneOf(state) = state == "needs_you" ? "accent" : state == "working" ? "orange" : state == "unread" ? "green" : state == "error" ? "red" : "secondary"
 func titleOf(state) = state == "needs_you" ? l10n("State.NeedsYou") : state == "working" ? l10n("State.Working") : state == "unread" ? l10n("State.Unread") : state == "error" ? l10n("State.Error") : state == "offline" ? l10n("State.Offline") : l10n("State.Idle")
@@ -93,7 +102,11 @@ on appear() {
         let r = await hub.get("/api/v1/sessions")
         // By rank, newest first, then session and machine id, once per load. Sorting keeps equal items in place, so the
         // last key goes first, and the newest-first pass runs on the list turned round.
-        let byId = sortBy(sortBy(r.sessions ?? [], s => s.machine_id ?? ""), s => s.session_id ?? "")
+        let visible = filter(r.sessions ?? [], s => s.deleted != true && s.hidden_by_directory != true)
+        let named = unique(map(filter(visible, s => folds(s)), s => parentKey(s)))
+        let parents = filter(map(visible, s => "\(s.machine_id)/\(s.session_id)"), key => contains(named, key))
+        let listed = filter(visible, s => isAgent(s) && (isCounted(s) || !isChild(s, parents)))
+        let byId = sortBy(sortBy(listed, s => s.machine_id ?? ""), s => s.session_id ?? "")
         let newest = reverse(sortBy(reverse(byId), s => since(s)))
         sessions = sortBy(newest, s => rank(s))
         error = ""
