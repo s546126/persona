@@ -131,6 +131,29 @@ final class ConversationSidebarTests: XCTestCase {
     }
 
     @MainActor
+    func testUsageBarsFillTheShareOfTheTrackThatIsLeft() throws {
+        let profile = try loadBundledProfile()
+        let libraries = profile.libraries()
+        let document = try Document(data: profile.compile("sidebar", libraries: libraries).encoded())
+        let sidebar = LoomRuntime(document: document, libraries: libraries, trust: .app)
+        sidebar.set("link", .string("live"))
+        sidebar.set("quotaName", .string("Codex Pro"))
+        sidebar.set("quotaLeft", .int(8))
+        sidebar.set("usageAccounts", try value(#"""
+        [{"id":"c","provider":"codex","name":"Codex Pro","windows":[{"label":"5h","used_percent":92},{"label":"7d","used_percent":22}]}]
+        """#))
+        sidebar.set("usageLoaded", .bool(true))
+        sidebar.set("usageOpen", .bool(true))
+        _ = sidebar.flush()
+        var shares: [String: Double] = [:]
+        sidebar.root.forEachDescendant { node in
+            if node.kind == .progress { shares[node.style.id] = node.style.value }
+        }
+        XCTAssertEqual(try XCTUnwrap(shares["usage-bar-c-5h"]), 0.08, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(shares["usage-bar-c-7d"]), 0.78, accuracy: 0.001)
+    }
+
+    @MainActor
     func testChatRowsSpeakAndHintTheirWorkWithItsNumbers() throws {
         let tree = try value(#"""
         {"directions":[{"id":"main","secretary":true,"running":true,"counts":{"needs_you":3}}],
