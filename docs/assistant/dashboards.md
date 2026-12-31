@@ -392,9 +392,14 @@ model-owned actions, and retains the root's mandatory plain-text `fallback`. A r
 existing broken-page fallback; a valid rich projection that does not fit the requesting client's UI version degrades
 to its text fallback and timestamp. A failed refresh leaves the web's last good snapshot in place.
 
+A page kept by a conversation in a space the main chat may not read (`DenyMainRead`, such as Health) is masked there:
+its place and its card carry a neutral title and one line, never the page's title or content (`pageOverviewPrivate`,
+`pages_overview.go`). Opening the page shows it as before.
+
 These places are listed only to a request that asks with `?pages_overview=1` on `GET /api/v1/extensions/-/ui`, which
-the web sends and the iPhone and Android apps do not, so they never show up in the apps' Settings, where those apps
-draw extensions' Overview cards. The web Overview arranges and hides them as any card; every kept page's footer has a
+the iPhone and Android apps do not send where they list every slot, so they never show up in the apps' Settings, where
+those apps draw extensions' Overview cards. The apps' own Overview asks with it, and draws them once the user has phones
+follow the web's arrangement (`overview_phone`, [protocol.md](../protocol/protocol.md) "Navigation"). The web Overview arranges and hides them as any card; every kept page's footer has a
 **Show on Overview** switch, drawn only for a request whose `context.platform` is the web or the desktop app. Content
 writes, patches (a bound routine's refresh of a chart, table or other display field included), renames, removal (including conversation deletion), restoration and version restoration invalidate
 an enabled card through the existing coalesced `extension_ui` path. No refresh timer, model call or per-card digest

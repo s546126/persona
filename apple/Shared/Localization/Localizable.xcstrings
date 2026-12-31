@@ -281112,6 +281112,52 @@
       },
       "extractionState": "manual"
     },
+    "Couldn't update [Extension Card]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't update"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新できませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没更新成功"
+          }
+        }
+      }
+    },
+    "Couldn't update. This is from %@. [Extension Card]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't update. This is from %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新できませんでした。%@の内容です。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没更新成功，这是%@的内容。"
+          }
+        }
+      }
+    },
     "Updated %@ [Home Widgets]": {
       "extractionState": "manual",
       "localizations": {
