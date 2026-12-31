@@ -84,6 +84,10 @@ func (a *atsApp) handler() http.Handler {
 	mux.HandleFunc("GET /tasks/{id}", a.getTask)
 	mux.HandleFunc("GET /tasks/{id}/evidence", a.getEvidence)
 	mux.HandleFunc("POST /tasks", a.postTask)
+	mux.HandleFunc("GET /sources", a.listSources)
+	mux.HandleFunc("GET /directions", a.listDirections)
+	mux.HandleFunc("GET /directions/{id}", a.getDirection)
+	mux.HandleFunc("POST /directions", a.postDirection)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if a.q() == nil {
 			writeJSON(w, http.StatusServiceUnavailable, &apiError{Code: "not_ready", Msg: "the queue is not ready"})
@@ -127,6 +131,13 @@ type taskView struct {
 	PromptBytes int `json:"prompt_bytes,omitempty"`
 
 	TodoAttachError string `json:"todo_attach_error,omitempty"`
+
+	FollowUp     string `json:"follow_up,omitempty"`
+	Mode         string `json:"mode,omitempty"`
+	RaceID       string `json:"race_id,omitempty"`
+	RaceNo       int    `json:"race_no,omitempty"`
+	DirectionID  string `json:"direction_id,omitempty"`
+	SupersededBy string `json:"superseded_by,omitempty"`
 }
 
 // How much of the task an answer carries.
@@ -147,6 +158,14 @@ func viewTask(t *Task, prompt int) taskView {
 		AgentType: effectiveAgentType(t.AgentType), Permission: t.PermissionProfile, Repo: t.Workspace.Repo, Ref: t.Workspace.BaseSHA,
 		AttemptNo: t.AttemptNo, RetriesLeft: t.RetriesLeft, SubmittedAt: t.SubmittedAt, FinishedAt: t.FinishedAt,
 	}
+	// Only what differs from the usual: a list of ordinary tasks costs its readers nothing more.
+	if t.FollowUp != FollowStandard {
+		v.FollowUp = t.FollowUp
+	}
+	if t.Mode != ModeSolo {
+		v.Mode, v.RaceID, v.RaceNo = t.Mode, t.RaceID, t.RaceNo
+	}
+	v.DirectionID, v.SupersededBy = t.DirectionID, t.SupersededBy
 	// How the previous attempt failed says nothing about the one running now.
 	if t.State == StateFailed || t.State == StateQueued {
 		v.FailureReason = t.FailureReason
@@ -498,6 +517,9 @@ type enqueueRequest struct {
 	Model             string            `json:"model"`
 	Launcher          string            `json:"launcher"`
 	Acceptance        string            `json:"acceptance"`
+	FollowUp          string            `json:"follow_up"`
+	Mode              string            `json:"mode"`
+	Racers            int               `json:"racers"`
 	PermissionProfile string            `json:"permission_profile"`
 	Tags              []string          `json:"tags"`
 	Labels            map[string]string `json:"labels"`
@@ -526,7 +548,7 @@ func (a *atsApp) postTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := a.q()
-	res, err := q.Enqueue(in)
+	res, racers, err := a.enqueueMode(q, in, req)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -545,6 +567,22 @@ func (a *atsApp) postTask(w http.ResponseWriter, r *http.Request) {
 		if warn := unmatchedLauncherWarning(machines, res.Task.Launcher); warn != "" {
 			warnings = append(warnings, warn)
 		}
+		if len(racers) > 0 {
+			ids := make([]string, 0, len(racers))
+			for _, t := range racers {
+				ids = append(ids, t.ID)
+			}
+			resp["race"] = ids
+			free := 0
+			for _, m := range machines {
+				if m.matches(res.Task.Machine) {
+					free += m.FreeSlots()
+				}
+			}
+			if free < len(racers) {
+				warnings = append(warnings, fmt.Sprintf("race_slots_short: %d free of %d", free, len(racers)))
+			}
+		}
 		if len(warnings) > 0 {
 			resp["warning"] = strings.Join(warnings, "; ")
 		}
@@ -556,6 +594,30 @@ func (a *atsApp) postTask(w http.ResponseWriter, r *http.Request) {
 		d.poke()
 	}
 	writeJSON(w, status, resp)
+}
+
+// enqueueMode queues the task the way its mode says: one task, or one for each agent of a race.
+func (a *atsApp) enqueueMode(q *Queue, in EnqueueInput, req enqueueRequest) (EnqueueResult, []*Task, error) {
+	priority, _, _, _, _, _, err := ExtractSchedulingTags(in.Priority, in.Difficulty, in.ModelTier, in.Machine, in.QoS, in.Labels, in.Tags)
+	if err != nil {
+		return EnqueueResult{}, nil, err
+	}
+	permission, err := NormalizePermissionProfile(in.PermissionProfile)
+	if err != nil {
+		return EnqueueResult{}, nil, err
+	}
+	mode, n, err := normalizeMode(req.Mode, req.Racers, priority, permission, in.AcceptanceCommand, in.AgentType)
+	if err != nil {
+		return EnqueueResult{}, nil, badRequest("invalid_mode", "%v", err)
+	}
+	if mode == ModeRace {
+		return q.EnqueueRace(in, n)
+	}
+	if mode != ModeSolo {
+		in.Mode = mode
+	}
+	res, err := q.Enqueue(in)
+	return res, nil, err
 }
 
 func unmatchedLauncherWarning(machines []MachineSlot, spec string) string {
@@ -689,7 +751,7 @@ func (a *atsApp) enqueueInput(req enqueueRequest) (EnqueueInput, error) {
 		Repo: repo, BaseSHA: req.Ref, QoS: strings.TrimSpace(req.QoS), Pool: strings.TrimSpace(req.Pool),
 		Priority: req.Priority, Difficulty: req.Difficulty, ModelTier: req.ModelTier, Machine: req.Machine, AgentType: req.AgentType,
 		Model: req.Model, Launcher: launcher,
-		AcceptanceCommand: req.Acceptance, PermissionProfile: req.PermissionProfile, Labels: req.Labels, Tags: req.Tags,
+		AcceptanceCommand: req.Acceptance, FollowUp: req.FollowUp, PermissionProfile: req.PermissionProfile, Labels: req.Labels, Tags: req.Tags,
 		Source:      AssistantSource,
 		ExternalRef: &ExternalRef{System: AssistantSource, ID: PersonaSystemID, Conversation: todo},
 		Now:         a.now(),

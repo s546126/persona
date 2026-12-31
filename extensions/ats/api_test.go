@@ -845,10 +845,10 @@ func TestGateAsksBeforeQueueingAndRefusesTheRest(t *testing.T) {
 	}
 	for _, r := range gate.Rules[:len(gate.Rules)-1] {
 		switch {
-		case r.Method == "GET" && r.Action == "allow" && strings.HasPrefix(r.Path, "/tasks"):
-		case r.Method == "POST" && r.Path == "/tasks" && r.Action == "confirm":
+		case r.Method == "GET" && r.Action == "allow" && (r.Path == "/sources" || strings.HasPrefix(r.Path, "/tasks") || strings.HasPrefix(r.Path, "/directions")):
+		case r.Method == "POST" && (r.Path == "/tasks" || r.Path == "/directions") && r.Action == "confirm":
 		default:
-			t.Errorf("a rule that lets more through than reads and a confirmed POST /tasks: %+v", r)
+			t.Errorf("a rule that lets more through than reads and a confirmed POST /tasks or /directions: %+v", r)
 		}
 	}
 	if !slices.ContainsFunc(gate.Rules, func(r struct{ Method, Path, Action string }) bool { return r.Method == "POST" && r.Action == "confirm" }) {
@@ -993,7 +993,7 @@ func TestManifest(t *testing.T) {
 			t.Errorf("skill %s: %v", dir, err)
 		}
 	}
-	want := []string{"todos.write", "agents.read", "agents.control", "machines.read", "extensions.call:ats"}
+	want := []string{"todos.read", "todos.write", "leaders.read", "agents.read", "agents.control", "machines.read", "extensions.call:ats"}
 	if !slices.Equal(m.Permissions.Hub, want) || !m.Permissions.UsageGateways {
 		t.Fatalf("permissions: %+v", m.Permissions)
 	}

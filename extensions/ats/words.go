@@ -46,6 +46,12 @@ func failureWords(class, verdict string) string {
 		return "Agent 未输出正文"
 	case "readonly_dirty":
 		return "只读任务修改了工作区"
+	case yieldedClass:
+		return "让位停下"
+	case blockedClass:
+		return "没人处理，停下了"
+	case withdrawnClass:
+		return "没开始就撤回了"
 	case "", "task_failed":
 		if verdict == VerdictFail {
 			return "没通过验收"
@@ -214,6 +220,12 @@ func pageFailureWords(class, verdict string) string {
 		return "做到一半断开了"
 	case "rejected":
 		return "项目文件夹或版本不对"
+	case yieldedClass:
+		return "把额度或电脑让给你了"
+	case blockedClass:
+		return "等你处理等太久，先停下了"
+	case withdrawnClass:
+		return "还没开始就不满足条件了"
 	case "", "task_failed":
 		if verdict == VerdictFail {
 			return "检查没通过"

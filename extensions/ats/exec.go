@@ -34,6 +34,12 @@ func (q *Queue) UpdateExec(taskID string, fence int, now time.Time, fn func(e *E
 	state := StateRunning
 	if t.Exec.Waiting != "" {
 		state = StateNeedsInput
+		if t.Exec.WaitingSince == nil {
+			since := now.UTC()
+			t.Exec.WaitingSince = &since
+		}
+	} else {
+		t.Exec.WaitingSince = nil
 	}
 	t.State = state
 	att := &t.Attempts[len(t.Attempts)-1]
@@ -90,7 +96,7 @@ func (q *Queue) Prune(now time.Time, maxAge time.Duration, keep int) (int, error
 	defer q.mu.Unlock()
 	var done []*Task
 	for _, t := range q.tasks {
-		if t.IsTerminal() && t.FinishedAt != nil && (t.TodoID() == "" || t.DecisionWrittenRef != "" || t.DecisionSkipReason != "") &&
+		if t.IsTerminal() && t.FinishedAt != nil && (t.TodoID() == "" || t.DecisionWrittenRef != "" || t.DecisionSkipReason != "" || t.silentOutcome()) &&
 			!slices.ContainsFunc(t.Attempts, func(att Attempt) bool { return att.TodoDetachPending }) {
 			done = append(done, t)
 		}

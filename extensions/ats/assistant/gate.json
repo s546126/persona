@@ -10,14 +10,19 @@
     {"method": "GET", "path": "/tasks", "action": "allow"},
     {"method": "GET", "path": "/tasks/*", "action": "allow"},
     {"method": "GET", "path": "/tasks/*/evidence", "action": "allow"},
+    {"method": "GET", "path": "/sources", "action": "allow"},
+    {"method": "GET", "path": "/directions", "action": "allow"},
+    {"method": "GET", "path": "/directions/*", "action": "allow"},
     {"method": "POST", "path": "/tasks", "action": "confirm"},
+    {"method": "POST", "path": "/directions", "action": "confirm"},
     {"method": "*", "path": "**", "action": "deny"}
   ],
   "actions": [
-    {"pattern": "^POST /tasks", "what": "派一个 ATS 任务：Agent 会在你的电脑上无人值守地执行"}
+    {"pattern": "^POST /tasks", "what": "派一个 ATS 任务：Agent 会在你的电脑上无人值守地执行"},
+    {"pattern": "^POST /directions", "what": "设一个 ATS 长期方向：Boost 打开后，Agent 会在额度富余时，在你的电脑上一轮一轮无人值守地推进，不再逐轮问你"}
   ],
   "tool": {
     "name": "ats_api",
-    "description": "读 ATS 任务队列（GET /tasks[/<id>[/evidence]]），或给待办派任务（POST /tasks，每次需用户确认）。"
+    "description": "读 ATS 任务（GET /tasks[/<id>[/evidence]]）和长期方向（GET /directions），或派任务、设方向（POST），每次需用户确认。"
   }
 }

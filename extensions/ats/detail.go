@@ -11,11 +11,15 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
-// taskPage holds the UI state: either a pushed task detail page (Task != "") or queue filters on the home page.
+// taskPage holds the UI state: a pushed page of a task (Task != "") or of a direction (Direction != ""), or the tab
+// and the queue filters of the home page.
 type taskPage struct {
-	Task   string `json:"task,omitempty"`
-	Filter string `json:"filter,omitempty"`
-	Query  string `json:"q,omitempty"`
+	Task      string `json:"task,omitempty"`
+	Direction string `json:"direction,omitempty"`
+	Tab       string `json:"tab,omitempty"`
+	Follow    string `json:"follow,omitempty"` // with the directions tab: the node, as source/id, the owner is about to follow
+	Filter    string `json:"filter,omitempty"`
+	Query     string `json:"q,omitempty"`
 }
 
 func taskPush(id, title string) *wire.Push {
@@ -29,6 +33,23 @@ func pageTask(r *ext.UIRequest) string {
 		return ""
 	}
 	return strings.TrimSpace(st.Task)
+}
+
+// pageBoost is the direction whose page this is, or the tab of the home page; both empty on the queue.
+func pageBoost(r *ext.UIRequest) (direction, tab string) {
+	var st taskPage
+	if err := r.DecodeState(&st); err != nil || st.Task != "" || len(st.Direction) > 128 {
+		return "", ""
+	}
+	return strings.TrimSpace(st.Direction), cleanTab(st.Tab)
+}
+
+func pageFollow(r *ext.UIRequest) string {
+	var st taskPage
+	if err := r.DecodeState(&st); err != nil || len(st.Follow) > 400 {
+		return ""
+	}
+	return st.Follow
 }
 
 func pageQueueFilter(r *ext.UIRequest) (string, string) {
@@ -146,6 +167,9 @@ func buildTaskView(q *Queue, id string, now time.Time, tz string) *wire.View {
 	}
 	headIcon, headColor := sectionIconForTone(tone)
 	view.Sections = append(view.Sections, wire.Section{Title: "现在怎么样", Icon: headIcon, IconColor: headColor, Items: head})
+	if race, ok := raceSection(q, t); ok {
+		view.Sections = append(view.Sections, race)
+	}
 
 	if rep != nil {
 		var reply []wire.Component
@@ -220,6 +244,19 @@ func buildTaskView(q *Queue, id string, now time.Time, tz string) *wire.View {
 	facts := [][]string{
 		{"有多急", priorityWords(t.Priority)},
 		{"会不会改文件", permissionWords(t.PermissionProfile)},
+	}
+	if t.FollowUp != "" && t.FollowUp != FollowStandard {
+		facts = append(facts, []string{"跟得多紧", followUpWords(t.FollowUp)})
+	}
+	if t.Mode == ModeWorkflow {
+		words := "Claude Code 自己分工，再互相检查"
+		if t.Exec != nil && t.Exec.ModeNote != "" {
+			words = t.Exec.ModeNote
+		}
+		facts = append(facts, []string{"几个 Agent 做", words})
+	}
+	if t.DirectionID != "" {
+		facts = append(facts, []string{"从哪来的", "长期方向里的一轮，用富余额度做的"})
 	}
 	if t.Workspace.Repo != "" {
 		facts = append(facts, []string{"项目", truncateRunes(t.Workspace.Repo, detailTextMost)})

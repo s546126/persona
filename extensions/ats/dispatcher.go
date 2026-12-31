@@ -74,8 +74,12 @@ type dispatcher struct {
 	api    hubAPI
 	nodes  nodeCaller
 	writer *DecisionWriter
-	cfg    func() ExtConfig
-	now    func() time.Time
+	// book has the long-term directions; nil runs none.
+	book *BoostBook
+	// sources are where followed directions are kept.
+	sources []WorkSource
+	cfg     func() ExtConfig
+	now     func() time.Time
 	// refresh reads what the hub knows that the scheduler needs (quota); called once a minute.
 	refresh func(ctx context.Context)
 	// changed tells the apps the queue page's data changed.
@@ -156,6 +160,11 @@ func (d *dispatcher) tick(ctx context.Context) {
 	}
 	d.mu.Unlock()
 	if slow {
+		if d.book != nil && d.book.follows() {
+			sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			d.book.ReadSources(sctx, d.sources, now, sourceReadEvery)
+			cancel()
+		}
 		refreshSlots()
 		if d.refresh != nil {
 			d.refresh(ctx)
@@ -165,6 +174,12 @@ func (d *dispatcher) tick(ctx context.Context) {
 
 	d.retryPendingTodoDetaches(ctx)
 	moved := d.advanceBatch(ctx, d.q.ActiveTasks(), refreshSlots)
+	if d.settleRaces(ctx) {
+		moved = true
+	}
+	if d.boostTick(ctx) {
+		moved = true
+	}
 	leased, _, _, err := d.q.dispatchNext(8, d.now(), d.taskLauncherReady(d.cfg()))
 	if err == nil && d.advanceBatch(ctx, leased, refreshSlots) {
 		moved = true
@@ -752,12 +767,10 @@ func (d *dispatcher) prepare(ctx context.Context, t *Task, att Attempt) bool {
 	if readonly {
 		mode, capability = cfg.readonlyMode(), PermissionReadonly
 	}
-	cctx, cancel := context.WithTimeout(ctx, sessionStartTimeout(agentType))
-	sid, err := d.api.CreateSession(cctx, sessionRequest{
+	sid, modeNote, err := d.createSession(ctx, t, sessionRequest{
 		MachineID: e.MachineID, Cwd: ws.Path, AgentType: agentType, Launcher: launcher, Prompt: buildPrompt(t, ws, readonly, prev, resume != ""),
 		Capability: capability, PermissionMode: mode, Model: model, TabName: "ATS · " + firstLinePreview(t.Title, 40), Async: true,
 	})
-	cancel()
 	if err != nil {
 		e.Launcher, e.Model = launcher, model
 		d.finishStartError(ctx, t, att, err.Error(), "启动 Agent 会话失败：")
@@ -765,7 +778,7 @@ func (d *dispatcher) prepare(ctx context.Context, t *Task, att Attempt) bool {
 	}
 	if _, err := d.q.UpdateExec(t.ID, t.FenceToken, d.now(), func(e *Execution) {
 		e.Phase, e.Worktree, e.Branch, e.BaseSHA, e.SessionID = PhaseWorking, ws.Path, ws.Branch, ws.BaseSHA, sid
-		e.Launcher, e.Model = launcher, model
+		e.Launcher, e.Model, e.ModeNote = launcher, model, modeNote
 	}); err != nil {
 		// The attempt is no longer active (for example canceled while CreateSession was in flight):
 		// interrupt the live session and release the worktree and branch instead of leaking them.
@@ -866,6 +879,10 @@ func errorClassInWords(class string) string {
 		return "the agent runtime was unavailable on that computer"
 	case "stream_interrupted":
 		return "the agent's response stream was interrupted"
+	case yieldedClass:
+		return "it was stopped to leave the quota or the computer to the owner"
+	case blockedClass:
+		return "it waited for the user and nobody was there"
 	case "lost":
 		return "the agent session disappeared"
 	case "config_error":
@@ -1243,6 +1260,7 @@ func buildPrompt(t *Task, ws prepareResult, readonly bool, prev *EvidenceReport,
 	} else {
 		fmt.Fprintf(&b, "- Work only inside this worktree. Commit your work on the current branch (%s) if you can; changes left uncommitted are committed to it for you when you finish. Do not push, and do not touch other branches or worktrees.\n", ws.Branch)
 	}
+	b.WriteString(modePrompt(t))
 	b.WriteString("- Nobody is watching: avoid commands that need approval when a file edit does the job.\n")
 	if t.Acceptance != nil && strings.TrimSpace(t.Acceptance.Command) != "" {
 		fmt.Fprintf(&b, "- When you finish, this command is run in the worktree and must exit 0 for the task to pass: %s\n", strings.TrimSpace(t.Acceptance.Command))
@@ -1463,6 +1481,9 @@ func (d *dispatcher) watch(ctx context.Context, t *Task, att Attempt, refreshSlo
 			if status == "blocked" || waiting != "" {
 				reason := cmpOr(waiting, cmpOr(missing, "Agent 报告任务被阻塞或等待外部输入"))
 				return d.setWaiting(t, "Agent 未完成（等待中）："+firstLinePreview(reason, 200), s.UpdatedAt) || clearedOffline
+			}
+			if d.followUpInSession(ctx, t, s.UpdatedAt, "You reported it as not done: "+cmpOr(missing, "nothing more was said")+".") {
+				return true
 			}
 			sum := agentSummary(reply)
 			t.Exec.LastReply, t.Exec.FullReply = sum, reply
@@ -1920,6 +1941,9 @@ func (d *dispatcher) collect(ctx context.Context, t *Task, att Attempt, refreshS
 	default:
 		out.state, out.verdict, out.errClass = StateFailed, VerdictFail, "task_failed"
 		out.message = fmt.Sprintf("验收命令退出码 %d", res.ExitCode)
+		if d.followUpInSession(ctx, t, e.SeenUpdate, fmt.Sprintf("The acceptance command exited with %d. The end of its output:\n%s", res.ExitCode, indentBlock(tailRunes(tail, promptFailureRunes)))) {
+			return true
+		}
 	}
 	if tail != "" {
 		out.message += "\n" + tail
@@ -2003,7 +2027,11 @@ func (d *dispatcher) finish(ctx context.Context, t *Task, att Attempt, out outco
 	}
 	var retryable *bool
 	switch out.errClass {
-	case "rejected", "config_error", "auth_expired": // another attempt would fail the same way
+	case "rejected", "config_error", "auth_expired", yieldedClass, blockedClass: // another attempt would fail the same way
+		no := false
+		retryable = &no
+	}
+	if t.DirectionID != "" && out.errClass == "rate_limited" { // the next round is the retry, once there is quota again
 		no := false
 		retryable = &no
 	}

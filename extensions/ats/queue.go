@@ -240,6 +240,15 @@ type Task struct {
 	DecisionSkipReason string            `json:"decision_skip_reason,omitempty"`
 	Attempts           []Attempt         `json:"attempts,omitempty"`
 	Reports            []EvidenceReport  `json:"reports,omitempty"`
+	// FollowUp is how closely the task is followed up (followup.go); "" is standard, as in older queues.
+	FollowUp string `json:"follow_up,omitempty"`
+	// Mode is how many agents work on it (modes.go); "" is solo. The tasks of one race share RaceID, the first one's id.
+	Mode     string `json:"mode,omitempty"`
+	RaceID   string `json:"race_id,omitempty"`
+	RaceNo   int    `json:"race_no,omitempty"`
+	RaceSize int    `json:"race_size,omitempty"`
+	// DirectionID is the long-term direction the task is a round of (direction.go).
+	DirectionID string `json:"direction_id,omitempty"`
 	// Exec is where the current attempt runs; nil while the task is queued or finished.
 	Exec *Execution `json:"exec,omitempty"`
 }
@@ -279,6 +288,12 @@ type Execution struct {
 	ContinuedAt      *time.Time `json:"continued_at,omitempty"`
 	ContinuedErrorAt string     `json:"continued_error_at,omitempty"`
 
+	// FollowUps counts the times unfinished work was sent back to the session in this attempt.
+	FollowUps int `json:"follow_ups,omitempty"`
+	// WaitingSince is when Waiting was first set.
+	WaitingSince *time.Time `json:"waiting_since,omitempty"`
+	ModeNote     string     `json:"mode_note,omitempty"`
+
 	OfflineSince    *time.Time `json:"offline_since,omitempty"`
 	TodoAttachError string     `json:"todo_attach_error,omitempty"`
 }
@@ -294,6 +309,12 @@ func (t *Task) TodoID() string {
 		return ""
 	}
 	return t.Labels[PersonaTodoLabel]
+}
+
+// silentOutcome: a finished task whose end is no outcome for the to-do: one that another replaced, or a direction's
+// round that gave way or never started.
+func (t *Task) silentOutcome() bool {
+	return t.SupersededBy != "" || (t.DirectionID != "" && (t.FailureReason == yieldedClass || t.FailureReason == withdrawnClass))
 }
 
 // IsTerminal reports whether the task is in a terminal state.
@@ -609,6 +630,12 @@ type EnqueueInput struct {
 	Tags              []string
 	Source            string
 	ExternalRef       *ExternalRef
+	FollowUp          string
+	Mode              string // set with the race fields by EnqueueRace
+	RaceID            string // "" for the first of a race
+	RaceNo            int
+	RaceSize          int
+	DirectionID       string
 	MaxRetries        *int
 	Now               time.Time
 }
@@ -994,6 +1021,10 @@ func (q *Queue) Enqueue(in EnqueueInput) (EnqueueResult, error) {
 	if err != nil {
 		return EnqueueResult{}, err
 	}
+	followUp, err := NormalizeFollowUp(in.FollowUp)
+	if err != nil {
+		return EnqueueResult{}, err
+	}
 
 	prio, diff, tier, machine, weight, labels, err := ExtractSchedulingTags(
 		in.Priority,
@@ -1090,7 +1121,7 @@ func (q *Queue) Enqueue(in EnqueueInput) (EnqueueResult, error) {
 	if source == "" {
 		source = AssistantSource
 	}
-	maxRetries := q.cfg.MaxRetries
+	maxRetries := followUpPlan(followUp).retries(q.cfg.MaxRetries)
 	if in.MaxRetries != nil && *in.MaxRetries >= 0 {
 		maxRetries = *in.MaxRetries
 	}
@@ -1132,6 +1163,14 @@ func (q *Queue) Enqueue(in EnqueueInput) (EnqueueResult, error) {
 		RetriesLeft: maxRetries,
 		SubmittedAt: now,
 		EnqueuedAt:  now,
+
+		Mode: in.Mode, RaceNo: in.RaceNo, RaceSize: in.RaceSize, DirectionID: in.DirectionID,
+	}
+	if followUp != FollowStandard {
+		task.FollowUp = followUp
+	}
+	if in.Mode == ModeRace {
+		task.RaceID = cmpOr(in.RaceID, id)
 	}
 
 	q.tasks[task.ID] = task
@@ -1530,6 +1569,11 @@ func (q *Queue) RetryTask(taskID string, now time.Time) (*Task, error) {
 	}
 	t.DecisionWrittenRef = ""
 	t.DecisionSkipReason = ""
+	// Run again by hand, a racer or a direction's round is a task of its own: the race and the round are over.
+	if t.Mode == ModeRace {
+		t.Mode, t.RaceID, t.RaceNo, t.RaceSize = "", "", 0, 0
+	}
+	t.SupersededBy, t.DirectionID = "", ""
 	if err := q.saveLocked(); err != nil {
 		return nil, err
 	}

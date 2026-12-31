@@ -70,6 +70,7 @@ type sessionRequest struct {
 	Model          string `json:"model,omitempty"`
 	TabName        string `json:"tab_name,omitempty"`
 	Async          bool   `json:"async"`
+	Ultracode      bool   `json:"ultracode,omitempty"` // Claude Code: dynamic workflows on
 }
 
 type interactionResolution struct {
