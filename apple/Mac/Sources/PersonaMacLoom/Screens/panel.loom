@@ -31,9 +31,12 @@ func crumbs(p) = filter(split(underHome(p) ? substring(p, count(home)) : p, "/")
 func crumbPath(p, i) = (underHome(p) ? home : "") + "/" + join(slice(crumbs(p), 0, i + 1), "/")
 func shown() = filter(entries, e => !startsWith(e.name ?? "", ".") && (query == "" || contains(lower(e.name ?? ""), lower(query))))
 func icon(e) = e.dir == true ? "folder" : endsWith(e.name ?? "", ".md") ? "book.closed" : contains(["swift", "ts", "tsx", "js", "py", "go", "rs", "json", "loom"], last(split(e.name ?? "", ".") ?? []) ?? "") ? "chevron.left.forwardslash.chevron.right" : "doc"
-// The listing (GET …/fs) does not carry git state. Dots come from GET …/git/status for this folder.
+// The listing (GET …/fs) does not carry git state. Dots come from GET …/git/status, read once: its
+// paths are relative to the repository's root, so an entry is matched by its own path below that root (the web's gitMark).
 func gitAdded(f) = (f.worktree ?? "") == "?" || (f.index ?? "") == "?" || (f.worktree ?? "") == "A" || (f.index ?? "") == "A"
-func gitUnder(name) = filter(git.files ?? [], f => f.path == name || startsWith(str(f.path ?? ""), str(name) + "/"))
+func gitRel(p) = (git.root ?? "") != "" && startsWith(p, child(git.root, "")) ? substring(p, count(child(git.root, ""))) : ""
+func gitFiles(rel) = rel == "" ? [] : filter(git.files ?? [], f => f.path == rel || startsWith(str(f.path ?? ""), rel + "/"))
+func gitUnder(name) = gitFiles(gitRel(child(dir, str(name))))
 func gitTone(name) = count(gitUnder(name)) == 0 ? "" : count(filter(gitUnder(name), f => !gitAdded(f))) == 0 ? "new" : "mod"
 
 on appear() {
@@ -150,7 +153,7 @@ VStack(spacing: 0, alignment: .leading) {
                         if e.dir == true { Image("chevron.right").frame(width: 9, height: 9).color(cInk3).frame(width: 12) } else { Spacer().frame(width: 12, height: 1) }
                         Image(icon(e)).frame(width: 14, height: 14).color(cInk2)
                         Text(e.name ?? "").font(size: 12.5).color(cInk).lineLimit(1).grow()
-                        if gitTone(e.name) != "" { Circle().fill(gitTone(e.name) == "new" ? cGreen : cOrange).frame(width: 7, height: 7) }
+                        if gitTone(e.name) != "" { Circle().fill(gitTone(e.name) == "new" ? cGreen : cOrange).frame(width: 7, height: 7).id("git-\(e.name)") }
                     }.padding(h: 14).frame(height: 28).fillWidth().hoverColor(cHover).accessibilityLabel(e.name ?? "")
                         .onTap { if e.dir == true { emit("go", child(dir, e.name)) } else { app.openWeb("/s/\(seg(params.mid))/\(seg(params.sid))") } }
                         .id("entry-\(e.name)")

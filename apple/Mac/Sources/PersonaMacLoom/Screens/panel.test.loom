@@ -38,3 +38,34 @@ test "the field filters this folder and × asks the window to close the panel" {
     tap("close")
     expectEvent("closePanel")
 }
+
+test "a git dot follows the path in the repository, not the name alone" {
+    scenario("nested")
+    handle("appear")
+    advance(30)
+    expect(element("git-README.md").exists && element("git-src").exists && !element("git-docs").exists)
+    // docs has an unchanged README.md and src of its own.
+    tap("entry-docs")
+    advance(10)
+    expect(element("entry-README.md").exists && !element("git-README.md").exists && !element("git-src").exists)
+    tap("back")
+    advance(10)
+    tap("entry-src")
+    advance(10)
+    expect(state("dir") == "/Users/me/code/weather/src")
+    expect(element("git-app.ts").exists && element("git-new").exists && !element("git-README.md").exists)
+}
+
+test "a session in a subfolder of the repository marks its files, and nothing outside the repository" {
+    scenario("subfolder")
+    handle("appear")
+    advance(30)
+    expect(element("git-app.ts").exists && element("git-new").exists && !element("git-README.md").exists)
+    tap("up")
+    advance(10)
+    expect(element("git-README.md").exists && element("git-src").exists)
+    tap("up")
+    advance(10)
+    expect(state("dir") == "/Users/me/code")
+    expect(element("entry-README.md").exists && !element("git-README.md").exists && !element("git-weather").exists)
+}
