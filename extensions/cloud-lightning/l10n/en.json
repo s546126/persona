@@ -1,0 +1,15 @@
+{
+  "name": "Lightning AI",
+  "description": "Lists your Lightning AI Studios with your cloud servers: whether each runs or sleeps, why it stopped, the credits and storage Lightning reports, and start and stop. The key is sealed on the Hub for this extension only.",
+  "tags": [
+    "Cloud",
+    "GPU",
+    "Lightning AI"
+  ],
+  "secrets": {
+    "api_key": {
+      "title": "Service-account key",
+      "description": "A service-account key (lit_sa_…) that an administrator of a Lightning AI organization creates under Service accounts, with the Member role in the teamspaces to manage. A free plan probably cannot use one: Lightning asks for a Pro, Teams or Enterprise organization where its own tools take such a key (https://lightning.ai/docs/platform/developers/reference/cli/code). Keys expire after 30 days to 1 year. For several accounts, one name=key per line."
+    }
+  }
+}

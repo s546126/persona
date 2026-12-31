@@ -7,19 +7,19 @@ import {
 // Settings › Integrations › Cloud Hosts › AWS credentials, pasted into with the browser's own copy and paste: the
 // clipboard's text reaches the field as it was copied, line breaks and all, which jsdom cannot show.
 const detail = {
-  id: "cloud-hosts", name: "Cloud Hosts", kind: "process", status: "running", source: "installed", enabled: true, version: "0.3.2", config: {},
-  secrets: [{ name: "aws_credentials", title: "AWS credentials", description: "The text of an AWS credentials file.", set: false }],
+  id: "cloud-aws", name: "Amazon Web Services", kind: "process", status: "running", source: "installed", enabled: true, version: "0.1.0", config: {},
+  secrets: [{ name: "credentials", title: "AWS credentials", description: "The text of an AWS credentials file.", set: false }],
 };
 
 async function openDialog(openApp: OpenAppFn, options: Parameters<OpenAppFn>[0] = {}) {
   const sent: { method: string; body: unknown }[] = [];
   const page = await openApp({
-    path: "/settings?tab=integrations&integration=extension:cloud-hosts",
+    path: "/settings?tab=integrations&integration=extension:cloud-aws",
     features: ["extensions"],
     apiOverride: (path, request) => {
       if (path === "/managers") return { default: "assistant", managers: [{ id: "assistant", name: "Default", builtin: true, online: true }] };
       if (path === "/auth/tokens") return { current: "", tokens: [] };
-      if (!/^\/(extensions|plugins)\/cloud-hosts\/-\//.test(path)) return;
+      if (!/^\/(extensions|plugins)\/cloud-aws\/-\//.test(path)) return;
       if (request.method() === "GET") return detail;
       sent.push({ method: request.method(), body: request.postDataJSON() });
       return { ...detail, secrets: [{ ...detail.secrets[0], set: true }] };

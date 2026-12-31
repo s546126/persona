@@ -1,0 +1,25 @@
+{
+  "name": "Fly.io",
+  "description": "Lists your Fly.io Machines with your cloud servers: whether each is running, start, stop, restart, suspend and addresses. The token is sealed on the Hub for this extension only.",
+  "tags": [
+    "Cloud",
+    "Containers",
+    "Fly.io"
+  ],
+  "configuration": {
+    "apps": {
+      "title": "Apps",
+      "description": "Optional list of Fly.io app names whose machines to list. Leave empty to discover apps from your Fly.io organizations."
+    },
+    "orgs": {
+      "title": "Organizations",
+      "description": "Optional list of Fly.io organization slugs to discover apps in when no app names are set (defaults to personal)."
+    }
+  },
+  "secrets": {
+    "api_token": {
+      "title": "API token",
+      "description": "A Fly.io personal, org or deploy API token for the Machines API. For several accounts, one name=token per line."
+    }
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "name": "SolusVM",
+  "description": "Lists the servers of a SolusVM 1 or SolusVM 2 panel with your cloud servers: whether each is running, start, stop, restart and addresses. Set up either version, or both. The credentials are sealed on the Hub for this extension only.",
+  "tags": [
+    "Servers",
+    "Panel",
+    "SolusVM"
+  ],
+  "configuration": {
+    "v1_url": {
+      "title": "SolusVM 1 panel address",
+      "description": "The address of a SolusVM 1 panel (its client API), such as https://vps.example.com:5656."
+    },
+    "v1_tls_fingerprint": {
+      "title": "SolusVM 1 certificate fingerprint",
+      "description": "Only for a panel with a self-signed certificate: the SHA-256 fingerprint of that certificate. The connection is then accepted for this certificate only."
+    },
+    "v2_url": {
+      "title": "SolusVM 2 panel address",
+      "description": "The address of a SolusVM 2 panel, such as https://vps.example.com."
+    }
+  },
+  "secrets": {
+    "v1_credentials": {
+      "title": "SolusVM 1 API key and hash",
+      "description": "From the panel's API page, as key:hash. SolusVM 1 has one pair per server: for several servers, one label=key:hash per line."
+    },
+    "v2_api_token": {
+      "title": "SolusVM 2 API token",
+      "description": "An API token from the SolusVM 2 user area. For several accounts, one name=token per line."
+    }
+  }
+}

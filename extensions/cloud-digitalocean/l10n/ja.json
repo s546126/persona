@@ -1,0 +1,15 @@
+{
+  "name": "DigitalOcean",
+  "description": "DigitalOcean の Droplet をクラウドサーバーの一覧に表示します。稼働状態の確認、起動・停止・再起動、アドレスの読み取り、スナップショット、コンソールに対応。トークンは Hub に暗号化保存され、この拡張だけが使います。",
+  "tags": [
+    "クラウド",
+    "サーバー",
+    "DigitalOcean"
+  ],
+  "secrets": {
+    "api_token": {
+      "title": "API トークン",
+      "description": "droplet と snapshot のスコープを持つ個人アクセストークン。複数アカウントは 1 行に 1 つ、名前=トークン。"
+    }
+  }
+}

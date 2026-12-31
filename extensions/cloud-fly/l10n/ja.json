@@ -1,0 +1,25 @@
+{
+  "name": "Fly.io",
+  "description": "Fly.io Machines をクラウドサーバーの一覧に表示します。稼働状態の確認、起動・停止・再起動・サスペンド、アドレスの読み取りに対応。トークンは Hub に暗号化保存され、この拡張だけが使います。",
+  "tags": [
+    "クラウド",
+    "コンテナ",
+    "Fly.io"
+  ],
+  "configuration": {
+    "apps": {
+      "title": "アプリ",
+      "description": "マシンを一覧する Fly.io アプリ名。空の場合は組織から自動で探します。"
+    },
+    "orgs": {
+      "title": "組織",
+      "description": "アプリ名を指定しないときに探す組織の slug（既定は personal）。"
+    }
+  },
+  "secrets": {
+    "api_token": {
+      "title": "API トークン",
+      "description": "Machines API 用の Fly.io 個人・組織・デプロイトークン。複数アカウントは 1 行に 1 つ、名前=トークン。"
+    }
+  }
+}

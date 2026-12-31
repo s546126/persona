@@ -1,0 +1,90 @@
+{
+  "manifest_version": 1,
+  "id": "cloud-custom",
+  "name": "自定义主机",
+  "version": "0.1.0",
+  "icon": "assets/icon.svg",
+  "description": "把没有接口的服务器也列进云主机：你写清楚地址、怎么探测、到期日和续期办法，开关机和续期走你自己的 webhook。令牌加密存在 hub 上，只有这个扩展能用。",
+  "publisher": "nwverse",
+  "homepage": "https://github.com/nwverse/persona/blob/main/docs/extensions/cloud-providers.md",
+  "tags": [
+    "服务器",
+    "Webhook",
+    "VPS"
+  ],
+  "engines": {
+    "persona": ">=202611270000",
+    "extension_protocol": 1
+  },
+  "activation_events": [
+    "on_startup"
+  ],
+  "runtime": {
+    "command": {
+      "linux-amd64": "bin/cloud-custom-linux-amd64",
+      "linux-arm64": "bin/cloud-custom-linux-arm64",
+      "darwin-arm64": "bin/cloud-custom-darwin-arm64",
+      "darwin-amd64": "bin/cloud-custom-darwin-amd64"
+    }
+  },
+  "contributes": {
+    "cloud_hosts": [
+      {
+        "id": "custom",
+        "name": "Custom hosts",
+        "vendor": "custom",
+        "custom_actions": [
+          {
+            "id": "renew",
+            "title": "Renew",
+            "safety": "confirm",
+            "confirm": "Mark this server as renewed for another term? If you set a renewal webhook for it, that webhook is called."
+          },
+          {
+            "id": "probe",
+            "title": "Check reachability",
+            "safety": "read"
+          }
+        ]
+      }
+    ]
+  },
+  "configuration": {
+    "type": "object",
+    "properties": {
+      "hosts": {
+        "type": "array",
+        "title": "主机",
+        "description": "每行一台，用分号隔开的 键=值：name=free-vps; address=203.0.113.10; probe=tcp:22; start=/free-vps/start; stop=/free-vps/stop; console=https://panel.example.com/vps/1; expires=2027-01-31; term_days=30。全部写法见这个扩展的说明。",
+        "items": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "maxItems": 64,
+        "uniqueItems": true
+      },
+      "webhook_url": {
+        "type": "string",
+        "format": "uri",
+        "title": "Webhook 地址",
+        "description": "你自己的 webhook 在哪，例如 https://hooks.example.com。每台主机的开机、关机、续期路径会接在它后面。"
+      }
+    },
+    "required": [
+      "hosts"
+    ]
+  },
+  "secrets": [
+    {
+      "name": "webhook_token",
+      "title": "Webhook 令牌",
+      "description": "可以不填。至少 8 个字符，每次调用 webhook 都作为 Bearer 令牌发送。",
+      "hint": "last4"
+    }
+  ],
+  "permissions": {
+    "network": [
+      "config:webhook_url"
+    ]
+  }
+}

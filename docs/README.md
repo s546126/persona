@@ -240,7 +240,7 @@ see [Extensions](#extensions).
 
 #### Run services and review changes
 
-- [`docs/extensions/cloud-hosts.md`](extensions/cloud-hosts.md) Cloud regions and service coverage
+- [`docs/extensions/cloud-providers.md`](extensions/cloud-providers.md) Cloud providers: one extension per vendor, writing one, the rules it keeps
 - [`docs/extensions/cursor-cloud.md`](extensions/cursor-cloud.md) Automated pull requests
 - [`docs/extensions/disklessly.md`](extensions/disklessly.md) Cache cleanup and session offload
 - [`docs/extensions/github.md`](extensions/github.md) Pull requests outside the Inbox

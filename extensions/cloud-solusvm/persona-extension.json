@@ -1,0 +1,86 @@
+{
+  "manifest_version": 1,
+  "id": "cloud-solusvm",
+  "name": "SolusVM",
+  "version": "0.1.0",
+  "icon": "assets/icon.svg",
+  "description": "把 SolusVM 1 或 SolusVM 2 面板上的服务器列进云主机：看运行状态、开关机、重启、读回地址。两个版本填其中一个就能用。凭证加密存在 hub 上，只有这个扩展能用。",
+  "publisher": "nwverse",
+  "homepage": "https://github.com/nwverse/persona/blob/main/docs/extensions/cloud-providers.md",
+  "tags": [
+    "服务器",
+    "面板",
+    "SolusVM"
+  ],
+  "engines": {
+    "persona": ">=202611270000",
+    "extension_protocol": 1
+  },
+  "activation_events": [
+    "on_startup"
+  ],
+  "runtime": {
+    "command": {
+      "linux-amd64": "bin/cloud-solusvm-linux-amd64",
+      "linux-arm64": "bin/cloud-solusvm-linux-arm64",
+      "darwin-arm64": "bin/cloud-solusvm-darwin-arm64",
+      "darwin-amd64": "bin/cloud-solusvm-darwin-amd64"
+    }
+  },
+  "contributes": {
+    "cloud_hosts": [
+      {
+        "id": "solusvm",
+        "name": "SolusVM",
+        "vendor": "solusvm"
+      },
+      {
+        "id": "solusvm2",
+        "name": "SolusVM 2",
+        "vendor": "solusvm"
+      }
+    ]
+  },
+  "configuration": {
+    "type": "object",
+    "properties": {
+      "v1_url": {
+        "type": "string",
+        "format": "uri",
+        "title": "SolusVM 1 面板地址",
+        "description": "SolusVM 1 面板（客户端 API）的网址，例如 https://vps.example.com:5656。"
+      },
+      "v1_tls_fingerprint": {
+        "type": "string",
+        "title": "SolusVM 1 证书指纹",
+        "description": "只在面板用自签名证书时填：证书的 SHA-256 指纹。连接只认这一张证书。",
+        "maxLength": 128
+      },
+      "v2_url": {
+        "type": "string",
+        "format": "uri",
+        "title": "SolusVM 2 面板地址",
+        "description": "SolusVM 2 面板的网址，例如 https://vps.example.com。"
+      }
+    }
+  },
+  "secrets": [
+    {
+      "name": "v1_credentials",
+      "title": "SolusVM 1 API 密钥和哈希",
+      "description": "在面板的 API 页面，写成 密钥:哈希。SolusVM 1 每台服务器一对：多台就每行写一个 名字=密钥:哈希。"
+    },
+    {
+      "name": "v2_api_token",
+      "title": "SolusVM 2 API 令牌",
+      "description": "在 SolusVM 2 用户区生成的 API 令牌。多个账号就每行写一个 名字=令牌。",
+      "hint": "last4"
+    }
+  ],
+  "permissions": {
+    "network": [
+      "config:v1_url",
+      "config:v2_url"
+    ]
+  }
+}

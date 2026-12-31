@@ -1,0 +1,72 @@
+{
+  "manifest_version": 1,
+  "id": "cloud-proxmox",
+  "name": "Proxmox VE",
+  "version": "0.1.0",
+  "icon": "assets/icon.svg",
+  "description": "把你的 Proxmox VE 虚拟机和容器列进云主机：看运行状态、开关机、重启、读回地址、拍快照、打开控制台。令牌加密存在 hub 上，只有这个扩展能用。",
+  "publisher": "nwverse",
+  "homepage": "https://github.com/nwverse/persona/blob/main/docs/extensions/cloud-providers.md",
+  "tags": [
+    "服务器",
+    "虚拟机",
+    "Proxmox"
+  ],
+  "engines": {
+    "persona": ">=202611270000",
+    "extension_protocol": 1
+  },
+  "activation_events": [
+    "on_startup"
+  ],
+  "runtime": {
+    "command": {
+      "linux-amd64": "bin/cloud-proxmox-linux-amd64",
+      "linux-arm64": "bin/cloud-proxmox-linux-arm64",
+      "darwin-arm64": "bin/cloud-proxmox-darwin-arm64",
+      "darwin-amd64": "bin/cloud-proxmox-darwin-amd64"
+    }
+  },
+  "contributes": {
+    "cloud_hosts": [
+      {
+        "id": "proxmox",
+        "name": "Proxmox VE",
+        "vendor": "proxmox"
+      }
+    ]
+  },
+  "configuration": {
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string",
+        "format": "uri",
+        "title": "地址",
+        "description": "Proxmox VE 节点或集群的网址，要带端口，例如 https://pve.example.com:8006。"
+      },
+      "tls_fingerprint": {
+        "type": "string",
+        "title": "证书指纹",
+        "description": "只在节点用自签名证书时填：证书的 SHA-256 指纹（pvenode cert info 能看到）。",
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "url"
+    ]
+  },
+  "secrets": [
+    {
+      "name": "api_token",
+      "title": "API 令牌",
+      "description": "Proxmox 只显示一次的那串：user@realm!tokenid=secret。只给它 VM.Audit、VM.PowerMgmt、VM.Snapshot 权限，要读虚拟机地址再加 VM.GuestAgent.Audit（Proxmox VE 9 以前是 VM.Monitor）。多个令牌就每行写一个 名字=user@realm!tokenid=secret。",
+      "required": true
+    }
+  ],
+  "permissions": {
+    "network": [
+      "config:url"
+    ]
+  }
+}

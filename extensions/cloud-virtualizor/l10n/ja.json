@@ -1,0 +1,25 @@
+{
+  "name": "Virtualizor",
+  "description": "Virtualizor パネルのサーバーをクラウドサーバーの一覧に表示します。稼働状態の確認、起動・停止・再起動、アドレスの読み取りに対応。認証情報は Hub に暗号化保存され、この拡張だけが使います。",
+  "tags": [
+    "サーバー",
+    "パネル",
+    "Virtualizor"
+  ],
+  "configuration": {
+    "url": {
+      "title": "パネルのアドレス",
+      "description": "Virtualizor エンドユーザーパネルの URL（ポート付き、例：https://vps.example.com:4083）。"
+    },
+    "tls_fingerprint": {
+      "title": "証明書フィンガープリント",
+      "description": "自己署名証明書のパネルだけに必要な、証明書の SHA-256 フィンガープリント。"
+    }
+  },
+  "secrets": {
+    "credentials": {
+      "title": "API キーとパスワード",
+      "description": "エンドユーザーパネルの API Credentials の値を キー:パスワード の形で入力します。複数アカウントは 1 行に 1 つ、名前=キー:パスワード。"
+    }
+  }
+}

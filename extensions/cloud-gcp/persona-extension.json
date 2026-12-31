@@ -1,0 +1,108 @@
+{
+  "manifest_version": 1,
+  "id": "cloud-gcp",
+  "name": "Google Cloud",
+  "version": "0.1.0",
+  "icon": "assets/icon.svg",
+  "description": "把你的 Compute Engine 虚拟机和 Cloud Run 服务、任务列进云主机：看运行状态、开关机、运行任务、缩容到零、读回地址、拍快照、打开控制台。密钥加密存在 hub 上，只有这个扩展能用。",
+  "publisher": "nwverse",
+  "homepage": "https://github.com/nwverse/persona/blob/main/docs/extensions/cloud-providers.md",
+  "tags": [
+    "云主机",
+    "服务器",
+    "容器",
+    "Google Cloud"
+  ],
+  "engines": {
+    "persona": ">=202611270000",
+    "extension_protocol": 1
+  },
+  "activation_events": [
+    "on_startup"
+  ],
+  "runtime": {
+    "command": {
+      "linux-amd64": "bin/cloud-gcp-linux-amd64",
+      "linux-arm64": "bin/cloud-gcp-linux-arm64",
+      "darwin-arm64": "bin/cloud-gcp-darwin-arm64",
+      "darwin-amd64": "bin/cloud-gcp-darwin-amd64"
+    }
+  },
+  "contributes": {
+    "cloud_hosts": [
+      {
+        "id": "gcp",
+        "name": "Google Compute Engine",
+        "vendor": "gcp"
+      },
+      {
+        "id": "gcp-cloud-run",
+        "name": "Google Cloud Run",
+        "vendor": "gcp",
+        "custom_actions": [
+          {
+            "id": "scale_zero",
+            "title": "Scale to zero",
+            "safety": "confirm",
+            "confirm": "Set this Cloud Run service's minimum instances to 0 so it can scale down when idle?"
+          },
+          {
+            "id": "scale_warm",
+            "title": "Keep 1 warm instance",
+            "safety": "confirm",
+            "confirm": "Set this Cloud Run service's minimum instances to 1 to keep a warm instance running?"
+          },
+          {
+            "id": "run_job",
+            "title": "Run job",
+            "safety": "confirm",
+            "confirm": "Start a new execution of this Cloud Run job?"
+          }
+        ]
+      }
+    ]
+  },
+  "configuration": {
+    "type": "object",
+    "properties": {
+      "projects": {
+        "type": "array",
+        "title": "更多项目",
+        "description": "用第一个服务账号密钥再读哪些项目（项目 ID）。留空就只读每个密钥自己的项目。",
+        "items": {
+          "type": "string",
+          "pattern": "^([a-z0-9][a-z0-9.-]{0,62}:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+        },
+        "maxItems": 16,
+        "uniqueItems": true
+      },
+      "cloud_run_regions": {
+        "type": "array",
+        "title": "Cloud Run 地区",
+        "description": "在哪些地区找 Cloud Run 服务和任务，例如 us-central1（填 - 表示所有地区）。不用 Cloud Run 就留空。",
+        "items": {
+          "type": "string",
+          "pattern": "^(-|[a-z]+-[a-z]+[0-9]+)$",
+          "maxLength": 32
+        },
+        "maxItems": 16,
+        "uniqueItems": true
+      }
+    }
+  },
+  "secrets": [
+    {
+      "name": "service_account",
+      "title": "服务账号密钥",
+      "description": "服务账号的 JSON 密钥文件，需要 Compute Instance Admin 和/或 Cloud Run Admin 角色。多个项目就把多个密钥依次粘贴。",
+      "required": true
+    }
+  ],
+  "permissions": {
+    "network": [
+      "compute.googleapis.com",
+      "run.googleapis.com",
+      "oauth2.googleapis.com"
+    ]
+  }
+}

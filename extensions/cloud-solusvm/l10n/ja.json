@@ -1,0 +1,33 @@
+{
+  "name": "SolusVM",
+  "description": "SolusVM 1 または SolusVM 2 パネルのサーバーをクラウドサーバーの一覧に表示します。稼働状態の確認、起動・停止・再起動、アドレスの読み取りに対応。どちらか一方の設定だけで使えます。認証情報は Hub に暗号化保存され、この拡張だけが使います。",
+  "tags": [
+    "サーバー",
+    "パネル",
+    "SolusVM"
+  ],
+  "configuration": {
+    "v1_url": {
+      "title": "SolusVM 1 パネルのアドレス",
+      "description": "SolusVM 1 パネル（クライアント API）の URL（例：https://vps.example.com:5656）。"
+    },
+    "v1_tls_fingerprint": {
+      "title": "SolusVM 1 の証明書フィンガープリント",
+      "description": "自己署名証明書のパネルだけに必要です。証明書の SHA-256 フィンガープリントを入力すると、その証明書だけを受け入れます。"
+    },
+    "v2_url": {
+      "title": "SolusVM 2 パネルのアドレス",
+      "description": "SolusVM 2 パネルの URL（例：https://vps.example.com）。"
+    }
+  },
+  "secrets": {
+    "v1_credentials": {
+      "title": "SolusVM 1 の API キーとハッシュ",
+      "description": "パネルの API ページの値を キー:ハッシュ の形で入力します。SolusVM 1 はサーバーごとに 1 組なので、複数台は 1 行に 1 つ、名前=キー:ハッシュ。"
+    },
+    "v2_api_token": {
+      "title": "SolusVM 2 API トークン",
+      "description": "SolusVM 2 のユーザー画面で作成した API トークン。複数アカウントは 1 行に 1 つ、名前=トークン。"
+    }
+  }
+}

@@ -77,7 +77,7 @@ class ScaffoldFilesTests(unittest.TestCase):
         for bad in ("", "Bad", "has space", "a" * 33, "dot.id"):
             with self.assertRaises(new_extension.Refused):
                 new_extension.validate_id(bad)
-        for good in ("a", "a1", "cloud-hosts", "voice_x", "123abc", "a" * 32):
+        for good in ("a", "a1", "cloud-aws", "voice_x", "123abc", "a" * 32):
             self.assertEqual(new_extension.validate_id(good), good)
 
     def test_name_is_validated(self):
@@ -216,6 +216,20 @@ class GeneratedGoBuildTests(unittest.TestCase):
                                   capture_output=True, text=True, timeout=30)
         self.assertEqual(manifest.returncode, 0, manifest.stderr)
         self.assertEqual(json.loads(manifest.stdout)["id"], ID)
+
+    def test_cloud_provider_template_passes_the_provider_checks_offline(self):
+        out = Path(self.tmp.name) / "cloud"
+        written = new_extension.generate("cloud-example", out, name="Example Cloud", summary=SUMMARY,
+                                         sdk_path=SDK, template="cloud-provider")
+        self.assertIn("vendor.go", {path.name for path in written})
+        manifest = json.loads((out / "persona-extension.json").read_text(encoding="utf-8"))
+        self.assertEqual([item["id"] for item in manifest["contributes"]["cloud_hosts"]], ["cloud-example"])
+        env = dict(os.environ)
+        env.update({"GOPROXY": "off", "GOTOOLCHAIN": "local", "CGO_ENABLED": "0"})
+        for command in (["go", "vet", "./..."], ["go", "test", "-count=1", "./..."]):
+            proc = subprocess.run(command, cwd=out, env=env, capture_output=True, text=True, timeout=180)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(subprocess.run(["gofmt", "-l", "."], cwd=out, capture_output=True, text=True).stdout, "")
 
     def test_relative_sdk_path_generates_a_buildable_module(self):
         # Reproduces the ma-review P2 scenario: --sdk-path is relative to the caller

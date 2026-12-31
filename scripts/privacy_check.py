@@ -544,7 +544,7 @@ PUBLIC_DIRS = ("site/",)
 # value out of the private-word set in exactly these files; other config values and addresses remain private.
 PUBLIC_SITE_DOCS = {"README.md", "README.zh-CN.md", "docs/operations/getting-started.md"}
 # Top-level marketplace extensions (migrated from nwverse/persona-extensions) may carry vendor/service names
-# (BANNED_NAMES), RFC 1918 fixture addresses (cloud-hosts, adb) and third-party identifiers (WhatsApp JIDs, mail
+# (BANNED_NAMES), RFC 1918 fixture addresses (cloud-*, adb) and third-party identifiers (WhatsApp JIDs, mail
 # fixtures). Personal config values, private words, DSNs and npm lockfile sources remain strictly checked.
 EXTENSION_DIRS = ("extensions/",)
 EXTENSION_COMMIT_PATHS = (

@@ -988,7 +988,7 @@ export function SecretDialog({ extension, secret, onClose, mutate }: { extension
   const errorId = useId();
   // Cloud Hosts takes only the text of a credentials file and drops what it cannot read without a word: its AWS key has
   // fields of its own, read before they are sent.
-  const isAws = !byRef && extension === "cloud-hosts" && secret.name === "aws_credentials";
+  const isAws = !byRef && extension === "cloud-aws" && secret.name === "credentials";
   const [aws, setAws] = useState(EMPTY_AWS_DRAFT);
   const [awsInvalid, setAwsInvalid] = useState<AwsDraftField | null>(null);
   const empty = isAws ? awsDraftEmpty(aws) : !value.trim();

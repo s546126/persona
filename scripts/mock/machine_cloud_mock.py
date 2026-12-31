@@ -18,7 +18,7 @@ takes `scenario` (which also starts over) and `speed` (seconds each phase lasts)
   provider_off    the extension is switched off
 
 A start of a server that is not off is refused, as the hub does. What the hub words is read from its own localization
-in the request's language; what the provider words is what the Lightning AI adapter of extensions/cloud-hosts writes
+in the request's language; what the provider words is what the Lightning AI adapter of extensions/cloud-lightning writes
 (English or Chinese, as the extension has it).
 """
 import json
@@ -32,8 +32,8 @@ from urllib.parse import parse_qs, urlparse
 ON = os.environ.get("MOCK_MACHINE_CLOUD") == "1"
 MID = "nas"
 SCENARIOS = ("ok", "no_capacity", "lost", "lost_late", "slow", "falls_back", "gone", "missing", "not_installed", "never_connects", "unknown", "provider_off")
-PROVIDER = {"extension": "cloud-hosts", "id": "lightning", "name": "Lightning AI", "vendor": "lightning"}
-BINDING = {"machine_id": MID, "extension": "cloud-hosts", "provider": "lightning", "account": "default",
+PROVIDER = {"extension": "cloud-lightning", "id": "lightning", "name": "Lightning AI", "vendor": "lightning"}
+BINDING = {"machine_id": MID, "extension": "cloud-lightning", "provider": "lightning", "account": "default",
            "instance": "example-teamspace/example-studio", "bound_at": "2026-12-01T00:00:00Z",
            "provider_name": "Lightning AI", "vendor": "lightning", "display_name": "example-studio"}
 LOCALES = Path(__file__).resolve().parents[2] / "server/internal/i18n/locales"
@@ -84,7 +84,7 @@ def _lang(h):
 
 
 def _detail(state, lang):
-    """The adapter's state_detail (extensions/cloud-hosts/internal/lightning)."""
+    """The adapter's state_detail (extensions/cloud-lightning/internal/lightning)."""
     zh = lang == "zh-Hans"
     fell = _state["scenario"] == "falls_back" and _state["starts"] == 1
     if state == "stopped":
@@ -130,11 +130,11 @@ def _machine(lang="en"):
     binding = dict(BINDING, state=state)
     if _state["scenario"] == "provider_off":
         return {"bound": True, "binding": dict(BINDING), "problem": {
-            "extension": "cloud-hosts", "provider": "lightning", "provider_name": "Lightning AI", "code": "provider_off",
+            "extension": "cloud-lightning", "provider": "lightning", "provider_name": "Lightning AI", "code": "provider_off",
             "error": _hub(lang, "provider_off")}}
     if _state["scenario"] in ("missing", "not_installed"):
         return {"bound": True, "binding": dict(BINDING), "problem": {
-            "extension": "cloud-hosts", "provider": "lightning", "provider_name": "Lightning AI", "code": "not_found",
+            "extension": "cloud-lightning", "provider": "lightning", "provider_name": "Lightning AI", "code": "not_found",
             "error": _hub(lang, "not_found" if _state["scenario"] == "missing" else "no_provider")}}
     detail = _detail(state, lang)
     actions = {"stopped": ["start"], "running": ["stop"], "starting": ["stop"]}.get(state, [])

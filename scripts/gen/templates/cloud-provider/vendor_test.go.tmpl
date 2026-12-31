@@ -1,0 +1,52 @@
+package main
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+
+	"github.com/nwverse/persona-extensions/pluginkit/cloud/cloudtest"
+	"github.com/nwverse/persona/sdk/go/wire"
+)
+
+// The checks every cloud provider passes: the protocol, the manifest's rules and what it says before it is set up.
+func TestConformance(t *testing.T) { cloudtest.Check(t, manifest, build) }
+
+// Against a fake vendor: the servers read back by the name the list gave them, a start asked twice with one request id
+// reaches the vendor once, and the token is in no answer. Replace the fake with your vendor's answers.
+func TestStartOnce(t *testing.T) {
+	const token = "test-token-0001"
+	var mu sync.Mutex
+	starts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		const one = `{"id":"s1","name":"web","status":"stopped","ip":"203.0.113.10"}`
+		switch r.Method + " " + r.URL.Path {
+		case "GET /servers":
+			fmt.Fprint(w, `{"servers":[`+one+`]}`)
+		case "GET /servers/s1":
+			fmt.Fprint(w, one)
+		case "POST /servers/s1/start":
+			starts++
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	baseURL = srv.URL
+	defer func() { baseURL = "" }()
+
+	h := cloudtest.Start(t, manifest, build, nil, map[string]string{"api_token": token})
+	list := cloudtest.Reads(t, h, "@@ID@@", token)
+	if len(list) != 1 || list[0].State != wire.CloudInstanceStateStopped {
+		t.Fatalf("instances: %+v", list)
+	}
+	sent := func() int { mu.Lock(); defer mu.Unlock(); return starts }
+	if _, err := cloudtest.Once(t, h, wire.CloudActionParams{Contribution: "@@ID@@", Action: wire.CloudActionKindStart,
+		Instance: wire.CloudInstanceRef{Account: list[0].Account, ID: list[0].ID}}, sent, token); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -1,0 +1,25 @@
+{
+  "name": "Oracle Cloud",
+  "description": "Oracle Cloud のコンピュートインスタンスをクラウドサーバーの一覧に表示します。稼働状態の確認、起動・停止・再起動、アドレスの読み取り、コンソールに加え、Always Free インスタンスがアイドルで回収されそうかを確認できます。鍵は Hub に暗号化保存され、この拡張だけが使います。",
+  "tags": [
+    "クラウド",
+    "サーバー",
+    "Oracle Cloud"
+  ],
+  "configuration": {
+    "compartments": {
+      "title": "コンパートメント",
+      "description": "インスタンスを一覧するコンパートメントの OCID。空の場合はテナンシのルートを一覧します。"
+    }
+  },
+  "secrets": {
+    "api_config": {
+      "title": "API 設定",
+      "description": "OCI 設定ファイルの内容。[DEFAULT] プロファイルに user、fingerprint、tenancy、region を含めます。"
+    },
+    "private_key": {
+      "title": "API 秘密鍵",
+      "description": "上の fingerprint に対応する API 署名鍵の PEM 秘密鍵（暗号化なし）。"
+    }
+  }
+}

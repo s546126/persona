@@ -1,0 +1,26 @@
+{
+  "name": "Google Cloud",
+  "description": "Lists your Compute Engine machines and Cloud Run services and jobs with your cloud servers: whether each is running, start, stop, run a job, scale to zero, addresses, snapshots and the console. The key is sealed on the Hub for this extension only.",
+  "tags": [
+    "Cloud",
+    "Servers",
+    "Containers",
+    "Google Cloud"
+  ],
+  "configuration": {
+    "projects": {
+      "title": "More projects",
+      "description": "More project ids to read with the first service account key of the secret. Leave empty to read only each key's own project."
+    },
+    "cloud_run_regions": {
+      "title": "Cloud Run regions",
+      "description": "The regions to look for Cloud Run services and jobs in, such as us-central1 (use \"-\" for all regions). Leave empty when you do not use Cloud Run."
+    }
+  },
+  "secrets": {
+    "service_account": {
+      "title": "Service account key",
+      "description": "The JSON key file of a service account with the Compute Instance Admin and/or Cloud Run Admin roles. Paste several keys one after another for several projects."
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "AWS",
+  "description": "Amazon EC2・Lightsail・App Runner をクラウドサーバーの一覧に表示します。稼働状態の確認、起動・停止・再起動・再デプロイ、アドレスの読み取り、スナップショット、コンソールに対応。認証情報は Hub に暗号化保存され、この拡張だけが使います。",
+  "tags": [
+    "クラウド",
+    "サーバー",
+    "コンテナ",
+    "AWS"
+  ],
+  "configuration": {
+    "regions": {
+      "title": "EC2 のリージョン",
+      "description": "EC2 インスタンスを探すリージョン（例：us-east-1）。認証情報の各プロファイルを、それぞれのリージョンで読み取ります。"
+    },
+    "lightsail_regions": {
+      "title": "Lightsail のリージョン",
+      "description": "Lightsail インスタンスを探すリージョン。使わない場合は空のままにします。"
+    },
+    "app_runner_regions": {
+      "title": "App Runner のリージョン",
+      "description": "App Runner サービスを探すリージョン。使わない場合は空のままにします。"
+    }
+  },
+  "secrets": {
+    "credentials": {
+      "title": "AWS 認証情報",
+      "description": "AWS 認証情報ファイルの内容。[default] プロファイル（複数可、それぞれ別アカウント）に aws_access_key_id と aws_secret_access_key を含めます。必要な EC2・Lightsail・App Runner の権限だけを持つ IAM ユーザーを使ってください。"
+    }
+  }
+}

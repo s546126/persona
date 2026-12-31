@@ -1,6 +1,6 @@
 // AWS credentials for the Cloud Hosts extension, read in the browser before they are saved.
 //
-// The extension takes only the text of an AWS shared credentials file (extensions/cloud-hosts/internal/core/creds.go
+// The extension takes only the text of an AWS shared credentials file (pluginkit/cloud/creds.go
 // ParseINI, internal/aws/aws.go parseProfiles) and drops what it cannot read without a word. So nothing is sent that
 // `checkAwsIni` has not read the way the extension will: every account written, with every value whole.
 //

@@ -1,0 +1,15 @@
+{
+  "name": "Render",
+  "description": "Render のサービスをクラウドサーバーの一覧に表示します。稼働状態の確認、一時停止・再開・再起動、デプロイの実行、ダッシュボードの表示に対応。キーは Hub に暗号化保存され、この拡張だけが使います。",
+  "tags": [
+    "クラウド",
+    "コンテナ",
+    "Render"
+  ],
+  "secrets": {
+    "api_key": {
+      "title": "API キー",
+      "description": "Render の Account Settings › API Keys で作成します。複数アカウントは 1 行に 1 つ、名前=キー。"
+    }
+  }
+}

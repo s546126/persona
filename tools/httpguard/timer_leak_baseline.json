@@ -1,7 +1,6 @@
 {
   "description": "Shrink-only baseline of timer resource leaks in extensions/ non-test Go code: time.Tick calls (never stoppable), time.NewTicker/time.NewTimer values that are neither Stop()ped nor transferred out, and time.After calls inside loop bodies. Counts may stay the same or decrease, never increase; files not listed allow 0. Replace time.Tick with time.NewTicker + Stop, Stop every NewTicker/NewTimer on all paths (including defer and aliases), and reuse a NewTimer with Stop/Reset instead of time.After in loops.",
   "files": {
-    "extensions/cloud-hosts/internal/lightning/lightning.go": 1,
     "extensions/homeassistant/main.go": 1,
     "extensions/homeassistant/shortcuts.go": 1,
     "extensions/quickpick/executor.go": 1,

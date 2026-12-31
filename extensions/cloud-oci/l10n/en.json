@@ -1,0 +1,25 @@
+{
+  "name": "Oracle Cloud",
+  "description": "Lists your Oracle Cloud compute instances with your cloud servers: whether each is running, start, stop, restart, addresses and the console, and checks whether an Always Free instance may be reclaimed for being idle. The key is sealed on the Hub for this extension only.",
+  "tags": [
+    "Cloud",
+    "Servers",
+    "Oracle Cloud"
+  ],
+  "configuration": {
+    "compartments": {
+      "title": "Compartments",
+      "description": "The OCIDs of the compartments to list instances in. Leave empty to list the tenancy's root compartment."
+    }
+  },
+  "secrets": {
+    "api_config": {
+      "title": "API configuration",
+      "description": "The text of an OCI configuration file: a [DEFAULT] profile with user, fingerprint, tenancy and region."
+    },
+    "private_key": {
+      "title": "API private key",
+      "description": "The PEM private key of the API signing key named by the fingerprint above (unencrypted)."
+    }
+  }
+}

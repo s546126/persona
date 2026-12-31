@@ -1,0 +1,15 @@
+{
+  "name": "Vultr",
+  "description": "Lists your Vultr servers with your cloud servers: whether each is running, start, force restart, power off, addresses, snapshots and the console. Vultr has no graceful shutdown or restart. The key is sealed on the Hub for this extension only.",
+  "tags": [
+    "Cloud",
+    "Servers",
+    "Vultr"
+  ],
+  "secrets": {
+    "api_key": {
+      "title": "API key",
+      "description": "The API key from the Vultr account settings. For several accounts, one name=key per line."
+    }
+  }
+}

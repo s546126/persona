@@ -1,0 +1,15 @@
+{
+  "name": "Hetzner Cloud",
+  "description": "Lists your Hetzner Cloud servers with your cloud servers: whether each is running, start, stop, restart, addresses, snapshots and the console. The token is sealed on the Hub for this extension only.",
+  "tags": [
+    "Cloud",
+    "Servers",
+    "Hetzner"
+  ],
+  "secrets": {
+    "api_token": {
+      "title": "API token",
+      "description": "A read and write API token of a Hetzner Cloud project. For several projects, one name=token per line."
+    }
+  }
+}

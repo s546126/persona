@@ -1,0 +1,72 @@
+{
+  "manifest_version": 1,
+  "id": "cloud-virtualizor",
+  "name": "Virtualizor",
+  "version": "0.1.0",
+  "icon": "assets/icon.svg",
+  "description": "把 Virtualizor 面板上的服务器列进云主机：看运行状态、开关机、重启、读回地址。凭证加密存在 hub 上，只有这个扩展能用。",
+  "publisher": "nwverse",
+  "homepage": "https://github.com/nwverse/persona/blob/main/docs/extensions/cloud-providers.md",
+  "tags": [
+    "服务器",
+    "面板",
+    "Virtualizor"
+  ],
+  "engines": {
+    "persona": ">=202611270000",
+    "extension_protocol": 1
+  },
+  "activation_events": [
+    "on_startup"
+  ],
+  "runtime": {
+    "command": {
+      "linux-amd64": "bin/cloud-virtualizor-linux-amd64",
+      "linux-arm64": "bin/cloud-virtualizor-linux-arm64",
+      "darwin-arm64": "bin/cloud-virtualizor-darwin-arm64",
+      "darwin-amd64": "bin/cloud-virtualizor-darwin-amd64"
+    }
+  },
+  "contributes": {
+    "cloud_hosts": [
+      {
+        "id": "virtualizor",
+        "name": "Virtualizor",
+        "vendor": "virtualizor"
+      }
+    ]
+  },
+  "configuration": {
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string",
+        "format": "uri",
+        "title": "面板地址",
+        "description": "Virtualizor 用户面板的网址，要带端口，例如 https://vps.example.com:4083。"
+      },
+      "tls_fingerprint": {
+        "type": "string",
+        "title": "证书指纹",
+        "description": "只在面板用自签名证书时填：证书的 SHA-256 指纹。",
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "url"
+    ]
+  },
+  "secrets": [
+    {
+      "name": "credentials",
+      "title": "API 密钥和密码",
+      "description": "在用户面板的 API Credentials 里，写成 密钥:密码。多个账号就每行写一个 名字=密钥:密码。",
+      "required": true
+    }
+  ],
+  "permissions": {
+    "network": [
+      "config:url"
+    ]
+  }
+}

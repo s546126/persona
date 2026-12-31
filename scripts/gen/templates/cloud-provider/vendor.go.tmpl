@@ -1,0 +1,177 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+
+	"github.com/nwverse/persona-extensions/pluginkit/cloud"
+	"github.com/nwverse/persona/sdk/go/wire"
+)
+
+// vendorURL is the vendor's API. Keep its host in the manifest's permissions.network too.
+const vendorURL = "https://api.example.com/v1"
+
+// vendor speaks a made-up API (GET /servers, GET /servers/{id}, POST /servers/{id}/{start|stop|reboot}). Replace the
+// paths, the server type and the two maps with your vendor's; pluginkit/cloud does the rest: it answers a repeated
+// request from its record, holds every answer to the schema and removes credentials from it.
+type vendor struct {
+	base     string
+	client   *http.Client
+	accounts []cloud.NamedToken
+}
+
+func newVendor(tokens, base string) (cloud.Adapter, error) {
+	v := &vendor{base: base, client: cloud.NewHTTPClient(cloud.HTTPOptions{}), accounts: cloud.ParseNamedTokens(tokens)}
+	if v.base == "" {
+		v.base = vendorURL
+	}
+	if len(v.accounts) == 0 {
+		return nil, cloud.NotSignedIn("No @@NAME@@ API token is set up.")
+	}
+	return v, nil
+}
+
+// SecretValues are the credentials to remove from every answer.
+func (v *vendor) SecretValues() []string {
+	var out []string
+	for _, a := range v.accounts {
+		out = append(out, a.Token)
+	}
+	return out
+}
+
+// server is one server as the vendor describes it.
+type server struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	IP     string `json:"ip"`
+}
+
+// states maps the vendor's words to the closed set. What is not here is unknown, never a guess: Persona does not touch
+// a server whose state it does not know.
+var states = map[string]wire.CloudInstanceState{
+	"running":  wire.CloudInstanceStateRunning,
+	"stopped":  wire.CloudInstanceStateStopped,
+	"starting": wire.CloudInstanceStateStarting,
+	"stopping": wire.CloudInstanceStateStopping,
+	"deleted":  wire.CloudInstanceStateTerminated,
+}
+
+// offers is what can be asked of a server in each state. List only what the vendor's API really does: a restart that
+// cuts the power is hard_reset, not reboot.
+var offers = map[wire.CloudInstanceState][]wire.CloudActionKind{
+	wire.CloudInstanceStateRunning: {wire.CloudActionKindStop, wire.CloudActionKindReboot, wire.CloudActionKindSyncIp},
+	wire.CloudInstanceStateStopped: {wire.CloudActionKindStart, wire.CloudActionKindSyncIp},
+}
+
+func (s server) instance(account string) wire.CloudInstance {
+	state, ok := states[s.Status]
+	if !ok {
+		state = wire.CloudInstanceStateUnknown
+	}
+	return wire.CloudInstance{Account: wire.CloudAccountID(account), ID: wire.CloudInstanceID(s.ID), DisplayName: s.Name,
+		State: state, PublicIps: cloud.PlainIPs(s.IP), Actions: offers[state]}
+}
+
+// Instances lists every account's servers. An account that cannot be read is named, and the others are still listed.
+func (v *vendor) Instances(ctx context.Context) ([]wire.CloudInstance, []string, error) {
+	var out []wire.CloudInstance
+	var problems []string
+	var last error
+	for _, a := range v.accounts {
+		var answer struct {
+			Servers []server `json:"servers"`
+		}
+		if err := v.call(ctx, a, http.MethodGet, "servers", nil, &answer); err != nil {
+			problems, last = append(problems, a.Account), err
+			continue
+		}
+		for _, s := range answer.Servers {
+			out = append(out, s.instance(a.Account))
+		}
+	}
+	if len(problems) == len(v.accounts) {
+		return nil, nil, last
+	}
+	return out, problems, nil
+}
+
+// Instance reads one server now.
+func (v *vendor) Instance(ctx context.Context, ref wire.CloudInstanceRef) (wire.CloudInstance, error) {
+	a, err := v.account(ref)
+	if err != nil {
+		return wire.CloudInstance{}, err
+	}
+	var s server
+	if err := v.call(ctx, a, http.MethodGet, "servers/"+url.PathEscape(string(ref.ID)), nil, &s); err != nil {
+		return wire.CloudInstance{}, err
+	}
+	return s.instance(a.Account), nil
+}
+
+// Action asks for a write and answers accepted: the server's own state says the rest.
+func (v *vendor) Action(ctx context.Context, act cloud.Action) (wire.CloudActionResult, error) {
+	a, err := v.account(act.Ref)
+	if err != nil {
+		return wire.CloudActionResult{}, err
+	}
+	switch act.Kind {
+	case wire.CloudActionKindStart, wire.CloudActionKindStop, wire.CloudActionKindReboot:
+	default:
+		return wire.CloudActionResult{}, cloud.Unsupported("@@NAME@@ does not offer this action.")
+	}
+	path := "servers/" + url.PathEscape(string(act.Ref.ID)) + "/" + string(act.Kind)
+	if err := v.call(ctx, a, http.MethodPost, path, map[string]string{"request_id": string(act.RequestID)}, nil); err != nil {
+		return wire.CloudActionResult{}, err
+	}
+	return wire.CloudActionResult{Status: wire.CloudActionStatusAccepted}, nil
+}
+
+// Snapshots is not offered: no instance lists snapshot_list among its actions.
+func (v *vendor) Snapshots(context.Context, wire.CloudInstanceRef) ([]wire.CloudSnapshot, error) {
+	return nil, cloud.Unsupported("@@NAME@@ snapshots are not supported.")
+}
+
+func (v *vendor) account(ref wire.CloudInstanceRef) (cloud.NamedToken, error) {
+	for _, a := range v.accounts {
+		if a.Account == string(ref.Account) {
+			return a, nil
+		}
+	}
+	return cloud.NamedToken{}, cloud.NotFound("No such account.")
+}
+
+// call asks the vendor once. An answer that never came is not asked again: the vendor may have acted on it.
+func (v *vendor) call(ctx context.Context, a cloud.NamedToken, method, path string, body, out any) error {
+	u, err := cloud.JoinURL(v.base, path, nil)
+	if err != nil {
+		return err
+	}
+	raw := []byte(nil)
+	if body != nil {
+		if raw, err = json.Marshal(body); err != nil {
+			return err
+		}
+	}
+	req, err := http.NewRequest(method, u.String(), bytes.NewReader(raw))
+	if err != nil {
+		return cloud.Failed("the request could not be built")
+	}
+	req.Header.Set("Authorization", "Bearer "+a.Token)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := cloud.Do(ctx, v.client, req)
+	if err != nil {
+		return err
+	}
+	if !res.OK() {
+		return cloud.StatusError("@@NAME@@", res.Status, "")
+	}
+	if out == nil {
+		return nil
+	}
+	return res.JSON(out)
+}

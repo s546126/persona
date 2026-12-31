@@ -1,0 +1,25 @@
+{
+  "name": "カスタムホスト",
+  "description": "API のないサーバーもクラウドサーバーの一覧に表示します。アドレス、確認方法、期限、更新方法を書いておき、起動・停止・更新は自分の webhook で行います。トークンは Hub に暗号化保存され、この拡張だけが使います。",
+  "tags": [
+    "サーバー",
+    "Webhook",
+    "VPS"
+  ],
+  "configuration": {
+    "hosts": {
+      "title": "ホスト",
+      "description": "1 行に 1 台、セミコロン区切りの key=value：name=free-vps; address=203.0.113.10; probe=tcp:22; start=/free-vps/start; stop=/free-vps/stop; console=https://panel.example.com/vps/1; expires=2027-01-31; term_days=30。すべてのキーは拡張の説明を参照してください。"
+    },
+    "webhook_url": {
+      "title": "Webhook のアドレス",
+      "description": "自分の webhook の URL（例：https://hooks.example.com）。各ホストの起動・停止・更新のパスがその後ろに付きます。"
+    }
+  },
+  "secrets": {
+    "webhook_token": {
+      "title": "Webhook トークン",
+      "description": "任意。8 文字以上で、webhook の呼び出しごとに Bearer トークンとして送信します。"
+    }
+  }
+}

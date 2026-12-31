@@ -1,0 +1,25 @@
+{
+  "name": "Custom hosts",
+  "description": "Lists servers without an API with your cloud servers: you say the address, how to check it, when it expires and how it renews; start, stop and renew go through your own webhooks. The token is sealed on the Hub for this extension only.",
+  "tags": [
+    "Servers",
+    "Webhook",
+    "VPS"
+  ],
+  "configuration": {
+    "hosts": {
+      "title": "Hosts",
+      "description": "One server without an API per line, as key=value pairs separated by semicolons: name=free-vps; address=203.0.113.10; probe=tcp:22; start=/free-vps/start; stop=/free-vps/stop; console=https://panel.example.com/vps/1; expires=2027-01-31; term_days=30. See the extension's guide for every key."
+    },
+    "webhook_url": {
+      "title": "Webhook address",
+      "description": "The address your own webhooks live at, such as https://hooks.example.com. A custom host's start, stop and renew paths are added to it."
+    }
+  },
+  "secrets": {
+    "webhook_token": {
+      "title": "Webhook token",
+      "description": "Optional. At least 8 characters, sent as a Bearer token with every webhook call of the custom hosts."
+    }
+  }
+}

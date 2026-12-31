@@ -1,0 +1,53 @@
+{
+  "manifest_version": 1,
+  "id": "cloud-lightning",
+  "name": "Lightning AI",
+  "version": "0.1.0",
+  "icon": "assets/icon.svg",
+  "description": "把你的 Lightning AI Studio 列进云主机：看是在跑还是睡着了、为什么停、额度和存储还剩多少，并能启动和停止。密钥加密存在 hub 上，只有这个扩展能用。",
+  "publisher": "nwverse",
+  "homepage": "https://github.com/nwverse/persona/blob/main/docs/extensions/cloud-providers.md",
+  "tags": [
+    "云主机",
+    "GPU",
+    "Lightning AI"
+  ],
+  "engines": {
+    "persona": ">=202611270000",
+    "extension_protocol": 1
+  },
+  "activation_events": [
+    "on_startup"
+  ],
+  "runtime": {
+    "command": {
+      "linux-amd64": "bin/cloud-lightning-linux-amd64",
+      "linux-arm64": "bin/cloud-lightning-linux-arm64",
+      "darwin-arm64": "bin/cloud-lightning-darwin-arm64",
+      "darwin-amd64": "bin/cloud-lightning-darwin-amd64"
+    }
+  },
+  "contributes": {
+    "cloud_hosts": [
+      {
+        "id": "lightning",
+        "name": "Lightning AI",
+        "vendor": "lightning"
+      }
+    ]
+  },
+  "secrets": [
+    {
+      "name": "api_key",
+      "title": "服务账号密钥",
+      "description": "Lightning AI 组织管理员在 Service accounts 里创建的密钥（lit_sa_ 开头），给它要管理的 teamspace 的 Member 角色。免费版很可能用不了：Lightning 自己的工具要求 Pro、Teams 或 Enterprise 组织。密钥 30 天到 1 年过期。多个账号就每行写一个 名字=密钥。",
+      "required": true,
+      "hint": "last4"
+    }
+  ],
+  "permissions": {
+    "network": [
+      "platform.lightning.ai"
+    ]
+  }
+}

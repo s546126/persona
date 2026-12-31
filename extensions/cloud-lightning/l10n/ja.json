@@ -1,0 +1,15 @@
+{
+  "name": "Lightning AI",
+  "description": "Lightning AI Studio をクラウドサーバーの一覧に表示します。稼働中かスリープ中か、停止した理由、Lightning が報告するクレジットとストレージを確認し、起動・停止できます。キーは Hub に暗号化保存され、この拡張だけが使います。",
+  "tags": [
+    "クラウド",
+    "GPU",
+    "Lightning AI"
+  ],
+  "secrets": {
+    "api_key": {
+      "title": "サービスアカウントキー",
+      "description": "Lightning AI 組織の管理者が Service accounts で作成するキー（lit_sa_…）。管理する teamspace の Member ロールを付けます。無料プランでは使えない可能性が高く、Lightning 自身のツールは Pro・Teams・Enterprise の組織を求めます。有効期限は 30 日〜1 年。複数アカウントは 1 行に 1 つ、名前=キー。"
+    }
+  }
+}

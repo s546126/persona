@@ -1,0 +1,90 @@
+{
+  "manifest_version": 1,
+  "id": "cloud-fly",
+  "name": "Fly.io",
+  "version": "0.1.0",
+  "icon": "assets/icon.svg",
+  "description": "把你的 Fly.io Machines 列进云主机：看运行状态、启动、停止、重启、挂起、读回地址。令牌加密存在 hub 上，只有这个扩展能用。",
+  "publisher": "nwverse",
+  "homepage": "https://github.com/nwverse/persona/blob/main/docs/extensions/cloud-providers.md",
+  "tags": [
+    "云主机",
+    "容器",
+    "Fly.io"
+  ],
+  "engines": {
+    "persona": ">=202611270000",
+    "extension_protocol": 1
+  },
+  "activation_events": [
+    "on_startup"
+  ],
+  "runtime": {
+    "command": {
+      "linux-amd64": "bin/cloud-fly-linux-amd64",
+      "linux-arm64": "bin/cloud-fly-linux-arm64",
+      "darwin-arm64": "bin/cloud-fly-darwin-arm64",
+      "darwin-amd64": "bin/cloud-fly-darwin-amd64"
+    }
+  },
+  "contributes": {
+    "cloud_hosts": [
+      {
+        "id": "fly-machines",
+        "name": "Fly.io Machines",
+        "vendor": "fly",
+        "custom_actions": [
+          {
+            "id": "suspend",
+            "title": "Suspend",
+            "safety": "confirm",
+            "confirm": "Suspend this Fly.io machine, preserving its memory state?"
+          }
+        ]
+      }
+    ]
+  },
+  "configuration": {
+    "type": "object",
+    "properties": {
+      "apps": {
+        "type": "array",
+        "title": "应用",
+        "description": "只列这些 Fly.io 应用的机器。留空就从你的组织里自动找。",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "maxLength": 63
+        },
+        "maxItems": 32,
+        "uniqueItems": true
+      },
+      "orgs": {
+        "type": "array",
+        "title": "组织",
+        "description": "没有填应用时，在哪些组织里找（组织 slug，默认 personal）。",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+          "maxLength": 63
+        },
+        "maxItems": 16,
+        "uniqueItems": true
+      }
+    }
+  },
+  "secrets": [
+    {
+      "name": "api_token",
+      "title": "API 令牌",
+      "description": "Fly.io 的个人、组织或部署令牌，用于 Machines API。多个账号就每行写一个 名字=令牌。",
+      "required": true,
+      "hint": "last4"
+    }
+  ],
+  "permissions": {
+    "network": [
+      "api.machines.dev"
+    ]
+  }
+}

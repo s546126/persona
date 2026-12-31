@@ -28,6 +28,11 @@ repositories copy it with `scripts/gen/sync-sdk.sh`). Pass
 `--sdk-path <path>` to point the replace at any local SDK checkout (the generator
 test uses this to build offline against this repository's `sdk/go`).
 
+`--template cloud-provider` scaffolds an extension that speaks for one cloud vendor instead
+(docs/extensions/cloud-providers.md): a program on `pluginkit/cloud`, an adapter for a made-up
+vendor API to replace, and its tests against a fake of it. Its files are in
+`scripts/gen/templates/cloud-provider/`, and it needs `pluginkit/` beside `sdk/go`.
+
 Writing under this repository's `server/extensions/` is refused unless
 `--allow-bundled` is passed, and only after `builtin_standard` admission approval.
 """
@@ -39,11 +44,13 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+TEMPLATES = Path(__file__).resolve().parent / "templates"
 BUNDLED_ROOT = ROOT / "server" / "extensions"
 SDK_MODULE = "github.com/nwverse/persona/sdk/go"
 MARKETPLACE_MODULE = "github.com/nwverse/persona-extensions/extensions"
 BUNDLED_MODULE = "github.com/nwverse/persona/server/extensions"
 MARKETPLACE_REPO = "nwverse/persona-extensions"
+PLUGINKIT_MODULE = "github.com/nwverse/persona-extensions/pluginkit"
 
 # The manifest schema's top-level ID and contribution ID pattern.
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -330,6 +337,62 @@ def readme_text(ext_id, name, summary, sdk_replace):
             .replace("@@REPO@@", MARKETPLACE_REPO))
 
 
+def page_files(ext_id, name, summary, go_module, sdk_replace):
+    """The default scaffold: one page."""
+    manifest = manifest_text(ext_id, name, summary)
+    return {
+        "manifest.json": manifest,
+        "persona-extension.json": manifest,
+        "go.mod": go_mod_text(go_module, sdk_replace),
+        "main.go": main_go_text(ext_id, name),
+        "main_test.go": main_test_text(ext_id),
+        "README.md": readme_text(ext_id, name, summary, sdk_replace),
+        ".gitignore": gitignore_text(),
+    }
+
+
+def cloud_provider_files(ext_id, name, summary, go_module, sdk_replace):
+    """The scaffold of an extension that speaks for one cloud vendor (docs/extensions/cloud-providers.md)."""
+    manifest = {
+        "manifest_version": 1,
+        "id": ext_id,
+        "name": name,
+        "description": summary,
+        "version": VERSION,
+        "engines": {"extension_protocol": 1},
+        "activation_events": ["on_startup"],
+        "runtime": {"command": {platform: "bin/%s-%s" % (ext_id, platform) for platform in
+                                ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64")}},
+        "contributes": {"cloud_hosts": [{"id": ext_id, "name": name, "vendor": ext_id}]},
+        "secrets": [{"name": "api_token", "title": "API token", "required": True,
+                     "description": "Where to make it and what it may do. For several accounts, one name=token per line."}],
+        "permissions": {"network": ["api.example.com"]},
+    }
+    # pluginkit stands beside sdk/ in this repository and in a marketplace checkout alike.
+    pluginkit = str(Path(sdk_replace).parent.parent / "pluginkit")
+    go_mod = (
+        "module " + go_module + "\n\n"
+        "go 1.27.1\n\n"
+        "require (\n\t" + PLUGINKIT_MODULE + " v0.0.0\n\t" + SDK_MODULE + " v0.0.0\n)\n\n"
+        "replace " + SDK_MODULE + " => " + sdk_replace + "\n\n"
+        "replace " + PLUGINKIT_MODULE + " => " + pluginkit + "\n"
+    )
+
+    def filled(template):
+        text = (TEMPLATES / "cloud-provider" / template).read_text(encoding="utf-8")
+        return text.replace("@@ID@@", ext_id).replace("@@NAME@@", name).replace("@@SUMMARY@@", summary)
+
+    return {
+        "persona-extension.json": json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+        "go.mod": go_mod,
+        "main.go": filled("main.go.tmpl"),
+        "vendor.go": filled("vendor.go.tmpl"),
+        "vendor_test.go": filled("vendor_test.go.tmpl"),
+        "README.md": filled("README.md.tmpl"),
+        ".gitignore": gitignore_text(),
+    }
+
+
 def resolve_sdk_replace(out, inside_bundled, sdk_path, root=ROOT):
     if sdk_path:
         # Go resolves a relative replace target from the module (go.mod) directory, not the caller's
@@ -342,7 +405,7 @@ def resolve_sdk_replace(out, inside_bundled, sdk_path, root=ROOT):
 
 
 def generate(ext_id, out, name=None, summary=None, sdk_path=None, module=None,
-             allow_bundled=False, force=False, root=ROOT):
+             allow_bundled=False, force=False, root=ROOT, template="page"):
     """Write the scaffold and return the list of files created. Raises Refused."""
     validate_id(ext_id)
     name = validate_name(name or ext_id)
@@ -367,16 +430,12 @@ def generate(ext_id, out, name=None, summary=None, sdk_path=None, module=None,
     else:
         go_module = "%s/%s" % (MARKETPLACE_MODULE, ext_id)
 
-    manifest = manifest_text(ext_id, name, summary)
-    files = {
-        "manifest.json": manifest,
-        "persona-extension.json": manifest,
-        "go.mod": go_mod_text(go_module, sdk_replace),
-        "main.go": main_go_text(ext_id, name),
-        "main_test.go": main_test_text(ext_id),
-        "README.md": readme_text(ext_id, name, summary, sdk_replace),
-        ".gitignore": gitignore_text(),
-    }
+    if template == "cloud-provider":
+        if inside_bundled:
+            raise Refused("a cloud provider is a marketplace extension: write it under extensions/<id>")
+        files = cloud_provider_files(ext_id, name, summary, go_module, sdk_replace)
+    else:
+        files = page_files(ext_id, name, summary, go_module, sdk_replace)
     written = []
     for relative, content in files.items():
         path = target / relative
@@ -399,6 +458,8 @@ def build_parser():
                              "(default: ../../sdk/go for a marketplace layout, or the "
                              "relative repo SDK when --allow-bundled)")
     parser.add_argument("--module", default=None, help="override the Go module path")
+    parser.add_argument("--template", choices=("page", "cloud-provider"), default="page",
+                        help="page: one starter page (default); cloud-provider: speaks for one cloud vendor")
     parser.add_argument("--allow-bundled", action="store_true",
                         help="allow writing under this repository's server/extensions "
                              "(only after builtin_standard admission approval)")
@@ -412,7 +473,7 @@ def main(argv=None):
     try:
         written = generate(args.id, out, name=args.name, summary=args.summary,
                            sdk_path=args.sdk_path, module=args.module,
-                           allow_bundled=args.allow_bundled, force=args.force)
+                           allow_bundled=args.allow_bundled, force=args.force, template=args.template)
     except Refused as error:
         print("new_extension: %s" % error, file=sys.stderr)
         return 1

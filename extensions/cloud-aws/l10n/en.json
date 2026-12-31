@@ -1,0 +1,30 @@
+{
+  "name": "AWS",
+  "description": "Lists your Amazon EC2 instances, Lightsail instances and App Runner services with your cloud servers: whether each is running, start, stop, restart, redeploy, addresses, snapshots and the console. The credentials are sealed on the Hub for this extension only.",
+  "tags": [
+    "Cloud",
+    "Servers",
+    "Containers",
+    "AWS"
+  ],
+  "configuration": {
+    "regions": {
+      "title": "EC2 regions",
+      "description": "The regions to look for EC2 instances in, such as us-east-1. Every profile of the AWS credentials secret is read in each of them."
+    },
+    "lightsail_regions": {
+      "title": "Lightsail regions",
+      "description": "The regions to look for Lightsail instances in. Leave empty when you do not use Lightsail."
+    },
+    "app_runner_regions": {
+      "title": "App Runner regions",
+      "description": "The regions to look for AWS App Runner services in. Leave empty when you do not use App Runner."
+    }
+  },
+  "secrets": {
+    "credentials": {
+      "title": "AWS credentials",
+      "description": "The text of an AWS credentials file: a [default] profile (and more, each its own account) with aws_access_key_id and aws_secret_access_key. Use an IAM user limited to the EC2, Lightsail and App Runner actions this extension needs."
+    }
+  }
+}

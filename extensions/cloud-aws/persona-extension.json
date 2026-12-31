@@ -1,0 +1,115 @@
+{
+  "manifest_version": 1,
+  "id": "cloud-aws",
+  "name": "AWS",
+  "version": "0.1.0",
+  "icon": "assets/icon.svg",
+  "description": "把你的 Amazon EC2、Lightsail 和 App Runner 列进云主机：看运行状态、开关机、重启、重新部署、读回地址、拍快照、打开控制台。密钥加密存在 hub 上，只有这个扩展能用。",
+  "publisher": "nwverse",
+  "homepage": "https://github.com/nwverse/persona/blob/main/docs/extensions/cloud-providers.md",
+  "tags": [
+    "云主机",
+    "服务器",
+    "容器",
+    "AWS"
+  ],
+  "engines": {
+    "persona": ">=202611270000",
+    "extension_protocol": 1
+  },
+  "activation_events": [
+    "on_startup"
+  ],
+  "runtime": {
+    "command": {
+      "linux-amd64": "bin/cloud-aws-linux-amd64",
+      "linux-arm64": "bin/cloud-aws-linux-arm64",
+      "darwin-arm64": "bin/cloud-aws-darwin-arm64",
+      "darwin-amd64": "bin/cloud-aws-darwin-amd64"
+    }
+  },
+  "contributes": {
+    "cloud_hosts": [
+      {
+        "id": "aws-ec2",
+        "name": "Amazon EC2",
+        "vendor": "aws"
+      },
+      {
+        "id": "aws-lightsail",
+        "name": "Amazon Lightsail",
+        "vendor": "aws"
+      },
+      {
+        "id": "aws-app-runner",
+        "name": "AWS App Runner",
+        "vendor": "aws",
+        "custom_actions": [
+          {
+            "id": "redeploy",
+            "title": "Start deployment",
+            "safety": "confirm",
+            "confirm": "Start a new deployment for this AWS App Runner service?"
+          }
+        ]
+      }
+    ]
+  },
+  "configuration": {
+    "type": "object",
+    "properties": {
+      "regions": {
+        "type": "array",
+        "title": "EC2 地区",
+        "description": "在哪些地区找 EC2 实例，例如 us-east-1。凭证里的每个 profile 都会在这些地区各读一遍。",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z]{2}(-[a-z]+)+-[0-9]+$",
+          "maxLength": 32
+        },
+        "default": [
+          "us-east-1"
+        ],
+        "maxItems": 16,
+        "uniqueItems": true
+      },
+      "lightsail_regions": {
+        "type": "array",
+        "title": "Lightsail 地区",
+        "description": "在哪些地区找 Lightsail 实例。不用 Lightsail 就留空。",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z]{2}(-[a-z]+)+-[0-9]+$",
+          "maxLength": 32
+        },
+        "maxItems": 16,
+        "uniqueItems": true
+      },
+      "app_runner_regions": {
+        "type": "array",
+        "title": "App Runner 地区",
+        "description": "在哪些地区找 App Runner 服务。不用 App Runner 就留空。",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z]{2}(-[a-z]+)+-[0-9]+$",
+          "maxLength": 32
+        },
+        "maxItems": 16,
+        "uniqueItems": true
+      }
+    }
+  },
+  "secrets": [
+    {
+      "name": "credentials",
+      "title": "AWS 凭证",
+      "description": "AWS 凭证文件的内容：一个 [default] profile（可以有多个，每个算一个账号），含 aws_access_key_id 和 aws_secret_access_key。建议用只有所需 EC2、Lightsail、App Runner 权限的 IAM 用户。",
+      "required": true
+    }
+  ],
+  "permissions": {
+    "network": [
+      "*.amazonaws.com"
+    ]
+  }
+}

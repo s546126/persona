@@ -1,0 +1,21 @@
+{
+  "name": "Pterodactyl / Pelican",
+  "description": "Pterodactyl または Pelican パネルのサーバーをクラウドサーバーの一覧に表示します。稼働状態の確認、起動・停止・再起動、アドレスの読み取り、バックアップに対応。キーは Hub に暗号化保存され、この拡張だけが使います。",
+  "tags": [
+    "サーバー",
+    "パネル",
+    "Pterodactyl"
+  ],
+  "configuration": {
+    "url": {
+      "title": "パネルのアドレス",
+      "description": "パネルの URL（例：https://panel.example.com）。"
+    }
+  },
+  "secrets": {
+    "api_key": {
+      "title": "API キー",
+      "description": "パネルの Account › API Credentials で作成したクライアントキー。複数ログインは 1 行に 1 つ、名前=キー。"
+    }
+  }
+}

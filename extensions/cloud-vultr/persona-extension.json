@@ -1,0 +1,53 @@
+{
+  "manifest_version": 1,
+  "id": "cloud-vultr",
+  "name": "Vultr",
+  "version": "0.1.0",
+  "icon": "assets/icon.svg",
+  "description": "把你的 Vultr 服务器列进云主机：看运行状态、开机、强制重启、断电、读回地址、拍快照、打开控制台。Vultr 没有正常关机和正常重启。密钥加密存在 hub 上，只有这个扩展能用。",
+  "publisher": "nwverse",
+  "homepage": "https://github.com/nwverse/persona/blob/main/docs/extensions/cloud-providers.md",
+  "tags": [
+    "云主机",
+    "服务器",
+    "Vultr"
+  ],
+  "engines": {
+    "persona": ">=202611270000",
+    "extension_protocol": 1
+  },
+  "activation_events": [
+    "on_startup"
+  ],
+  "runtime": {
+    "command": {
+      "linux-amd64": "bin/cloud-vultr-linux-amd64",
+      "linux-arm64": "bin/cloud-vultr-linux-arm64",
+      "darwin-arm64": "bin/cloud-vultr-darwin-arm64",
+      "darwin-amd64": "bin/cloud-vultr-darwin-amd64"
+    }
+  },
+  "contributes": {
+    "cloud_hosts": [
+      {
+        "id": "vultr",
+        "name": "Vultr",
+        "vendor": "vultr"
+      }
+    ]
+  },
+  "secrets": [
+    {
+      "name": "api_key",
+      "title": "API 密钥",
+      "description": "Vultr 账号设置里的 API 密钥。多个账号就每行写一个 名字=密钥。",
+      "required": true,
+      "hint": "last4"
+    }
+  ],
+  "permissions": {
+    "network": [
+      "api.vultr.com"
+    ]
+  }
+}

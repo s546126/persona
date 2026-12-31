@@ -1,0 +1,25 @@
+{
+  "name": "Virtualizor",
+  "description": "Lists the servers of a Virtualizor panel with your cloud servers: whether each is running, start, stop, restart and addresses. The credentials are sealed on the Hub for this extension only.",
+  "tags": [
+    "Servers",
+    "Panel",
+    "Virtualizor"
+  ],
+  "configuration": {
+    "url": {
+      "title": "Panel address",
+      "description": "The address of the Virtualizor end-user panel, with its port, such as https://vps.example.com:4083."
+    },
+    "tls_fingerprint": {
+      "title": "Certificate fingerprint",
+      "description": "Only for a panel with a self-signed certificate: the SHA-256 fingerprint of that certificate."
+    }
+  },
+  "secrets": {
+    "credentials": {
+      "title": "API key and password",
+      "description": "From the end-user panel's API Credentials, as key:password. For several accounts, one name=key:password per line."
+    }
+  }
+}

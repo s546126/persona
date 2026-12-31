@@ -2297,36 +2297,6 @@
       "description": "アプリで Persona とリアルタイム音声で会話できます。音声は GPT-Live 互換のリアルタイムサービスから届きます。サービスのアドレスとキーを入力して拡張機能をオンにすると、manager.json に書いた上流もそのまま使えます。"
     }
   },
-  "cloud-hosts": {
-    "en": {
-      "name": "Cloud Hosts",
-      "description": "Puts your rented servers and serverless containers on the computers' page: lists your AWS (EC2, Lightsail, App Runner), Google Cloud (Compute Engine, Cloud Run), Oracle Cloud, Fly.io Machines, Render, Lightning AI Studios and common VPS panels (Pterodactyl / Pelican, SolusVM, Virtualizor, Proxmox VE, Hetzner Cloud, DigitalOcean, Vultr) and servers without an API, shows whether each is running, starts, stops, restarts or redeploys them, reads their addresses back, takes snapshots and opens their console. Credentials are kept in the Hub's sealed secrets and never leave this extension.",
-      "tags": [
-        "Cloud",
-        "Servers",
-        "Serverless",
-        "Containers",
-        "VPS",
-        "AWS",
-        "GCP",
-        "OCI"
-      ]
-    },
-    "ja": {
-      "name": "クラウドホスト",
-      "description": "レンタルサーバーとサーバーレスコンテナをコンピューターページにまとめます。AWS（EC2・Lightsail・App Runner）、Google Cloud（Compute Engine・Cloud Run）、Oracle Cloud、Fly.io Machines、Render、Lightning AI Studios、主要 VPS パネル（Pterodactyl/Pelican、SolusVM、Virtualizor、Proxmox VE、Hetzner Cloud、DigitalOcean、Vultr）、API のないサーバーのインスタンスとサービスを一覧し、稼働状態表示、起動・停止・再起動・再デプロイ、アドレス読取、スナップショット、コンソール表示ができます。認証情報は Hub の封印シークレットに保管され、この拡張の外に出ません。",
-      "tags": [
-        "クラウド",
-        "サーバー",
-        "サーバーレス",
-        "コンテナ",
-        "VPS",
-        "AWS",
-        "GCP",
-        "OCI"
-      ]
-    }
-  },
   "google-tasks": {
     "en": {
       "name": "Google Tasks",
@@ -3220,6 +3190,290 @@
         "Douyin",
         "検索",
         "投稿"
+      ]
+    }
+  },
+  "cloud-aws": {
+    "en": {
+      "name": "AWS",
+      "description": "Lists your Amazon EC2 instances, Lightsail instances and App Runner services with your cloud servers: whether each is running, start, stop, restart, redeploy, addresses, snapshots and the console. The credentials are sealed on the Hub for this extension only.",
+      "tags": [
+        "Cloud",
+        "Servers",
+        "Containers",
+        "AWS"
+      ]
+    },
+    "ja": {
+      "name": "AWS",
+      "description": "Amazon EC2・Lightsail・App Runner をクラウドサーバーの一覧に表示します。稼働状態の確認、起動・停止・再起動・再デプロイ、アドレスの読み取り、スナップショット、コンソールに対応。認証情報は Hub に暗号化保存され、この拡張だけが使います。",
+      "tags": [
+        "クラウド",
+        "サーバー",
+        "コンテナ",
+        "AWS"
+      ]
+    }
+  },
+  "cloud-lightning": {
+    "en": {
+      "name": "Lightning AI",
+      "description": "Lists your Lightning AI Studios with your cloud servers: whether each runs or sleeps, why it stopped, the credits and storage Lightning reports, and start and stop. The key is sealed on the Hub for this extension only.",
+      "tags": [
+        "Cloud",
+        "GPU",
+        "Lightning AI"
+      ]
+    },
+    "ja": {
+      "name": "Lightning AI",
+      "description": "Lightning AI Studio をクラウドサーバーの一覧に表示します。稼働中かスリープ中か、停止した理由、Lightning が報告するクレジットとストレージを確認し、起動・停止できます。キーは Hub に暗号化保存され、この拡張だけが使います。",
+      "tags": [
+        "クラウド",
+        "GPU",
+        "Lightning AI"
+      ]
+    }
+  },
+  "cloud-gcp": {
+    "en": {
+      "name": "Google Cloud",
+      "description": "Lists your Compute Engine machines and Cloud Run services and jobs with your cloud servers: whether each is running, start, stop, run a job, scale to zero, addresses, snapshots and the console. The key is sealed on the Hub for this extension only.",
+      "tags": [
+        "Cloud",
+        "Servers",
+        "Containers",
+        "Google Cloud"
+      ]
+    },
+    "ja": {
+      "name": "Google Cloud",
+      "description": "Compute Engine の仮想マシンと Cloud Run のサービス・ジョブをクラウドサーバーの一覧に表示します。稼働状態の確認、起動・停止、ジョブの実行、ゼロへのスケール、アドレスの読み取り、スナップショット、コンソールに対応。鍵は Hub に暗号化保存され、この拡張だけが使います。",
+      "tags": [
+        "クラウド",
+        "サーバー",
+        "コンテナ",
+        "Google Cloud"
+      ]
+    }
+  },
+  "cloud-oci": {
+    "en": {
+      "name": "Oracle Cloud",
+      "description": "Lists your Oracle Cloud compute instances with your cloud servers: whether each is running, start, stop, restart, addresses and the console, and checks whether an Always Free instance may be reclaimed for being idle. The key is sealed on the Hub for this extension only.",
+      "tags": [
+        "Cloud",
+        "Servers",
+        "Oracle Cloud"
+      ]
+    },
+    "ja": {
+      "name": "Oracle Cloud",
+      "description": "Oracle Cloud のコンピュートインスタンスをクラウドサーバーの一覧に表示します。稼働状態の確認、起動・停止・再起動、アドレスの読み取り、コンソールに加え、Always Free インスタンスがアイドルで回収されそうかを確認できます。鍵は Hub に暗号化保存され、この拡張だけが使います。",
+      "tags": [
+        "クラウド",
+        "サーバー",
+        "Oracle Cloud"
+      ]
+    }
+  },
+  "cloud-fly": {
+    "en": {
+      "name": "Fly.io",
+      "description": "Lists your Fly.io Machines with your cloud servers: whether each is running, start, stop, restart, suspend and addresses. The token is sealed on the Hub for this extension only.",
+      "tags": [
+        "Cloud",
+        "Containers",
+        "Fly.io"
+      ]
+    },
+    "ja": {
+      "name": "Fly.io",
+      "description": "Fly.io Machines をクラウドサーバーの一覧に表示します。稼働状態の確認、起動・停止・再起動・サスペンド、アドレスの読み取りに対応。トークンは Hub に暗号化保存され、この拡張だけが使います。",
+      "tags": [
+        "クラウド",
+        "コンテナ",
+        "Fly.io"
+      ]
+    }
+  },
+  "cloud-render": {
+    "en": {
+      "name": "Render",
+      "description": "Lists your Render services with your cloud servers: whether each is running, suspend, resume, restart, trigger a deploy and open the dashboard. The key is sealed on the Hub for this extension only.",
+      "tags": [
+        "Cloud",
+        "Containers",
+        "Render"
+      ]
+    },
+    "ja": {
+      "name": "Render",
+      "description": "Render のサービスをクラウドサーバーの一覧に表示します。稼働状態の確認、一時停止・再開・再起動、デプロイの実行、ダッシュボードの表示に対応。キーは Hub に暗号化保存され、この拡張だけが使います。",
+      "tags": [
+        "クラウド",
+        "コンテナ",
+        "Render"
+      ]
+    }
+  },
+  "cloud-hetzner": {
+    "en": {
+      "name": "Hetzner Cloud",
+      "description": "Lists your Hetzner Cloud servers with your cloud servers: whether each is running, start, stop, restart, addresses, snapshots and the console. The token is sealed on the Hub for this extension only.",
+      "tags": [
+        "Cloud",
+        "Servers",
+        "Hetzner"
+      ]
+    },
+    "ja": {
+      "name": "Hetzner Cloud",
+      "description": "Hetzner Cloud のサーバーをクラウドサーバーの一覧に表示します。稼働状態の確認、起動・停止・再起動、アドレスの読み取り、スナップショット、コンソールに対応。トークンは Hub に暗号化保存され、この拡張だけが使います。",
+      "tags": [
+        "クラウド",
+        "サーバー",
+        "Hetzner"
+      ]
+    }
+  },
+  "cloud-digitalocean": {
+    "en": {
+      "name": "DigitalOcean",
+      "description": "Lists your DigitalOcean Droplets with your cloud servers: whether each is running, start, stop, restart, addresses, snapshots and the console. The token is sealed on the Hub for this extension only.",
+      "tags": [
+        "Cloud",
+        "Servers",
+        "DigitalOcean"
+      ]
+    },
+    "ja": {
+      "name": "DigitalOcean",
+      "description": "DigitalOcean の Droplet をクラウドサーバーの一覧に表示します。稼働状態の確認、起動・停止・再起動、アドレスの読み取り、スナップショット、コンソールに対応。トークンは Hub に暗号化保存され、この拡張だけが使います。",
+      "tags": [
+        "クラウド",
+        "サーバー",
+        "DigitalOcean"
+      ]
+    }
+  },
+  "cloud-vultr": {
+    "en": {
+      "name": "Vultr",
+      "description": "Lists your Vultr servers with your cloud servers: whether each is running, start, force restart, power off, addresses, snapshots and the console. Vultr has no graceful shutdown or restart. The key is sealed on the Hub for this extension only.",
+      "tags": [
+        "Cloud",
+        "Servers",
+        "Vultr"
+      ]
+    },
+    "ja": {
+      "name": "Vultr",
+      "description": "Vultr のサーバーをクラウドサーバーの一覧に表示します。稼働状態の確認、起動、強制再起動、電源オフ、アドレスの読み取り、スナップショット、コンソールに対応。Vultr には通常のシャットダウンと再起動がありません。キーは Hub に暗号化保存され、この拡張だけが使います。",
+      "tags": [
+        "クラウド",
+        "サーバー",
+        "Vultr"
+      ]
+    }
+  },
+  "cloud-pterodactyl": {
+    "en": {
+      "name": "Pterodactyl / Pelican",
+      "description": "Lists the servers of a Pterodactyl or Pelican panel with your cloud servers: whether each is running, start, stop, restart, addresses and backups. The key is sealed on the Hub for this extension only.",
+      "tags": [
+        "Servers",
+        "Panel",
+        "Pterodactyl"
+      ]
+    },
+    "ja": {
+      "name": "Pterodactyl / Pelican",
+      "description": "Pterodactyl または Pelican パネルのサーバーをクラウドサーバーの一覧に表示します。稼働状態の確認、起動・停止・再起動、アドレスの読み取り、バックアップに対応。キーは Hub に暗号化保存され、この拡張だけが使います。",
+      "tags": [
+        "サーバー",
+        "パネル",
+        "Pterodactyl"
+      ]
+    }
+  },
+  "cloud-solusvm": {
+    "en": {
+      "name": "SolusVM",
+      "description": "Lists the servers of a SolusVM 1 or SolusVM 2 panel with your cloud servers: whether each is running, start, stop, restart and addresses. Set up either version, or both. The credentials are sealed on the Hub for this extension only.",
+      "tags": [
+        "Servers",
+        "Panel",
+        "SolusVM"
+      ]
+    },
+    "ja": {
+      "name": "SolusVM",
+      "description": "SolusVM 1 または SolusVM 2 パネルのサーバーをクラウドサーバーの一覧に表示します。稼働状態の確認、起動・停止・再起動、アドレスの読み取りに対応。どちらか一方の設定だけで使えます。認証情報は Hub に暗号化保存され、この拡張だけが使います。",
+      "tags": [
+        "サーバー",
+        "パネル",
+        "SolusVM"
+      ]
+    }
+  },
+  "cloud-virtualizor": {
+    "en": {
+      "name": "Virtualizor",
+      "description": "Lists the servers of a Virtualizor panel with your cloud servers: whether each is running, start, stop, restart and addresses. The credentials are sealed on the Hub for this extension only.",
+      "tags": [
+        "Servers",
+        "Panel",
+        "Virtualizor"
+      ]
+    },
+    "ja": {
+      "name": "Virtualizor",
+      "description": "Virtualizor パネルのサーバーをクラウドサーバーの一覧に表示します。稼働状態の確認、起動・停止・再起動、アドレスの読み取りに対応。認証情報は Hub に暗号化保存され、この拡張だけが使います。",
+      "tags": [
+        "サーバー",
+        "パネル",
+        "Virtualizor"
+      ]
+    }
+  },
+  "cloud-proxmox": {
+    "en": {
+      "name": "Proxmox VE",
+      "description": "Lists the virtual machines and containers of your Proxmox VE with your cloud servers: whether each is running, start, stop, restart, addresses, snapshots and the console. The token is sealed on the Hub for this extension only.",
+      "tags": [
+        "Servers",
+        "Virtual machines",
+        "Proxmox"
+      ]
+    },
+    "ja": {
+      "name": "Proxmox VE",
+      "description": "Proxmox VE の仮想マシンとコンテナをクラウドサーバーの一覧に表示します。稼働状態の確認、起動・停止・再起動、アドレスの読み取り、スナップショット、コンソールに対応。トークンは Hub に暗号化保存され、この拡張だけが使います。",
+      "tags": [
+        "サーバー",
+        "仮想マシン",
+        "Proxmox"
+      ]
+    }
+  },
+  "cloud-custom": {
+    "en": {
+      "name": "Custom hosts",
+      "description": "Lists servers without an API with your cloud servers: you say the address, how to check it, when it expires and how it renews; start, stop and renew go through your own webhooks. The token is sealed on the Hub for this extension only.",
+      "tags": [
+        "Servers",
+        "Webhook",
+        "VPS"
+      ]
+    },
+    "ja": {
+      "name": "カスタムホスト",
+      "description": "API のないサーバーもクラウドサーバーの一覧に表示します。アドレス、確認方法、期限、更新方法を書いておき、起動・停止・更新は自分の webhook で行います。トークンは Hub に暗号化保存され、この拡張だけが使います。",
+      "tags": [
+        "サーバー",
+        "Webhook",
+        "VPS"
       ]
     }
   }

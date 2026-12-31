@@ -1,0 +1,26 @@
+{
+  "name": "Google Cloud",
+  "description": "Compute Engine の仮想マシンと Cloud Run のサービス・ジョブをクラウドサーバーの一覧に表示します。稼働状態の確認、起動・停止、ジョブの実行、ゼロへのスケール、アドレスの読み取り、スナップショット、コンソールに対応。鍵は Hub に暗号化保存され、この拡張だけが使います。",
+  "tags": [
+    "クラウド",
+    "サーバー",
+    "コンテナ",
+    "Google Cloud"
+  ],
+  "configuration": {
+    "projects": {
+      "title": "追加のプロジェクト",
+      "description": "最初のサービスアカウントキーで追加で読み取るプロジェクト ID。空の場合は各キー自身のプロジェクトだけを読み取ります。"
+    },
+    "cloud_run_regions": {
+      "title": "Cloud Run のリージョン",
+      "description": "Cloud Run のサービスとジョブを探すリージョン（例：us-central1、「-」はすべて）。使わない場合は空のままにします。"
+    }
+  },
+  "secrets": {
+    "service_account": {
+      "title": "サービスアカウントキー",
+      "description": "Compute Instance Admin または Cloud Run Admin のロールを持つサービスアカウントの JSON キーファイル。複数のプロジェクトがある場合は続けて貼り付けます。"
+    }
+  }
+}

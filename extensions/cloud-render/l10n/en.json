@@ -1,0 +1,15 @@
+{
+  "name": "Render",
+  "description": "Lists your Render services with your cloud servers: whether each is running, suspend, resume, restart, trigger a deploy and open the dashboard. The key is sealed on the Hub for this extension only.",
+  "tags": [
+    "Cloud",
+    "Containers",
+    "Render"
+  ],
+  "secrets": {
+    "api_key": {
+      "title": "API key",
+      "description": "A Render API key from Account Settings > API Keys. For several accounts, one name=key per line."
+    }
+  }
+}

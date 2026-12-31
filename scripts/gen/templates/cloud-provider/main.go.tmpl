@@ -1,0 +1,29 @@
+// Command @@ID@@ speaks for @@NAME@@ at Persona's cloud_hosts extension point
+// (docs/extensions/cloud-providers.md in the Persona repository).
+package main
+
+import (
+	_ "embed"
+
+	"github.com/nwverse/persona-extensions/pluginkit"
+	"github.com/nwverse/persona-extensions/pluginkit/cloud"
+)
+
+//go:embed persona-extension.json
+var authorManifest []byte
+
+var manifest = pluginkit.PackagedManifest(authorManifest)
+
+func main() { cloud.Main(manifest, build) }
+
+// baseURL points the adapter at a test server. Empty in the program, where it uses the vendor's own address.
+var baseURL string
+
+// build makes the adapter of every cloud_hosts contribution in the manifest from what the user set up.
+func build(s cloud.Setup) (map[string]cloud.Result, error) {
+	return map[string]cloud.Result{
+		"@@ID@@": cloud.Token("the @@NAME@@ API token", s.Secret("api_token"), func(tokens string) (cloud.Adapter, error) {
+			return newVendor(tokens, baseURL)
+		}),
+	}, nil
+}

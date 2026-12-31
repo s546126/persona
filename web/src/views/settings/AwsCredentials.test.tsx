@@ -24,7 +24,7 @@ vi.mock("../../ui/atoms", async (original) => ({
 
 const SEED_SESSION = { machine_id: "hub", session_id: "seed-1", status: "idle", updated_at: "2026-01-01T00:00:00Z" } as never;
 const DESCRIPTION = "The text of an AWS credentials file.";
-const aws = (more: Partial<ExtensionSecret> = {}): ExtensionSecret => ({ name: "aws_credentials", title: "AWS credentials", description: DESCRIPTION, set: false, ...more });
+const aws = (more: Partial<ExtensionSecret> = {}): ExtensionSecret => ({ name: "credentials", title: "AWS credentials", description: DESCRIPTION, set: false, ...more });
 const key = (code: string) => `settings-extensions.aws_${code}` as Parameters<typeof t>[0];
 
 let host: HTMLDivElement;
@@ -34,7 +34,7 @@ let answer: { status: number; body: unknown };
 const onClose = vi.fn();
 const mutate = vi.fn(async (_kind: string, op: (client?: undefined) => Promise<unknown>) => op(undefined));
 
-async function open(secret = aws(), extension = "cloud-hosts") {
+async function open(secret = aws(), extension = "cloud-aws") {
   await act(async () => root.render(<SecretDialog key={Math.random()} extension={extension} secret={secret} onClose={onClose} mutate={mutate as never} />));
 }
 const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"]')!;
@@ -81,7 +81,7 @@ function expectNoKeyInText() {
 
 beforeEach(() => {
   requests = [];
-  answer = { status: 200, body: { id: "cloud-hosts" } };
+  answer = { status: 200, body: { id: "cloud-aws" } };
   onClose.mockClear();
   mutate.mockClear();
   setPairedToken("");
@@ -120,7 +120,7 @@ describe("the two fields of an AWS access key", () => {
     expect(field("secret").type).toBe("password");
 
     await save();
-    expect(requests).toEqual([{ method: "PUT", url: expect.stringMatching(/\/(extensions|plugins)\/cloud-hosts\/-\/secrets\/aws_credentials\?/), body: { value: SAVED } }]);
+    expect(requests).toEqual([{ method: "PUT", url: expect.stringMatching(/\/(extensions|plugins)\/cloud-aws\/-\/secrets\/credentials\?/), body: { value: SAVED } }]);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -220,7 +220,7 @@ describe("the two fields of an AWS access key", () => {
     expect(alertText()).toBe(t("settings-extensions.not_saved", { error: "The account was refused" }));
     expect([field("id").value, field("secret").value]).toEqual([ID, SECRET]);
     expect(onClose).not.toHaveBeenCalled();
-    answer = { status: 200, body: { id: "cloud-hosts" } };
+    answer = { status: 200, body: { id: "cloud-aws" } };
     await save();
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -300,7 +300,7 @@ describe("what stays as it was", () => {
   });
 
   it.each([
-    ["another secret of the extension", "cloud-hosts", aws({ name: "oci_config" })],
+    ["another secret of the extension", "cloud-aws", aws({ name: "oci_config" })],
     ["another extension's secret of the same name", "other-cloud", aws()],
   ])("sends %s as it was typed", async (_name, extension, secret) => {
     await open(secret, extension);

@@ -272,6 +272,14 @@
       "license_url": "https://raw.githubusercontent.com/cv-cat/catbus/bb994501c4945376bbcc78cd860e4a24cfcc09e9/LICENSE",
       "license_file": "assets/LICENSE",
       "attribution": "catbus project (cv-cat). Official mascot icon asset, with the upstream MIT license notice preserved in the package."
+    },
+    "cloud-provider-original": {
+      "repository": "https://github.com/nwverse/persona",
+      "revision": "main",
+      "license": "MIT",
+      "license_url": "https://raw.githubusercontent.com/nwverse/persona/main/LICENSE",
+      "license_file": "assets/LICENSE",
+      "attribution": "Original server-in-a-cloud artwork for the cloud provider extensions."
     }
   },
   "icons": {
@@ -420,17 +428,6 @@
       "height": 512,
       "trademark_owner": "OpenAI",
       "usage": "Exact Raycast extension icon used to identify the corresponding public service."
-    },
-    "cloud-hosts": {
-      "path": "assets/icon.png",
-      "source_id": "persona",
-      "source_url": "https://raw.githubusercontent.com/nwverse/persona/ba975136899181a7f79b771cfe0d508f088dbaf9/apple/Persona/Resources/Assets.xcassets/AppIcon.appiconset/icon.png",
-      "sha256": "75e0d3f981f537db57000b7f6f1fa203f5dc0cf0305f6a7f1f1ec1b092fd031a",
-      "format": "png",
-      "width": 1024,
-      "height": 1024,
-      "trademark_owner": "Persona / nwverse",
-      "usage": "Official Persona app branding for this Persona-native tool or pack, not the logo of an external data provider."
     },
     "clickup": {
       "path": "assets/icon.png",
@@ -2029,6 +2026,160 @@
       "source_path": "assets/icon-source.png",
       "source_sha256": "df3db6a7bf1493f7f859969d4c697a156ddc04141a9fc87f31a62be14c1035a4",
       "transformation": "Original 316x480 PNG centered on a 512x512 transparent canvas with Pillow, preserving its artwork and aspect ratio."
+    },
+    "cloud-aws": {
+      "path": "assets/icon.svg",
+      "source_id": "cloud-provider-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/cloud-aws/assets/icon.svg",
+      "sha256": "db83dae536ebc374c4999857a7323f9d69668926605747c2cf1faf3ca70288fe",
+      "format": "svg",
+      "width": 256,
+      "height": 256,
+      "trademark_owner": "None",
+      "usage": "Original server-in-a-cloud icon shared by the cloud provider extensions; not the vendor's logo."
+    },
+    "cloud-lightning": {
+      "path": "assets/icon.svg",
+      "source_id": "cloud-provider-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/cloud-lightning/assets/icon.svg",
+      "sha256": "db83dae536ebc374c4999857a7323f9d69668926605747c2cf1faf3ca70288fe",
+      "format": "svg",
+      "width": 256,
+      "height": 256,
+      "trademark_owner": "None",
+      "usage": "Original server-in-a-cloud icon shared by the cloud provider extensions; not the vendor's logo."
+    },
+    "cloud-gcp": {
+      "path": "assets/icon.svg",
+      "source_id": "cloud-provider-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/cloud-gcp/assets/icon.svg",
+      "sha256": "db83dae536ebc374c4999857a7323f9d69668926605747c2cf1faf3ca70288fe",
+      "format": "svg",
+      "width": 256,
+      "height": 256,
+      "trademark_owner": "None",
+      "usage": "Original server-in-a-cloud icon shared by the cloud provider extensions; not the vendor's logo."
+    },
+    "cloud-oci": {
+      "path": "assets/icon.svg",
+      "source_id": "cloud-provider-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/cloud-oci/assets/icon.svg",
+      "sha256": "db83dae536ebc374c4999857a7323f9d69668926605747c2cf1faf3ca70288fe",
+      "format": "svg",
+      "width": 256,
+      "height": 256,
+      "trademark_owner": "None",
+      "usage": "Original server-in-a-cloud icon shared by the cloud provider extensions; not the vendor's logo."
+    },
+    "cloud-fly": {
+      "path": "assets/icon.svg",
+      "source_id": "cloud-provider-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/cloud-fly/assets/icon.svg",
+      "sha256": "db83dae536ebc374c4999857a7323f9d69668926605747c2cf1faf3ca70288fe",
+      "format": "svg",
+      "width": 256,
+      "height": 256,
+      "trademark_owner": "None",
+      "usage": "Original server-in-a-cloud icon shared by the cloud provider extensions; not the vendor's logo."
+    },
+    "cloud-render": {
+      "path": "assets/icon.svg",
+      "source_id": "cloud-provider-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/cloud-render/assets/icon.svg",
+      "sha256": "db83dae536ebc374c4999857a7323f9d69668926605747c2cf1faf3ca70288fe",
+      "format": "svg",
+      "width": 256,
+      "height": 256,
+      "trademark_owner": "None",
+      "usage": "Original server-in-a-cloud icon shared by the cloud provider extensions; not the vendor's logo."
+    },
+    "cloud-hetzner": {
+      "path": "assets/icon.svg",
+      "source_id": "cloud-provider-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/cloud-hetzner/assets/icon.svg",
+      "sha256": "db83dae536ebc374c4999857a7323f9d69668926605747c2cf1faf3ca70288fe",
+      "format": "svg",
+      "width": 256,
+      "height": 256,
+      "trademark_owner": "None",
+      "usage": "Original server-in-a-cloud icon shared by the cloud provider extensions; not the vendor's logo."
+    },
+    "cloud-digitalocean": {
+      "path": "assets/icon.svg",
+      "source_id": "cloud-provider-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/cloud-digitalocean/assets/icon.svg",
+      "sha256": "db83dae536ebc374c4999857a7323f9d69668926605747c2cf1faf3ca70288fe",
+      "format": "svg",
+      "width": 256,
+      "height": 256,
+      "trademark_owner": "None",
+      "usage": "Original server-in-a-cloud icon shared by the cloud provider extensions; not the vendor's logo."
+    },
+    "cloud-vultr": {
+      "path": "assets/icon.svg",
+      "source_id": "cloud-provider-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/cloud-vultr/assets/icon.svg",
+      "sha256": "db83dae536ebc374c4999857a7323f9d69668926605747c2cf1faf3ca70288fe",
+      "format": "svg",
+      "width": 256,
+      "height": 256,
+      "trademark_owner": "None",
+      "usage": "Original server-in-a-cloud icon shared by the cloud provider extensions; not the vendor's logo."
+    },
+    "cloud-pterodactyl": {
+      "path": "assets/icon.svg",
+      "source_id": "cloud-provider-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/cloud-pterodactyl/assets/icon.svg",
+      "sha256": "db83dae536ebc374c4999857a7323f9d69668926605747c2cf1faf3ca70288fe",
+      "format": "svg",
+      "width": 256,
+      "height": 256,
+      "trademark_owner": "None",
+      "usage": "Original server-in-a-cloud icon shared by the cloud provider extensions; not the vendor's logo."
+    },
+    "cloud-solusvm": {
+      "path": "assets/icon.svg",
+      "source_id": "cloud-provider-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/cloud-solusvm/assets/icon.svg",
+      "sha256": "db83dae536ebc374c4999857a7323f9d69668926605747c2cf1faf3ca70288fe",
+      "format": "svg",
+      "width": 256,
+      "height": 256,
+      "trademark_owner": "None",
+      "usage": "Original server-in-a-cloud icon shared by the cloud provider extensions; not the vendor's logo."
+    },
+    "cloud-virtualizor": {
+      "path": "assets/icon.svg",
+      "source_id": "cloud-provider-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/cloud-virtualizor/assets/icon.svg",
+      "sha256": "db83dae536ebc374c4999857a7323f9d69668926605747c2cf1faf3ca70288fe",
+      "format": "svg",
+      "width": 256,
+      "height": 256,
+      "trademark_owner": "None",
+      "usage": "Original server-in-a-cloud icon shared by the cloud provider extensions; not the vendor's logo."
+    },
+    "cloud-proxmox": {
+      "path": "assets/icon.svg",
+      "source_id": "cloud-provider-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/cloud-proxmox/assets/icon.svg",
+      "sha256": "db83dae536ebc374c4999857a7323f9d69668926605747c2cf1faf3ca70288fe",
+      "format": "svg",
+      "width": 256,
+      "height": 256,
+      "trademark_owner": "None",
+      "usage": "Original server-in-a-cloud icon shared by the cloud provider extensions; not the vendor's logo."
+    },
+    "cloud-custom": {
+      "path": "assets/icon.svg",
+      "source_id": "cloud-provider-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/cloud-custom/assets/icon.svg",
+      "sha256": "db83dae536ebc374c4999857a7323f9d69668926605747c2cf1faf3ca70288fe",
+      "format": "svg",
+      "width": 256,
+      "height": 256,
+      "trademark_owner": "None",
+      "usage": "Original server-in-a-cloud icon shared by the cloud provider extensions; not the vendor's logo."
     }
   }
 }

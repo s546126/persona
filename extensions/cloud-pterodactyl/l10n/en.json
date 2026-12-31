@@ -1,0 +1,21 @@
+{
+  "name": "Pterodactyl / Pelican",
+  "description": "Lists the servers of a Pterodactyl or Pelican panel with your cloud servers: whether each is running, start, stop, restart, addresses and backups. The key is sealed on the Hub for this extension only.",
+  "tags": [
+    "Servers",
+    "Panel",
+    "Pterodactyl"
+  ],
+  "configuration": {
+    "url": {
+      "title": "Panel address",
+      "description": "The address of the panel, such as https://panel.example.com."
+    }
+  },
+  "secrets": {
+    "api_key": {
+      "title": "API key",
+      "description": "A client API key from the panel's Account > API Credentials. For several logins, one name=key per line."
+    }
+  }
+}

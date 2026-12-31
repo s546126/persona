@@ -1,0 +1,61 @@
+{
+  "manifest_version": 1,
+  "id": "cloud-render",
+  "name": "Render",
+  "version": "0.1.0",
+  "icon": "assets/icon.svg",
+  "description": "把你的 Render 服务列进云主机：看运行状态、暂停、恢复、重启、触发部署、打开控制台。密钥加密存在 hub 上，只有这个扩展能用。",
+  "publisher": "nwverse",
+  "homepage": "https://github.com/nwverse/persona/blob/main/docs/extensions/cloud-providers.md",
+  "tags": [
+    "云主机",
+    "容器",
+    "Render"
+  ],
+  "engines": {
+    "persona": ">=202611270000",
+    "extension_protocol": 1
+  },
+  "activation_events": [
+    "on_startup"
+  ],
+  "runtime": {
+    "command": {
+      "linux-amd64": "bin/cloud-render-linux-amd64",
+      "linux-arm64": "bin/cloud-render-linux-arm64",
+      "darwin-arm64": "bin/cloud-render-darwin-arm64",
+      "darwin-amd64": "bin/cloud-render-darwin-amd64"
+    }
+  },
+  "contributes": {
+    "cloud_hosts": [
+      {
+        "id": "render",
+        "name": "Render",
+        "vendor": "render",
+        "custom_actions": [
+          {
+            "id": "trigger_deploy",
+            "title": "Trigger deploy",
+            "safety": "confirm",
+            "confirm": "Trigger a new deployment for this Render service?"
+          }
+        ]
+      }
+    ]
+  },
+  "secrets": [
+    {
+      "name": "api_key",
+      "title": "API 密钥",
+      "description": "在 Render 的 Account Settings › API Keys 里生成。多个账号就每行写一个 名字=密钥。",
+      "required": true,
+      "hint": "last4"
+    }
+  ],
+  "permissions": {
+    "network": [
+      "api.render.com"
+    ]
+  }
+}
