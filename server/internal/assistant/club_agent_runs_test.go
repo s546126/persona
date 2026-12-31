@@ -367,3 +367,62 @@ func TestClubAgentAsyncAnswerAfterAcknowledgementWakesAgain(t *testing.T) {
 		t.Fatalf("the late answer: run=%+v ledger=%+v pending=%v", done.ExternalRun, done.Supervision, pendingKinds(s, todo.ID))
 	}
 }
+
+// A 300-emoji reply is 1200 bytes after the 300-rune clip, so the external-run contract refuses it: the to-do stays
+// running and the supervisor is never woken.
+func TestClubAgentEmojiReplyStillMovesTheRun(t *testing.T) {
+	s, ext := clubService(t)
+	ctx := context.Background()
+	if res := clubCallTool(t, s, clubAgentStartTool, map[string]any{"account_id": "acc_1", "text": "Port the parser"}); res.IsError {
+		t.Fatalf("start: %+v", res)
+	}
+	todo, ok := s.todos.clubRun(clubTestKey)
+	if !ok {
+		t.Fatal("no followed to-do")
+	}
+	supervised(t, s, todo.ID)
+	stretch := todoNow(s, todo.ID).ExternalRun.UpdatedAt
+	reply := strings.Repeat("😀", 300)
+	ext.setRead(clubRead("done", clubMsg{Role: "assistant", At: stretch.Add(time.Minute).Format(time.RFC3339), Text: reply}))
+	s.pollClubAgentRuns(ctx, time.Now())
+	got := todoNow(s, todo.ID)
+	if got.ExternalRun.Status != assistantwire.TodoExternalRunStatusDone || !clubHasKind(s, todo.ID, supervisequeue.SigReview) {
+		t.Fatalf("emoji reply left the run %s: summary %d bytes, pending=%v", got.ExternalRun.Status, len(got.ExternalRun.Summary), pendingKinds(s, todo.ID))
+	}
+	if n := len([]rune(got.ExternalRun.Summary)); n > 300 || len(got.ExternalRun.Summary) > 1000 {
+		t.Fatalf("emoji summary is %d runes, %d bytes", n, len(got.ExternalRun.Summary))
+	}
+}
+
+// Terminal escapes in a reply are control characters, which the external-run contract refuses: the to-do stays
+// running and the supervisor is never woken.
+func TestClubAgentTerminalEscapeReplyStillMovesTheRun(t *testing.T) {
+	s, ext := clubService(t)
+	ctx := context.Background()
+	if res := clubCallTool(t, s, clubAgentStartTool, map[string]any{"account_id": "acc_1", "text": "Port the parser"}); res.IsError {
+		t.Fatalf("start: %+v", res)
+	}
+	todo, ok := s.todos.clubRun(clubTestKey)
+	if !ok {
+		t.Fatal("no followed to-do")
+	}
+	supervised(t, s, todo.ID)
+	stretch := todoNow(s, todo.ID).ExternalRun.UpdatedAt
+	reply := "\x1b[31mFAIL\x1b[0m parser_test.go\x07"
+	ext.setRead(clubRead("done", clubMsg{Role: "assistant", At: stretch.Add(time.Minute).Format(time.RFC3339), Text: reply}))
+	s.pollClubAgentRuns(ctx, time.Now())
+	got := todoNow(s, todo.ID)
+	if got.ExternalRun.Status != assistantwire.TodoExternalRunStatusDone || !clubHasKind(s, todo.ID, supervisequeue.SigReview) {
+		t.Fatalf("escape reply left the run %s: summary %q, pending=%v", got.ExternalRun.Status, got.ExternalRun.Summary, pendingKinds(s, todo.ID))
+	}
+	if strings.ContainsRune(got.ExternalRun.Summary, '\x1b') || strings.ContainsRune(got.ExternalRun.Summary, '\x07') {
+		t.Fatalf("escape summary still has a control character: %q", got.ExternalRun.Summary)
+	}
+}
+
+// A plain reply's summary stays the one-line clip it was: sanitizing must not rewrite ordinary text.
+func TestClubAgentPlainReplySummaryUnchanged(t *testing.T) {
+	if got := (clubAgentHost{}).Summary("Ported;\n 42 tests pass."); got != "Ported; 42 tests pass." {
+		t.Fatalf("plain summary %q", got)
+	}
+}
