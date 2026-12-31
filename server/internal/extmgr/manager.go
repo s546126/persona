@@ -215,6 +215,9 @@ type Options struct {
 	DRQuarantine func() bool
 	// LegacyUIPlaces filters the existing UI discovery feed at the Manager's export boundary.
 	LegacyUIPlaces func([]UIPlace) []UIPlace
+	// OverviewLayout answers Overview as the owner arranged it, its cards among the places a client is about to be
+	// sent (`?overview=1`). nil, or a nil answer: the client arranges on its own.
+	OverviewLayout func(context.Context, []UIPlace) any
 }
 
 // Manager is the extensions, connectors and bots as the manager runs them.

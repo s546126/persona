@@ -501,7 +501,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		Timezone:     svc.userTZ,
 		OnSendFact:   svc.approvalDurable().NotifySentRow,
 		DRQuarantine: bh.drQuarantined,
-		Pages:        pages, LegacyUIPlaces: legacyUIPlacementFeed, PublicURL: func() string { return svc.hello(context.Background()).PublicURL }}, bh, svc)
+		Pages:        pages, LegacyUIPlaces: legacyUIPlacementFeed, OverviewLayout: svc.overviewLayout, PublicURL: func() string { return svc.hello(context.Background()).PublicURL }}, bh, svc)
 	svc.backgroundComponents.prepareOutbound = extmgr.OutboundPreparer(ext)
 	bh.opts.Extensions = ext.SocketRelay(extmgr.Options{DialRelay: dialRelay, AssistantSocket: svc.ServeSocket, Logf: logf})
 	if ext != nil {

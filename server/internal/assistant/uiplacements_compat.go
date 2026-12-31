@@ -37,6 +37,34 @@ func legacyUIPlacementFeed(places []extmgr.UIPlace) []extmgr.UIPlace {
 	})
 }
 
+// overviewLayout is Overview as the owner arranged it, for the clients that draw it as it comes. nil without a database
+// or when the record can't be read: the client then draws Overview as it did before.
+func (s *Service) overviewLayout(ctx context.Context, places []extmgr.UIPlace) any {
+	st := s.store()
+	if st == nil {
+		return nil
+	}
+	s.navMu.Lock()
+	var n navprefs.Record
+	_, err := st.Setting(ctx, navigationKey, &n)
+	s.navMu.Unlock()
+	if err != nil {
+		s.logf("overview layout: %v", err)
+		return nil
+	}
+	var cards []navprefs.OverviewCard
+	for _, p := range places {
+		if p.Placement == "overview_card" {
+			cards = append(cards, navprefs.OverviewCard{Extension: p.Extension, ID: p.ID})
+		}
+	}
+	var prefs []navprefs.OverviewPlace
+	if n.Overview != nil {
+		prefs = *n.Overview
+	}
+	return navprefs.OverviewLayout{Phone: n.OverviewPhone != nil && *n.OverviewPhone, Items: navprefs.ResolveOverview(cards, prefs)}
+}
+
 // showInSidebar puts keys in the navigation record's shown (and takes them out of hidden), and tells the apps
 // (views/pages_events.go's showPagesInSidebar). Keys there already change nothing; the owner's later arrangement is
 // theirs.

@@ -1,0 +1,77 @@
+{
+  "schema": "persona.navigation.overview-arrangement.v1",
+  "description": "How Overview's saved arrangement is resolved against the cards there are now. The manager answers it as `overview.items`; every client that arranges on its own must draw the same.",
+  "cases": [
+    {
+      "name": "nothing_arranged",
+      "description": "The default: the sections, then the extensions' cards. The hub's own cards other than kept dashboards are offered, not shown.",
+      "cards": ["ats/queue-card", "-pages/g_0123456789abcdef", "-other/card"],
+      "prefs": [],
+      "items": [
+        {"section": "computers"}, {"section": "tokens"}, {"section": "knowledge"}, {"section": "persona"},
+        {"extension": "ats", "id": "queue-card"},
+        {"extension": "-pages", "id": "g_0123456789abcdef"},
+        {"extension": "-other", "id": "card", "hidden": true}
+      ]
+    },
+    {
+      "name": "saved_order_hidden_and_width",
+      "description": "An entry keeps its place, whether it is hidden and its width.",
+      "cards": ["ats/queue-card", "household/today", "spaces/attention"],
+      "prefs": [
+        {"extension": "ats", "id": "queue-card", "span": "full"}, {"extension": "spaces", "id": "attention"},
+        {"section": "tokens", "hidden": true}, {"section": "computers"}, {"section": "persona"}, {"section": "knowledge"},
+        {"extension": "household", "id": "today", "hidden": true}
+      ],
+      "items": [
+        {"extension": "ats", "id": "queue-card", "span": "full"}, {"extension": "spaces", "id": "attention"},
+        {"section": "tokens", "hidden": true}, {"section": "computers"}, {"section": "persona"}, {"section": "knowledge"},
+        {"extension": "household", "id": "today", "hidden": true}
+      ]
+    },
+    {
+      "name": "cards_only_arrangement",
+      "description": "An arrangement of only cards keeps the sections shown, before the cards.",
+      "cards": ["ats/queue-card", "spaces/attention"],
+      "prefs": [{"extension": "spaces", "id": "attention"}, {"extension": "ats", "id": "queue-card"}],
+      "items": [
+        {"section": "computers"}, {"section": "tokens"}, {"section": "knowledge"}, {"section": "persona"},
+        {"extension": "spaces", "id": "attention"}, {"extension": "ats", "id": "queue-card"}
+      ]
+    },
+    {
+      "name": "new_card_after_arranging",
+      "description": "A card installed after the user arranged Overview waits hidden after the last placed card. A dashboard they put on Overview is shown.",
+      "cards": ["ats/queue-card", "github/reviews", "-pages/g_0123456789abcdef"],
+      "prefs": [{"extension": "ats", "id": "queue-card"}, {"section": "computers"}, {"section": "tokens"}, {"section": "knowledge"}, {"section": "persona"}],
+      "items": [
+        {"extension": "ats", "id": "queue-card"},
+        {"extension": "github", "id": "reviews", "hidden": true}, {"extension": "-pages", "id": "g_0123456789abcdef"},
+        {"section": "computers"}, {"section": "tokens"}, {"section": "knowledge"}, {"section": "persona"}
+      ]
+    },
+    {
+      "name": "removed_card_and_repeated_entry",
+      "description": "A card that is not there now draws nothing and its entry stays saved, so it comes back to its place. The first of a repeated entry counts.",
+      "cards": ["ats/queue-card"],
+      "prefs": [
+        {"extension": "gone", "id": "card"}, {"extension": "ats", "id": "queue-card"}, {"extension": "ats", "id": "queue-card", "hidden": true},
+        {"section": "computers"}, {"section": "tokens"}, {"section": "knowledge"}, {"section": "persona"}
+      ],
+      "items": [
+        {"extension": "ats", "id": "queue-card"},
+        {"section": "computers"}, {"section": "tokens"}, {"section": "knowledge"}, {"section": "persona"}
+      ]
+    },
+    {
+      "name": "another_clients_sections",
+      "description": "Sections only some clients draw stay in place for them; the others pass them over. They do not count as this arrangement's sections.",
+      "cards": ["ats/queue-card"],
+      "prefs": [{"section": "needs_you"}, {"extension": "ats", "id": "queue-card"}, {"section": "unread", "hidden": true}],
+      "items": [
+        {"section": "computers"}, {"section": "tokens"}, {"section": "knowledge"}, {"section": "persona"},
+        {"section": "needs_you"}, {"extension": "ats", "id": "queue-card"}, {"section": "unread", "hidden": true}
+      ]
+    }
+  ]
+}
