@@ -64,6 +64,17 @@
     <string name="assistant_overview_ext_loading">読み込み中…</string>
     <string name="assistant_overview_ext_retry">再試行</string>
     <string name="assistant_overview_ext_load_failed">カードを読み込めませんでした</string>
+    <string name="assistant_overview_ext_update_failed">更新できませんでした。%1$sの内容です。</string>
+    <string name="assistant_overview_ext_age_now">たった今</string>
+    <plurals name="assistant_overview_ext_age_minutes">
+        <item quantity="other">%1$d 分前</item>
+    </plurals>
+    <plurals name="assistant_overview_ext_age_hours">
+        <item quantity="other">%1$d 時間前</item>
+    </plurals>
+    <plurals name="assistant_overview_ext_age_days">
+        <item quantity="other">%1$d 日前</item>
+    </plurals>
     <string name="assistant_overview_ext_action_failed">操作に失敗しました</string>
     <string name="assistant_overview_ext_open_page">%1$s を開く</string>
     <string name="assistant_overview_ext_confirm_title">操作の確認</string>
