@@ -13,6 +13,7 @@ final class RouteTests: XCTestCase {
             ("/overview", "home", [:]),
             ("/agents", "agent-list", [:]),
             ("/agents/archived", "agent-archives", [:]),
+            ("/agents/new", "agent-new", [:]),
             ("/machines/laptop", "machine", ["mid": "laptop"]),
             ("/terminal/laptop/t1", "terminal", ["mid": "laptop", "id": "t1"]),
             ("/kb/projects/p1", "kb", ["kind": "projects", "id": "p1"]),
@@ -40,9 +41,28 @@ final class RouteTests: XCTestCase {
         XCTAssertEqual(AppRoute.deepLink(URL(string: "persona://open/s/m%201/s%2F2")!)?.params, ["mid": "m 1", "sid": "s/2"])
     }
 
+    func testCommandJSwitchesASessionBetweenChatAndTerminal() {
+        XCTAssertEqual(AppRoute.parse(path: "/s/laptop/s-1").chatTerminalCounterpart, "/terminal/laptop/s-1")
+        XCTAssertEqual(AppRoute.parse(path: "/terminal/laptop/s-1").chatTerminalCounterpart, "/s/laptop/s-1")
+        XCTAssertEqual(AppRoute.parse(path: "/s/my%20mac/a%2Fb").chatTerminalCounterpart, "/terminal/my%20mac/a%2Fb")
+        XCTAssertNil(AppRoute.parse(path: "/agents").chatTerminalCounterpart)
+        XCTAssertNil(AppRoute.parse(path: "/terminal").chatTerminalCounterpart)
+        XCTAssertTrue(Shortcuts.all.contains { $0.key == "j" && $0.modifiers == [.command] && $0.target == .action(.toggleTerminal) })
+    }
+
     func testShortcutsDoNotClash() {
         XCTAssertEqual(Shortcuts.conflicts(), [])
         XCTAssertEqual(Shortcuts.conflicts([Shortcut("1", [.command], .route("a"), title: "A"), Shortcut("1", [.command], .route("b"), title: "B")]).count, 1)
+    }
+
+    func testTheSidePanelFollowsTheSessionPageOnly() {
+        let session = AppRoute.parse(path: "/s/m1/s%2F2")
+        XCTAssertEqual(session.panelSession?.machine, "m1")
+        XCTAssertEqual(session.panelSession?.session, "s/2")
+        XCTAssertNil(AppRoute.parse(path: "/todos").panelSession)
+        XCTAssertNil(AppRoute.parse(path: "/terminal/m1/s1").panelSession)
+        XCTAssertNil(AppRoute.parse(path: "/persona/c-1").panelSession)
+        XCTAssertTrue(Shortcuts.all.contains { $0.target == .action(.togglePanel) && $0.key == "b" && $0.modifiers == [.command] })
     }
 
     func testSubPagesAndQueriesTheWebReadsAreKept() {
@@ -63,11 +83,12 @@ final class RouteTests: XCTestCase {
 
     func testOnlyWhatANativeScreenDrawsOpensNatively() {
         let screens: Set<String> = ["persona", "session", "terminal", "machine", "machines", "kb", "home", "agent-list", "todos",
-                                    "inbox", "starred", "routines", "settings", "island", "sidebar", "setup"]
+                                    "inbox", "starred", "routines", "settings", "island", "sidebar", "setup", "persona-new", "agent-new"]
         func native(_ path: String, _ query: String = "") -> Bool { AppRoute.parse(path: path, query: query).opensNatively(screens: screens) }
         for (path, query) in [("/", ""), ("/persona/c-1", ""), ("/s/m/s", ""), ("/terminal/m/s", ""), ("/machines/m1", ""), ("/machines", ""),
                               ("/kb", ""), ("/kb/projects", ""), ("/overview", ""), ("/agents", ""), ("/todos", ""), ("/inbox", ""),
-                              ("/starred", ""), ("/routines", ""), ("/settings", "")] {
+                              ("/starred", ""), ("/routines", ""), ("/settings", ""), ("/persona/new", ""), ("/j/new", ""),
+                              ("/agents/new", ""), ("/agents/new", "machine=m1&cwd=/src")] {
             XCTAssertTrue(native(path, query), "\(path)?\(query)")
         }
         for (path, query) in [("/todos/t9", ""), ("/todos", "id=t9"), ("/todos", "view=calendar"), ("/todos", "direction=d1"),
@@ -76,10 +97,12 @@ final class RouteTests: XCTestCase {
                               ("/settings", "tab=devices"), ("/settings/sent", ""), ("/persona/c-1", "at=i9"), ("/persona", "machine=hub"),
                               ("/persona", "manager=m2"), ("/s/m/s", "view=terminal"), ("/s/m/s", "at=i1"), ("/s/m/s", "work=1"),
                               ("/s/m/s", "standalone=1"), ("/terminal", ""), ("/terminal", "view=terminals"), ("/s/m", ""),
-                              ("/persona/new", ""), ("/agents/archived", ""), ("/mail", "")] {
+                              ("/agents/archived", ""), ("/mail", "")] {
             XCTAssertFalse(native(path, query), "\(path)?\(query)")
         }
         XCTAssertFalse(AppRoute.parse(path: "/todos").opensNatively(screens: []), "a screen the profile lacks")
+        XCTAssertFalse(AppRoute.parse(path: "/persona/new").opensNatively(screens: ["persona"]), "no new-chat screen: the web page")
+        XCTAssertEqual(AppRoute.parse(path: "/agents/new", query: "machine=m1&cwd=/src").params, ["mid": "m1", "cwd": "/src"])
     }
 
     func testASessionDeepLinkEscapesItsIDs() throws {
@@ -113,5 +136,32 @@ final class IslandTests: XCTestCase {
         XCTAssertFalse(book.take(event: event(1, 9)), "an older rev is ignored")
         XCTAssertTrue(book.take(event: event(1, 0, epoch: "e2")), "a new epoch replaces")
         XCTAssertEqual(book.needsYou, 1)
+    }
+
+    func testSidebarCountsAreTheDefaultAssistants() {
+        let roster = Data(#"{"managers":[{"id":"a","inbox_needs_you":2},{"id":"b","default":true,"inbox_needs_you":5},{"id":"c"}],"default":"a"}"#.utf8)
+        XCTAssertEqual(SidebarCounts.roster(roster).manager, "a")
+        XCTAssertEqual(SidebarCounts.roster(roster).inbox, 2)
+        XCTAssertEqual(SidebarCounts.roster(Data(#"{"managers":[{"id":"b","default":true}]}"#.utf8)).manager, "b")
+        XCTAssertEqual(SidebarCounts.roster(Data(#"{"managers":[{"id":"b","default":true}]}"#.utf8)).inbox, 0, "not known is 0")
+        XCTAssertNil(SidebarCounts.roster(Data("nope".utf8)).manager)
+
+        let machines = Data(#"{"machines":[{"online":true,"manager":"a"},{"online":true,"manager":"b"},{"online":true,"manager":"a"},{"online":false,"manager":"a"}]}"#.utf8)
+        XCTAssertEqual(SidebarCounts.machinesHint(machines, manager: "a"), "2/3")
+        XCTAssertEqual(SidebarCounts.machinesHint(machines, manager: nil), "3/4")
+        XCTAssertEqual(SidebarCounts.machinesHint(Data(#"{"machines":[{"online":false}]}"#.utf8), manager: "a"), "0/1")
+        XCTAssertEqual(SidebarCounts.machinesHint(Data(#"{"machines":[]}"#.utf8), manager: "a"), "")
+
+        let windows = Data(#"{"accounts":[{"name":"Claude","provider":"claude","windows":[{"used_percent":86},{"used_percent":41}]},{"name":"Codex","windows":[{"used_percent":10}]}]}"#.utf8)
+        XCTAssertEqual(SidebarCounts.quota(windows)?.name, "Claude")
+        XCTAssertEqual(SidebarCounts.quota(windows)?.left, 14)
+        XCTAssertNil(SidebarCounts.quota(Data(#"{"accounts":[]}"#.utf8)))
+
+        var book = CountsBook()
+        book.take(event: Data(#"{"manager":"a","view":{"epoch":"e","rev":1,"as_of":0,"build":"b","counts":{"todos_needs_you":{"n":6}}}}"#.utf8))
+        book.take(event: Data(#"{"manager":"b","view":{"epoch":"e","rev":1,"as_of":0,"build":"b","counts":{"todos_needs_you":{"n":1}}}}"#.utf8))
+        XCTAssertEqual(book.todosNeedsYou(manager: "a"), 6)
+        XCTAssertEqual(book.todosNeedsYou(manager: nil), 7)
+        XCTAssertEqual(book.todosNeedsYou(manager: "z"), 0, "nothing before its view came")
     }
 }

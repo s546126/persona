@@ -4,6 +4,10 @@ meta height = 640
 import hub
 import app
 import scroll
+import time
+import "./Shared/chat.loom"
+import "./Shared/cards.loom"
+import "./Shared/composer.loom"
 
 // An id as one path segment, or as one query value: reserved characters escaped so it cannot split the path or the
 // query (docs/protocol/deep-links.md: an id holding "/" is one escaped segment). Other characters the host escapes.
@@ -20,6 +24,43 @@ state otherDrafts = []
 state savedPromptChoices = []
 state error = ""
 state sending = false
+state hasMore = false
+state cards = []
+state openWork = []
+state loaded = []
+state cardIndex = 0
+state qPage = 0
+state picks = []
+state customs = []
+state custom = ""
+state choosing = false
+state revising = false
+state feedback = ""
+state field0 = ""
+state field1 = ""
+state field2 = ""
+state field3 = ""
+state busy = ""
+state details = false
+// The option the arrow keys are on in the shown question (-1: none); Return picks it (web: number keys and Enter).
+state cursor = -1
+// Unix seconds for the live work clock and "N minutes ago", ticking each second only while the chat works.
+// the working row's clock (seconds); ticks only while the turn works
+state nowS = 0 from time.now(1000, selected.state == "working")
+// The transcript's scroll extents: a short transcript sits at the top as on the web, and a refresh follows the newest
+// row only while the reader is at the bottom (or on the first load of a chat).
+state scrollBox = ["fromBottom": 0]
+state shownOnce = false
+// The chat's task tray (web ConversationTaskTray / AssistantTrayContents): the chips over the composer and the panel one
+// opens. The open tasks are the secretary group of the hub's direction tree (GET /api/v1/assistant/directions/tree:
+// the main conversation's tasks, each with the hub's state and its Agents'), the to-do list (GET /api/v1/todos) adds a
+// task's stage and PR and the handed-out tasks that finished in the last day (the web's Finished).
+state trayHome = ""
+state trayTasks = []
+state todoRows = []
+state tray = ""
+state showPlanned = false
+
 state collaborationRoles = false
 state assistantMain = ""
 state backgroundSupervisor = ""
@@ -100,15 +141,155 @@ func pipeSingleCapsule(rp) = rp.state == "completed" ? "\(l10n("Pipeline.Complet
 func roleTag(slug) = slug == "" ? "" : "@\(replace(slug, "@", ""))"
 func currentRoleOf(rp) = currentStageOf(rp)?.role ?? ""
 
-// The chat's transcript is the session's items (proto.Item), as the web's assistant chat reads it: the words of the
-// user and of the assistant are its text items; thoughts, tool calls and notices are not bubbles.
-func itemText(item) = item.text ?? ""
-func mine(item) = item.role == "user"
-func bubble(item) = item.kind == "text" && (item.role == "user" || item.role == "assistant") && trim(item.text ?? "") != ""
-func chatStateLabel(state) = state == "needs_you" ? l10n("State.NeedsYou") : state == "working" ? l10n("State.Working") : state == "unread" ? l10n("State.Unread") : state == "offline" ? l10n("State.Offline") : state == "idle" ? l10n("State.Idle") : (state ?? "")
+// The chat's transcript is the session's items (proto.Item), drawn as the web's chat draws them (Shared/chat.loom): the
+// user's words in bubbles, a turn's work folded into one row that opens to its steps, the final answer as Markdown.
+func rows() = chatRows(items, selected.state == "working", "", hasMore)
+func base() = "/api/v1/sessions/\(seg(selected.machine_id))/\(seg(selected.session_id))"
+// The open chat's own cards in the hub's order, as the web's tray pages them (Shared/cards.loom); a mirror copy is not drawn.
+func ownCards() = filter(cards, c => c.session_id == selected.session_id && c.machine_id == selected.machine_id && c.mirror_of == nil)
+func shownIndex() = min(cardIndex, max(0, count(ownCards()) - 1))
+func currentCard() = ownCards()[shownIndex()]
+func pagerText() = count(ownCards()) > 1 ? l10n("Card.Pending", shownIndex() + 1, count(ownCards())) : ""
+func quickPermission(c) = c.kind == "permission" && c.delegating != true && count(c.fields ?? []) == 0 && count(c.sender_options ?? []) == 0 && c.editable_text == nil && count(c.lint_report?.hard_blocks ?? []) == 0 && !contains(["secret_run", "secret_handoff", "command_input"], c.tool_name ?? "")
+func fieldValue(i) = [field0, field1, field2, field3][i]
+func fieldsFilled(c) = count(filter(range(min(count(c.fields ?? []), 4)), i => c.fields[i].optional != true && trim(fieldValue(i)) == "")) == 0
+func fieldValues(c) = jsonParse("{" + join(map(slice(c.fields ?? [], 0, 4), (f, i) => "\(jsonEncode(f.key)):\(jsonEncode(fieldValue(i)))"), ",") + "}")
 
 func itemsPath() = "/api/v1/sessions/\(seg(selected.machine_id))/\(seg(selected.session_id))/items?turns=2&limit=80&lazy_images=1&fold_work=1"
+func trayHere() = trayHome != "" && trayHome == selected.session_id
+func needsTasks() = filter(trayTasks, t => t.state == "needs_you" || t.state == "review")
+func progressTasks() = filter(trayTasks, t => t.state == "working" || t.state == "stuck")
+func plannedTasks() = filter(trayTasks, t => t.state == "planned")
+func doneSecs(r) = (r.done_at ?? "") != "" ? secs(r.done_at) : 0
+func finishRef() = max(nowS, reduce(todoRows, 0, (m, r) => max(m, doneSecs(r))))
+func finishedTasks() = sortBy(filter(todoRows, r => doneSecs(r) > 0 && (r.origin != nil || count(r.agents ?? []) > 0) && doneSecs(r) > finishRef() - 86400), r => 0 - doneSecs(r))
+func todoOf(t) = first(where(todoRows, "id", t.id))
+func secretary(tree) = first(filter(tree.directions ?? [], d => d.secretary == true))
 func draftKey(chat) = "\(seg(chat.manager))/\(seg(chat.machine_id))/\(seg(chat.session_id))"
+
+// The sidebar's working ring (sidebar.loom StateDot), drawn still: a quarter arc.
+let activityRingPath = "M10 1 C15 1 19 5 19 10 C19 15 15 19 10 19 C5 19 1 15 1 10 C1 5 5 1 10 1 Z"
+
+// A tray chip (web dock chips): the mark of its kind, the name and, for Needs you and Finished, the count.
+component TrayChip(kind, title, n, open) {
+    HStack(spacing: 8) {
+        if kind == "needs" { Circle().fill(cNeeds()).frame(width: 7, height: 7) }
+        else if kind == "progress" { Path(activityRingPath).border(cOrange(), width: 1.8).stroke(start: 0, end: 0.3).lineCap("round").frame(width: 10, height: 10) }
+        else { Circle().fill(cDone()).frame(width: 7, height: 7) }
+        Text(title).font(size: 12.5, weight: .medium).color(kind == "finished" ? cInk2() : cInk())
+        if n > 0 { Text("\(n)").font(size: 12.5, weight: .semibold).color(kind == "needs" ? cNeeds() : cInk2()) }
+    }.padding(h: 12).frame(height: 32).background(open ? cCard() : cInset()).border(open ? cHair() : cInset(), 1).cornerRadius(16)
+        .onTap { emit("openTray", kind) }.accessibilityLabel(title).id("tray-\(kind)")
+}
+
+// The web's TodoStageBar: Plan, Develop, Review, Merge, Deploy, Verified; reached stages green with a check, the current
+// one ringed in the accent, the ones ahead hollow, joined by a line.
+func stageKeys() = ["plan", "develop", "review", "merge", "deploy", "verify"]
+func stageAt(stage) = indexOf(stageKeys(), stage ?? "")
+component StageStrip(stage) {
+    let at = stage == "done" ? 6 : stageAt(stage)
+    HStack(spacing: 0) {
+        for k in stageKeys() key k {
+            let i = stageAt(k)
+            VStack(spacing: 5) {
+                ZStack {
+                    HStack(spacing: 0) {
+                        Rect().fill(i == 0 ? color(light: "#000000", dark: "#000000", opacity: 0) : (i <= at ? color(light: "#1B7F3B", dark: "#4CD07D", opacity: 0.5) : cHair())).frame(height: 1).grow()
+                        Rect().fill(i == 5 ? color(light: "#000000", dark: "#000000", opacity: 0) : (i < at ? color(light: "#1B7F3B", dark: "#4CD07D", opacity: 0.5) : cHair())).frame(height: 1).grow()
+                    }.fillWidth()
+                    if i < at {
+                        ZStack {
+                            Circle().fill(cDoneBg()).frame(width: 14, height: 14)
+                            Image("checkmark").frame(width: 7, height: 7).color(cDone())
+                        }
+                    } else if i == at {
+                        ZStack {
+                            Circle().fill(cLink()).frame(width: 14, height: 14)
+                            Circle().fill(.white).frame(width: 5, height: 5)
+                        }
+                    } else {
+                        Circle().fill(cCard()).border(cHair(), width: 1).frame(width: 14, height: 14)
+                    }
+                }.frame(height: 14).fillWidth()
+                Text(l10n("Stage.\(k)")).font(size: 11, weight: i == at ? .semibold : .regular).color(i == at ? cInk() : cInk2()).lineLimit(1)
+            }.grow().id("stage-\(k)")
+        }
+    }.fillWidth().accessibilityLabel(l10n("Stage.Label")).id("stage-strip")
+}
+
+// A task row of the panel (web ProgressTaskRow / NeedsYouBody): its state mark, the title, its PR or stage under it, the
+// state on the right and a chevron; opening it is the task's page.
+func agentStates(t) = map(t.agents ?? [], a => a.state ?? "")
+func taskTone(t) = t.state == "needs_you" || t.state == "review" ? "needs" : contains(agentStates(t), "working") ? "working" : contains(agentStates(t), "unread") ? "unread" : t.state == "planned" ? "planned" : "idle"
+func taskLabel(t) = t.state == "review" ? l10n("Tray.ToVerify") : t.state == "needs_you" ? (contains(agentStates(t), "needs_you") ? l10n("Tray.Asked") : l10n("State.NeedsYou")) : taskTone(t) == "working" ? l10n("State.Working") : taskTone(t) == "unread" ? l10n("State.Unread") : t.state == "planned" ? l10n("Tray.NotStartedState") : l10n("State.Idle")
+func prLine(todo) = (todo?.pr_url ?? "") != "" ? l10n("Tray.PR", last(split(todo.pr_url, "/"))) : ""
+component TaskMark(tone) {
+    ZStack {
+        if tone == "working" { Path(activityRingPath).border(cOrange(), width: 1.8).stroke(start: 0, end: 0.3).lineCap("round").frame(width: 10, height: 10) }
+        else if tone == "planned" { Circle().border(cInk3(), width: 1.2).frame(width: 7, height: 7) }
+        else { Circle().fill(tone == "needs" ? cNeeds() : tone == "unread" || tone == "done" ? cDone() : cInk3()).frame(width: 7, height: 7) }
+    }
+}
+component TaskRow(id, title, line, label, tone, stage = "", wash = false) {
+    HStack(spacing: 10, alignment: .top) {
+        TaskMark(tone: tone).frame(width: 12, height: 20)
+        VStack(spacing: 4, alignment: .leading) {
+            Text(title).font(size: 14, weight: .semibold).color(cInk()).lineLimit(1)
+            if line != "" { Text(line).font(size: 12).color(cInk2()).lineLimit(1) }
+            if stage != "" { StageStrip(stage: stage).padding(top: 4) }
+        }.grow()
+        Text(label).font(size: 12).color(tone == "needs" ? cNeeds() : cInk2()).lineLimit(1).frame(height: 20)
+        Image("chevron.right").frame(width: 9, height: 9).color(cInk3()).frame(height: 20)
+    }.padding(h: 12, v: 11).fillWidth().background(wash ? cInset() : .clear).cornerRadius(10)
+        .onTap { app.openWeb("/todos/\(seg(id))") }.accessibilityLabel(title).id("task-\(id)")
+}
+
+// The open panel (web AssistantTrayContents): its name (with the count for Needs you), All tasks and close, then the rows;
+// Progress folds the tasks no Agent has started under "Not started · N", Finished lists the day's finished tasks.
+component TrayPanel(kind, tasks, planned, finished, todos, showPlanned) {
+    VStack(spacing: 0, alignment: .leading) {
+        HStack(spacing: 8) {
+            HStack(spacing: 4) {
+                Text(kind == "needs" ? l10n("State.NeedsYou") : kind == "progress" ? l10n("Tray.Progress") : l10n("Tray.Finished")).font(size: 14, weight: .semibold).color(cInk())
+                if kind == "needs" { Text("· \(count(tasks))").font(size: 14).color(cInk2()) }
+                Spacer()
+            }.grow()
+            HStack(spacing: 2) {
+                Text(l10n("Tray.AllTasks")).font(size: 12).color(cInk2())
+                Image("chevron.right").frame(width: 8, height: 8).color(cInk3())
+            }.onTap { app.open("/todos") }.id("tray-all")
+            IconButton(symbol: "xmark", label: l10n("Panel.Close")).onTap { emit("closeTray") }.id("tray-close")
+        }.padding(leading: 12, trailing: 6, top: 8, bottom: 4)
+        if kind == "finished" {
+            if count(finished) == 0 { Text(l10n("Tray.EmptyFinished")).font(size: 12).color(cInk2()).padding(h: 12, v: 10).id("tray-empty") }
+            for r, i in slice(finished, 0, 20) key r.id {
+                if i > 0 { Rect().fill(cHair()).frame(height: 1).padding(h: 12) }
+                TaskRow(id: r.id, title: r.title ?? "", line: prLine(r), label: l10n("Tray.Finished"), tone: "done")
+            }
+        } else {
+            if count(tasks) == 0 && (kind == "needs" || count(planned) == 0) {
+                Text(kind == "needs" ? l10n("Tray.EmptyNeeds") : l10n("Tray.EmptyProgress")).font(size: 12).color(cInk2()).padding(h: 12, v: 10).id("tray-empty")
+            }
+            for t, i in slice(tasks, 0, 20) key t.id {
+                if i > 0 && kind != "needs" { Rect().fill(cHair()).frame(height: 1).padding(h: 12) }
+                TaskRow(id: t.id, title: t.title ?? "", line: prLine(first(where(todos, "id", t.id))), label: taskLabel(t), tone: taskTone(t),
+                        stage: first(where(todos, "id", t.id))?.stage ?? "", wash: kind == "needs").padding(h: kind == "needs" ? 8 : 0, bottom: kind == "needs" ? 6 : 0)
+            }
+            if kind == "progress" && count(planned) > 0 {
+                Rect().fill(cHair()).frame(height: 1).padding(h: 12)
+                HStack(spacing: 6) {
+                    Image(showPlanned ? "chevron.down" : "chevron.right").frame(width: 8, height: 8).color(cInk3())
+                    Text(l10n("Tray.NotStarted", count(planned))).font(size: 12).color(cInk2())
+                }.padding(h: 12, v: 8).onTap { emit("togglePlanned") }.id("tray-planned")
+                if showPlanned {
+                    for t in slice(planned, 0, 20) key t.id {
+                        TaskRow(id: t.id, title: t.title ?? "", line: prLine(first(where(todos, "id", t.id))), label: taskLabel(t), tone: "planned")
+                    }
+                }
+            }
+        }
+    }.padding(bottom: 4).fillWidth().background(cCard()).border(cHair(), 1).cornerRadius(16)
+}
 
 on selectChat(chat) {
     let previous = draftKey(selected)
@@ -120,6 +301,13 @@ on selectChat(chat) {
         draft = saved?.text ?? ""
         savedPromptChoices = []
     }
+    if previous != next {
+        openWork = []
+        loaded = []
+        cardIndex = 0
+        shownOnce = false
+        emit("resetCard")
+    }
     selected = chat
     pipelineOpen = false
     selectedPipelineId = ""
@@ -129,7 +317,9 @@ on selectChat(chat) {
 
 on appear() {
     try {
-        let r = await hub.get("/api/v1/sessions")
+        let all3 = await all(hub.get("/api/v1/sessions"), hub.get("/api/v1/assistant/directions/tree"), hub.get("/api/v1/todos"))
+        let r = all3[0]
+        emit("tasksLoaded", all3[1], all3[2])
         chats = filter(r.sessions ?? [], s => s.assistant == true && s.deleted != true)
         let wanted = params.sid ?? ""
         let machine = requestedChat?.machine_id ?? ""
@@ -295,19 +485,201 @@ on loadItems() {
         // live items reach hubEvent only for the chat this connection watches; another chat replaces it
         hub.watch(selected.machine_id, selected.session_id)
         try {
-            let r = await hub.get(itemsPath())
-            items = filter(r.items ?? [], it => bubble(it))
-            scroll.to("feed", "bottom")
+            let r = await all(hub.get(itemsPath()), hub.get("/api/v1/interactions"))
+            items = r[0].items ?? []
+            hasMore = r[0].has_more == true
+            cards = r[1].interactions ?? []
+            if !shownOnce || (scrollBox.fromBottom ?? 0) < 60 { scroll.to("feed", "bottom") }
+            shownOnce = true
         } catch err {
             error = str(err)
         }
     }
 }
 
+on tasksLoaded(tree, list) {
+    let home = secretary(tree)
+    trayHome = home?.id ?? ""
+    trayTasks = home?.tasks ?? []
+    todoRows = list.todos ?? []
+}
+
+// The tray re-reads its tasks when the hub says the to-dos or a session's state changed.
+on loadTasks() {
+    try {
+        let r = await all(hub.get("/api/v1/assistant/directions/tree"), hub.get("/api/v1/todos"))
+        emit("tasksLoaded", r[0], r[1])
+    } catch err {
+        error = str(err)
+    }
+}
+
+on openTray(kind) {
+    tray = tray == kind ? "" : kind
+    showPlanned = false
+}
+on closeTray() { tray = "" }
+on togglePlanned() { showPlanned = !showPlanned }
+
 on hubEvent(type, event) {
-    if type == "items" && event.machine_id == selected.machine_id && event.session_id == selected.session_id { emit("loadItems") }
+    if type == "todos" || type == "directions" { emit("loadTasks") }
+    if (type == "items" && event.machine_id == selected.machine_id && event.session_id == selected.session_id)
+        || type == "interaction" || type == "interaction_resolved" { emit("loadItems") }
     if type == "todos" || type == "todo" || type == "todo_changed" { emit("loadPipelines") }
 }
+
+// Opening a work group reads the steps of each folded stretch in it once (the items API's from_seq / through_seq).
+on toggleWork(id) {
+    if contains(openWork, id) {
+        openWork = filter(openWork, w => w != id)
+    } else {
+        openWork.append(id)
+        let row = first(where(rows(), "id", id))
+        for m in filter(row?.members ?? [], m => m.kind == "fold" && count(where(loaded, "id", m.id)) == 0) {
+            try {
+                let r = await hub.get(base() + "/items?from_seq=\(m.seq)&through_seq=\(m.fold?.through_seq ?? m.seq)&lazy_images=1")
+                loaded.append(["id": m.id, "items": r.items ?? []])
+            } catch err {
+                error = str(err)
+            }
+        }
+    }
+}
+
+on resetCard() {
+    picks = []
+    customs = []
+    custom = ""
+    qPage = 0
+    choosing = false
+    revising = false
+    feedback = ""
+    cursor = -1
+    details = false
+    field0 = ""
+    field1 = ""
+    field2 = ""
+    field3 = ""
+}
+
+// Every answer re-reads the card first: it can be answered elsewhere, or replaced, while its buttons are still shown.
+exclusive on submit(id, body) {
+    let shown = first(where(cards, "id", id))
+    if shown != nil {
+        busy = id
+        try {
+            let r = await hub.get("/api/v1/interactions")
+            let latest = first(where(r.interactions ?? [], "id", id))
+            if latest != nil && (latest.created_at ?? "") == (shown.created_at ?? "") {
+                let done = await hub.post("/api/v1/interactions/\(seg(id))/resolve", body)
+                cards = filter(cards, c => c.id != id)
+                emit("resetCard")
+            } else {
+                cards = r.interactions ?? []
+            }
+            error = ""
+        } catch err {
+            error = str(err)
+        }
+        busy = ""
+    }
+}
+
+on resolve(id, allow) { emit("submit", id, ["allow": allow]) }
+on allowWith(id) {
+    let c = first(where(cards, "id", id))
+    if c != nil && count(c.fields ?? []) > 0 {
+        if fieldsFilled(c) { emit("submit", id, ["allow": true, "values": fieldValues(c)]) }
+    } else if c != nil && quickPermission(c) {
+        emit("submit", id, ["allow": true])
+    }
+}
+on pick(id, qi, label) {
+    let card = first(where(cards, "id", id))
+    let qs = card?.questions ?? []
+    let q = qi < count(qs) ? qs[qi] : nil
+    if q != nil {
+        let have = picked(picks, qi)
+        let next = q.multi_select == true ? (contains(have, label) ? filter(have, l => l != label) : have + [label]) : [label]
+        picks = filter(picks, p => p.q != qi) + [["q": qi, "labels": next]]
+        customs = filter(customs, t => t.q != qi)
+        custom = ""
+        if singleChoice(card) {
+            emit("submit", id, ["answers": answersRecord(card, picks, customs)])
+        } else if q.multi_select != true && qi < count(card.questions) - 1 {
+            qPage = qi + 1
+            custom = typed(customs, qPage)
+        }
+    }
+}
+on customTyped(id, qi, text) {
+    customs = filter(customs, t => t.q != qi) + [["q": qi, "text": text]]
+    if trim(text) != "" { picks = filter(picks, p => p.q != qi) }
+}
+on customEntered(id, qi) {
+    let card = first(where(cards, "id", id))
+    if card != nil && answeredQ(picks, customs, qi) {
+        if qi == count(card.questions ?? []) - 1 { emit("sendAnswers", id) } else { emit("nextQuestion", id) }
+    }
+}
+on nextQuestion(id) {
+    qPage = qPage + 1
+    custom = typed(customs, qPage)
+}
+on sendAnswers(id) {
+    let card = first(where(cards, "id", id))
+    if card != nil && count(filter(range(count(card.questions ?? [])), i => !answeredQ(picks, customs, i))) == 0 {
+        emit("submit", id, ["answers": answersRecord(card, picks, customs)])
+    }
+}
+// Hand back: the card goes away and the Agent waits for an answer typed on the computer (web: { dismiss: true }).
+on handBack() { if currentCard() != nil { emit("submit", currentCard().id, ["dismiss": true]) } }
+on planChoose() { choosing = !choosing }
+on planDetails() { details = !details }
+on copyText(text) { app.copy(text) }
+on openOnWeb() { app.openWeb("/persona/\(seg(selected.session_id))") }
+// Keys on the shown card while no field has the keyboard: Up / Down move through a question's options and Return picks
+// the one they are on, or sends a card whose answers are complete; Escape leaves the options.
+on key(name, modifiers) {
+    let c = count(ownCards()) > 0 ? currentCard() : nil
+    let qs = c?.kind == "question" && answersHere(c) ? (c.questions ?? []) : []
+    let q = count(qs) > 0 ? qs[min(qPage, count(qs) - 1)] : nil
+    let n = count(q?.options ?? [])
+    if q != nil && n > 0 && (name == "down" || name == "up") {
+        cursor = name == "down" ? (cursor + 1) % n : (cursor <= 0 ? n - 1 : cursor - 1)
+    } else if q != nil && name == "return" && cursor >= 0 && cursor < n {
+        emit("pick", c.id, min(qPage, count(qs) - 1), q.options[cursor].label)
+        cursor = -1
+    } else if q != nil && name == "return" && !singleChoice(c) {
+        if qPage < count(qs) - 1 { if answeredQ(picks, customs, qPage) { emit("nextQuestion", c.id) } } else { emit("sendAnswers", c.id) }
+    } else if q != nil && name == "escape" && cursor >= 0 {
+        cursor = -1
+    } else {
+        app.passKey()
+    }
+}
+on planApprove(id, mode) { emit("submit", id, ["approve": true, "mode": mode]) }
+on planRevising() { revising = !revising }
+on planRevise(id) { if trim(feedback) != "" { emit("submit", id, ["approve": false, "feedback": trim(feedback)]) } }
+on answerOnWeb(id) { app.openWeb("/persona/\(seg(selected.session_id))") }
+on cardPage(delta) {
+    cardIndex = count(ownCards()) > 0 ? (shownIndex() + delta + count(ownCards())) % count(ownCards()) : 0
+    emit("resetCard")
+}
+
+on interrupt() {
+    if selected.session_id != "" {
+        try {
+            await hub.post(base() + "/interrupt")
+        } catch err {
+            error = str(err)
+        }
+    }
+}
+on openLink(url) {
+    if startsWith(url, "http://") || startsWith(url, "https://") { app.openURL(url) }
+}
+on composerPlus() { app.openWeb("/persona/\(seg(selected.session_id))") }
 
 on fillSavedPrompt(choice) {
     if choice.machine == selected.machine_id && choice.session == selected.session_id {
@@ -322,7 +694,7 @@ exclusive on send() {
         let key = draftKey(selected)
         let submitted = draft
         sending = true
-        let steer = hub.followUpSteer(selected.machine_id, selected.session_id, text, false)
+        let steer = hub.followUpSteer(selected.machine_id, selected.session_id, text, count(ownCards()) > 0)
         let id = hub.clientID()
         let body = steer == nil ? ["text": text, "client_msg_id": id] : ["text": text, "client_msg_id": id, "steer": steer]
         try {
@@ -341,38 +713,56 @@ exclusive on send() {
     }
 }
 
+// One column, as the web's main chat: the conversations are the sidebar's (Persona chats), not a list of this screen's.
 HStack(spacing: 0) {
-    VStack(spacing: 0, alignment: .leading) {
-        HStack {
-            Text(l10n("Nav.Persona")).font(.headline)
-            Spacer()
-            Button(l10n("Action.NewChat")) { app.open("/persona/new") }.id("new-chat")
-        }.padding(h: 12, v: 10)
-        ScrollView {
-            List(spacing: 0) {
-                for c in chats key draftKey(c) {
-                    Row(title: c.title ?? l10n("Persona.Untitled"), subtitle: chatStateLabel(c.state))
-                        .background(c.session_id == selected.session_id ? .accent : .clear, opacity: 0.12)
-                        .onTap { emit("selectChat", c) }.id("chat-\(c.session_id)")
-                }
-            }
-        }.grow().id("chats")
-    }.frame(width: 240).background(.surface)
     VStack(spacing: 0) {
+        HStack(spacing: 8) {
+            Text(selected.title ?? l10n("Persona.Untitled")).font(size: 13.5, weight: .medium).color(cInk()).lineLimit(1).grow()
+            IconButton(symbol: "safari", label: l10n("Action.OpenInBrowser")).onTap { app.openWeb("/persona/\(seg(selected.session_id))") }.id("web")
+        }.padding(h: 16).frame(height: 40).fillWidth().border(cHair(), bottom: 1)
         if error != "" { ErrorBanner(text: l10n("Error.\(error)")).id("error") }
-        ScrollView(anchor: .bottom) {
-            List(spacing: 6) {
-                for it in items key it.id {
-                    HStack {
-                        if mine(it) { Spacer() }
-                        Text(itemText(it)).selectable().color(mine(it) ? .accentText : .text)
-                            .padding(h: 12, v: 8).frame(maxWidth: 560).background(mine(it) ? .accent : .card).cornerRadius(14)
-                        if !mine(it) { Spacer() }
-                    }.padding(h: 16).fillWidth().id("item-\(it.id)")
+        ScrollView {
+            List(spacing: 14) {
+                for r in rows() key r.id {
+                    ChatRow(row: r, open: contains(openWork, r.id), loaded: loaded, now: floor(nowS), seed: newestSecs(items), budget: max(0, (scrollBox.width ?? 0) - 82)).id("row-\(r.id)")
                 }
-            }.padding(v: 10)
-        }.grow().id("feed")
+            }.padding(h: 41, top: 28, bottom: 20)
+        }.geometry($scrollBox).grow().background(cCanvas()).id("feed")
         if count(items) == 0 && error == "" { EmptyState(text: l10n("Persona.Empty")).id("empty") }
+        if count(newestPlan(items)) >= 2 && (selected.state == "working" || planDone(newestPlan(items)) < count(newestPlan(items))) {
+            PlanPill(todos: newestPlan(items), working: selected.state == "working").padding(bottom: 8).background(cCanvas())
+        }
+        if count(ownCards()) > 0 {
+            let c = currentCard()
+            VStack(spacing: 0) {
+                if c.kind == "question" && answersHere(c) {
+                    QuestionCard(card: c, page: qPage, picks: picks, customs: customs, custom: $custom, pager: pagerText(), busy: busy == c.id, cursor: cursor).id("card-\(c.id)")
+                } else if c.kind == "plan" && answersHere(c) {
+                    PlanCard(card: c, choosing: choosing, revising: revising, feedback: $feedback, pager: pagerText(), busy: busy == c.id, details: details).id("card-\(c.id)")
+                } else if c.kind == "permission" && answersHere(c) {
+                    PermissionCard(card: c, quick: quickPermission(c) || (count(c.fields ?? []) > 0 && fieldsFilled(c)), values: [], pager: pagerText(), busy: busy == c.id) {
+                        if count(c.fields ?? []) > 0 { TextField(c.fields[0].label ?? c.fields[0].key, text: $field0).font(size: 13).accessibilityLabel(c.fields[0].label ?? c.fields[0].key).id("field-0") }
+                        if count(c.fields ?? []) > 1 { TextField(c.fields[1].label ?? c.fields[1].key, text: $field1).font(size: 13).accessibilityLabel(c.fields[1].label ?? c.fields[1].key).id("field-1") }
+                        if count(c.fields ?? []) > 2 { TextField(c.fields[2].label ?? c.fields[2].key, text: $field2).font(size: 13).accessibilityLabel(c.fields[2].label ?? c.fields[2].key).id("field-2") }
+                        if count(c.fields ?? []) > 3 { TextField(c.fields[3].label ?? c.fields[3].key, text: $field3).font(size: 13).accessibilityLabel(c.fields[3].label ?? c.fields[3].key).id("field-3") }
+                    }.id("card-\(c.id)")
+                } else {
+                    WebOnlyCard(card: c, pager: pagerText()).id("card-\(c.id)")
+                }
+            }.padding(h: 37, bottom: 8).background(cCanvas())
+        }
+        if trayHere() && tray != "" {
+            TrayPanel(kind: tray, tasks: tray == "needs" ? needsTasks() : progressTasks(), planned: plannedTasks(), finished: finishedTasks(),
+                      todos: todoRows, showPlanned: showPlanned).padding(h: 12, bottom: 8).background(cCanvas()).id("tray-panel")
+        }
+        if trayHere() && (count(trayTasks) > 0 || count(finishedTasks()) > 0) {
+            HStack(spacing: 8) {
+                TrayChip(kind: "needs", title: l10n("State.NeedsYou"), n: count(needsTasks()), open: tray == "needs")
+                TrayChip(kind: "progress", title: l10n("Tray.Progress"), n: 0, open: tray == "progress")
+                TrayChip(kind: "finished", title: l10n("Tray.Finished"), n: count(finishedTasks()), open: tray == "finished")
+                Spacer()
+            }.padding(h: 12).background(cCanvas()).id("tray-chips")
+        }
         PendingTasksStrip(tasks: pendingTasks())
         RolePipelineDock(
             collaborationRoles: collaborationRoles,
@@ -389,10 +779,6 @@ HStack(spacing: 0) {
             capsuleText: pipeCapsuleText()
         )
         SavedPromptStrip(choices: savedPromptChoices, draft: draft)
-        HStack(spacing: 8, alignment: .bottom) {
-            TextField(l10n("Persona.Composer"), text: $draft).onTap { emit("send") }.lineLimit(6)
-                .padding(h: 4).background(.surface).cornerRadius(10).grow().accessibilityLabel(l10n("Persona.Composer")).id("composer")
-            Button(l10n("Action.Send")) { emit("send") }.disabled(trim(draft) == "" || sending || selected.session_id == "").id("send")
-        }.padding(12).background(.card)
-    }.grow().background(.groupedBackground)
+        Composer(placeholder: l10n("Persona.Composer"), draft: $draft, enabled: trim(draft) != "" && !sending && selected.session_id != "", attachLabel: l10n("Composer.AttachOnWeb")).padding(12)
+    }.grow().background(cCanvas())
 }.fillWidth().fillHeight()

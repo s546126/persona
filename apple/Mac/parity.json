@@ -8,7 +8,9 @@
       "screen": "agent-list"
     },
     "agent-new": {
-      "status": "web"
+      "status": "hybrid",
+      "screen": "agent-new",
+      "note": "The Mac draws its own card at /agents/new: first message, computer and folder. The web's staged page of the same path (Labs), pictures, project documents, the model and the advanced options stay on the web."
     },
     "agents": {
       "status": "web",
@@ -82,11 +84,12 @@
     "persona": {
       "status": "hybrid",
       "screen": "persona",
-      "note": "Assistant chats, their transcript (the session's text items) and composer are native; attachments, voice, tool views and the hub feed open on the web."
+      "note": "The open assistant chat (the sidebar lists the chats), its transcript (folded work rows, Markdown answers), the card tray and the main chat's task tray (Needs you, Progress and Finished panels, the stage strip) are native; attachments, voice, tool views, a task's own page and the hub feed open on the web."
     },
     "persona-new": {
-      "status": "web",
-      "note": "New chat starts in the web composer until the native composer can create a conversation."
+      "status": "native",
+      "screen": "persona-new",
+      "note": "The greeting, the composer and the suggestions; the first message starts the chat (POST /api/v1/assistant/conversations) and opens it. Attachments, voice, the model pick and the usage chart open on the web."
     },
     "profile": {
       "status": "web",
@@ -116,7 +119,7 @@
     "session": {
       "status": "hybrid",
       "screen": "session",
-      "note": "Info, items, composer and permission cards are native; tool views and history open on the web."
+      "note": "Info, the transcript (turns folded into a Worked row that opens to its steps, Markdown answers with tables), the composer and the card tray (questions, plans, permissions with fields) are native; password and command-line cards, tool views and history open on the web."
     },
     "settings": {
       "status": "hybrid",
@@ -213,7 +216,13 @@
     },
     "sidebar": {
       "status": "native",
-      "screen": "sidebar"
+      "screen": "sidebar",
+      "note": "The web sidebar's layout: assistant header, Overview / Inbox / To-dos, More (its web-only pages open in the browser), Persona chats with the recent-chat card, Agents grouped by to-do with state filters, History."
+    },
+    "agent-new": {
+      "status": "native",
+      "screen": "agent-new",
+      "note": "The web's New agent dialog, at the Mac's /agents/new: first message, computer and folder, started with POST /api/v1/sessions. Pictures, project documents, the model and the advanced options stay on the web."
     },
     "island": {
       "status": "native",
