@@ -276,5 +276,5 @@ func (h clubAgentHost) Clear(ctx context.Context, id string) error {
 }
 
 func (h clubAgentHost) At(id string) time.Time          { return h.s.nextClubAgentRunAt(id) }
-func (h clubAgentHost) Summary(reply string) string     { return clipRunesTo(oneLine(reply), 300) }
+func (h clubAgentHost) Summary(reply string) string     { return clubagentread.RunSummary(reply) }
 func (h clubAgentHost) Logf(format string, args ...any) { h.s.logf(format, args...) }
