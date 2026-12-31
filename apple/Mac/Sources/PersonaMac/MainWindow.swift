@@ -292,14 +292,16 @@ final class MainWindow: NSObject, NSWindowDelegate {
         current = nil
         promptTarget = nil
         compatibilityGuideView = nil
+        updateChrome(sidebarHidden: false)
         sidebarItem.isCollapsed = false
-        if pane.superview !== detail.view { embed(pane, in: detail.view) }
+        if pane.superview !== detail.view { pageTop.place(pane, in: detail.view) }
         web = pane
         currentRoute = route
         sidebar?.set("current", .string(route.name))
         sidebar?.set("currentChat", .string(""))
         controller.updateConversationSidebar()
         updateSidebarVisibility()
+        updatePanel()
         Self.show(window)
         return true
     }

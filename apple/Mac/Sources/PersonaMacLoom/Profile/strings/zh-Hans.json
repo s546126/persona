@@ -754,7 +754,7 @@
   "Layout.Timeline.Style.compact": "紧凑",
   "Layout.Timeline.Style.card": "卡片",
   "Layout.Timeline.OtherSettings": "其他设置（%@ 项）",
-  "Layout.tooLarge": "本次布局更改超出服务端大小限制，请减少勾选项后重试。"
+  "Layout.tooLarge": "本次布局更改超出服务端大小限制，请减少勾选项后重试。",
   "Common.OK": "好",
   "Web.Back": "后退",
   "Web.Forward": "前进",

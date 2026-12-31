@@ -754,7 +754,7 @@
   "Layout.Timeline.Style.compact": "コンパクト",
   "Layout.Timeline.Style.card": "カード",
   "Layout.Timeline.OtherSettings": "その他の設定（%@ 件）",
-  "Layout.tooLarge": "変更内容がサーバーの上限を超えています。選択を減らしてもう一度お試しください。"
+  "Layout.tooLarge": "変更内容がサーバーの上限を超えています。選択を減らしてもう一度お試しください。",
   "Common.OK": "OK",
   "Web.Back": "戻る",
   "Web.Forward": "進む",
