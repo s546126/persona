@@ -955,8 +955,13 @@ func TestGateCardSaysWhatApprovingDoes(t *testing.T) {
 	if err := json.Unmarshal(mustRead(t, "assistant/gate.json"), &gate); err != nil {
 		t.Fatal(err)
 	}
-	if len(gate.Actions) != 1 || !strings.Contains(gate.Actions[0].What, "无人值守") || !strings.Contains(gate.Actions[0].What, "你的电脑") {
-		t.Errorf("the card's wording: %+v", gate.Actions)
+	if len(gate.Actions) != 2 {
+		t.Fatalf("the cards: %+v", gate.Actions)
+	}
+	for _, card := range gate.Actions {
+		if !strings.Contains(card.What, "无人值守") || !strings.Contains(card.What, "你的电脑") {
+			t.Errorf("the card's wording: %+v", card)
+		}
 	}
 	skill := string(mustRead(t, "skills/ats-todo/SKILL.md"))
 	for _, want := range []string{"确认卡上只有这条命令的原文", "config_error", "接着上一次尝试的提交"} {

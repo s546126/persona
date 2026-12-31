@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "ats",
   "name": "ATS 自动做待办",
-  "version": "0.8.7",
+  "version": "0.9.0",
   "icon": "assets/icon.png",
   "description": "ATS 帮你把待办自动做掉：跟助手说「把这个待办交给 ATS 做」，助手每次都会先问你；你同意后，它在你选好的电脑上把事情做完，再把结果写回待办；交给它时说了怎么检查的，它做完还会自己检查一遍。默认只看不改，而且只会动你允许的文件夹里的项目。",
   "publisher": "nwverse",
@@ -42,7 +42,7 @@
   },
   "permissions": {
     "usage_gateways": true,
-    "hub": ["todos.write", "agents.read", "agents.control", "machines.read", "extensions.call:ats"]
+    "hub": ["todos.read", "todos.write", "leaders.read", "agents.read", "agents.control", "machines.read", "extensions.call:ats"]
   },
   "configuration": {
     "type": "object",
@@ -139,6 +139,38 @@
         "minimum": 5,
         "maximum": 90,
         "default": 30
+      },
+      "boost_line_pct": {
+        "type": "integer",
+        "title": "Boost：长窗口结束时打算用到多少（%）",
+        "description": "这是消耗线。比如填 90：一周过半时，线在 45%。实际用得比线少，Boost 才可能开始。Boost 默认关着，在首页「长期方向」里打开。",
+        "minimum": 30,
+        "maximum": 100,
+        "default": 90
+      },
+      "boost_margin_pct": {
+        "type": "integer",
+        "title": "Boost：至少要剩下多少才动（%）",
+        "description": "就算你把剩下的短窗口全部用满，长窗口到重置时还会剩下这么多，Boost 才开始。调大更保守。",
+        "minimum": 5,
+        "maximum": 50,
+        "default": 10
+      },
+      "boost_window_cost_pct": {
+        "type": "integer",
+        "title": "Boost：一个短窗口用满，占长窗口多少（%）",
+        "description": "填 0 就让 ATS 从平时的用量里自己学，学到之前 Boost 不会开始。你清楚自己套餐的比例时可以直接填。",
+        "minimum": 0,
+        "maximum": 100,
+        "default": 0
+      },
+      "boost_rounds_per_day": {
+        "type": "integer",
+        "title": "Boost：24 小时里最多做几轮",
+        "description": "所有长期方向合在一起算。每个方向自己还有跟进强度的限制。",
+        "minimum": 1,
+        "maximum": 24,
+        "default": 4
       },
       "launcher": {
         "type": "string",

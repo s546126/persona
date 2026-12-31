@@ -7,7 +7,7 @@ description: 查待办背后 ATS 任务的进度、卡点和验收证据，或�
 
 ATS 在所选电脑的独立 git 工作目录运行 Agent 并验收，结论写回待办。
 
-直接用裸命令 `ats METHOD PATH [JSON | @文件]` 或已加载的 gate 工具 `ats_api`。别用 `work_tools_search("ats")` 判断可用性。GET 直读，每条 `POST /tasks` 由 gate 发一张确认卡。
+直接用裸命令 `ats METHOD PATH [JSON | @文件]` 或已加载的 gate 工具 `ats_api`。别用 `work_tools_search("ats")` 判断可用性。GET 直读，每条 `POST` 由 gate 发一张确认卡。
 
 - `ats GET '/tasks?todo_id=<待办 id>'`：列任务，可加 `state=`（逗号分隔，取值见第 1 条）、`priority=p0..p3`、`limit=`（默认 20）；有 `next` 就加 `after=<next>` 翻页。列表省略默认值（p2、只读、`claude`、首次尝试），仓库、验收命令见单个任务
 - `ats GET /tasks/<id>`：单个任务（长 `prompt` 只给开头，全文加 `?view=full`）；`ats GET /tasks/<id>/evidence`：证据
@@ -23,3 +23,6 @@ ATS 在所选电脑的独立 git 工作目录运行 Agent 并验收，结论写�
    - `permission_profile` 默认 `readonly`（只读）。可写或破坏性任务须用户明确要求，改代码才传 `default` 并说明可写。改动提交到 `ats/<任务>-<次数>` 分支，未提交的由 ATS 提交，不 push
    - 只读会话使用 `plan`，不传验收命令。不得为运行验收自行改成可写
    - 可选 `ref`（默认 `HEAD`，分支/标签/提交）、`agent_type`（默认 `claude`，用户指定才传，如 `codex` 或 `agy`）、`model`（覆盖模型）、`launcher`（覆盖设置才传，如 `default,m4=local`，留空继承全局、`agy`/`codex` 用原生入口时省略）、`priority`（`p0` 紧急、`p1` 高、`p2` 默认、`p3` 后台）、`difficulty`（`easy`/`medium` 默认/`hard`/`extreme`，影响调度和 Claude 模型档）、`machine`（硬锁单机不溢出，用户未指定务必省略）、`title`（页上标题）、`idempotency_key`（同 key 只建一个任务）
+   - `follow_up`（跟进强度）：`light` 不自动重试、`standard` 默认、`close` 没做完或没过验收时先让原会话接着改（最多 2 次），再多重试 1 次
+   - `mode` 只给 `p0`/`p1` 且用户说急时用，额度按 Agent 数翻倍，先说清楚：`race` 让 `racers`（2 到 4，默认 3）个 Agent 各做一份，先过验收的算数，须可写且有 `acceptance`；`workflow` 由 Claude Code 自己分工。能拆成互不相干几块的用 `workflow`，方向没把握、但对错能用命令查的用 `race`，其余不传
+6. 长期跟进：用户说让 ATS 长期跟进他在 Persona 里的某个方向时才 `ats POST /directions '<JSON>'`。必填 `repo` 和 `follow`：`{"node":"<ats GET /sources 里的 id>","step":"item"}`，`step` 是每轮推进的粒度（`direction`/`stage`/`item`，留空是整个方向），可加 `statuses`（默认 `ready`、`active`，先放着的是 `backlog`）；可写必须有 `acceptance`。没有这个方向就先建，ATS 不另存。可选 `goal`、`todo_id`（整个方向时结果写到哪）、`title`、`ref`、`permission_profile`、`agent_type`、`model`、`difficulty`、`machine`、`follow_up`、`max_rounds`（默认 10）。先说清：确认一次后每轮不再问，只在 Boost 打开且额度注定用不完时推进。`ats GET /directions` 看进度，`boost.why` 是现在不推进的原因。开关 Boost、停下、继续、删除都由用户在「ATS 自动做待办」页的「长期方向」里点

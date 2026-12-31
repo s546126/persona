@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -43,6 +44,11 @@ type ExtConfig struct {
 	ModelFast              string   `json:"model_fast"`
 	ModelStandard          string   `json:"model_standard"`
 	ModelStrong            string   `json:"model_strong"`
+
+	BoostLinePct       int `json:"boost_line_pct"`
+	BoostMarginPct     int `json:"boost_margin_pct"`
+	BoostWindowCostPct int `json:"boost_window_cost_pct"`
+	BoostRoundsPerDay  int `json:"boost_rounds_per_day"`
 }
 
 func defaultExtConfig() ExtConfig {
@@ -50,6 +56,7 @@ func defaultExtConfig() ExtConfig {
 		ParallelPerMachine: 1, ReadonlyPermissionMode: "plan", WritePermissionMode: "acceptEdits",
 		TaskTimeoutMinutes: 120, OfflineFailoverMinutes: 5, AcceptTimeoutMinutes: 10,
 		MaxQueued: 100, MaxRetries: 2, ReserveHeadroomPct: 30,
+		BoostLinePct: 90, BoostMarginPct: 10, BoostRoundsPerDay: 4,
 	}
 }
 
@@ -178,6 +185,8 @@ type atsApp struct {
 	id      string
 	cfg     ExtConfig
 	queue   *Queue
+	book    *BoostBook
+	sources []WorkSource
 	writer  *DecisionWriter
 	disp    *dispatcher
 	hub     *ext.Hub
@@ -300,6 +309,18 @@ func (a *atsApp) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[stri
 	} else {
 		a.queue.UpdateConfig(c.queueConfig())
 	}
+	if a.book == nil {
+		book, err := NewBoostBook(dataDir)
+		if err != nil {
+			return nil, err
+		}
+		a.book = book
+	}
+	if a.sources == nil {
+		if work, err := in.HubHTTPClient(); err == nil {
+			a.sources = []WorkSource{personaSource{hub: work}}
+		}
+	}
 	if a.writer == nil {
 		a.writer = NewDecisionWriter(in.Hub.URL, in.Hub.Token, in.Hub.Scopes, newHubHTTPClient(10*time.Second))
 	} else {
@@ -330,6 +351,7 @@ func (a *atsApp) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[stri
 
 func (a *atsApp) newDispatcher() *dispatcher {
 	d := newDispatcher(a.queue, a.api, a.nodes, a.writer, a.config, a.now)
+	d.book, d.sources = a.book, a.sources
 	d.refresh = a.refreshQuota
 	d.changed = a.syncUI
 	return d
@@ -338,7 +360,7 @@ func (a *atsApp) newDispatcher() *dispatcher {
 // refreshQuota reads the usage windows of the hub's gateway accounts, which decide what the scheduler admits.
 func (a *atsApp) refreshQuota(ctx context.Context) {
 	a.mu.Lock()
-	hub, q := a.hub, a.queue
+	hub, q, book := a.hub, a.queue, a.book
 	a.mu.Unlock()
 	if hub == nil || q == nil {
 		return
@@ -346,8 +368,17 @@ func (a *atsApp) refreshQuota(ctx context.Context) {
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var ga GenericGatewayAccounts
-	if err := hub.Call(cctx, "usage.gateway_accounts", map[string]any{}, &ga); err == nil && (len(ga.Accounts) > 0 || len(ga.Sources) > 0) {
+	if err := hub.Call(cctx, "usage.gateway_accounts", map[string]any{}, &ga); err != nil {
+		return // Boost goes by the age of its readings, so an answer that did not come needs no mark
+	}
+	if len(ga.Accounts) > 0 || len(ga.Sources) > 0 {
 		_ = q.SetQuotaStatus(ParseGatewayAccounts(ga, a.now()))
+	}
+	if book != nil {
+		// Also when nothing is listed: Boost must know that there is no quota to go by.
+		if err := book.Observe(ReadQuota(ga, a.now())); err != nil {
+			slog.Warn("ATS could not save the quota readings", "error", err)
+		}
 	}
 }
 
@@ -410,13 +441,42 @@ func (a *atsApp) render(ctx context.Context, r *ext.UIRequest) (*wire.View, erro
 		return nil, errors.New(notReadyWords)
 	}
 	if r.Contribution == cardUI {
-		return buildCardView(q, a.config(), a.now(), r.TZ), nil
+		view := buildCardView(q, a.config(), a.now(), r.TZ)
+		if row, ok := boostCardRow(a.boostBook(), a.config(), a.now()); ok {
+			view.Sections[0].Items = append(view.Sections[0].Items, row)
+		}
+		return view, nil
 	}
 	if id := pageTask(r); id != "" {
 		return buildTaskView(q, id, a.now(), r.TZ), nil
 	}
+	if view := a.boostView(ctx, q, r, a.now()); view != nil {
+		return view, nil
+	}
 	filter, query := pageQueueFilter(r)
 	return a.homeViewFiltered(ctx, q, filter, query, a.now(), r.TZ), nil
+}
+
+// boostView is the page of a direction or one of the home page's other two tabs; nil on every other page. Before setup
+// there are no tabs: nothing could run.
+func (a *atsApp) boostView(ctx context.Context, q *Queue, r *ext.UIRequest, now time.Time) *wire.View {
+	book, cfg := a.boostBook(), a.config()
+	direction, tab := pageBoost(r)
+	if book != nil && setUp(cfg) && tab == tabDirections {
+		a.readSources(ctx, book, now)
+	}
+	switch {
+	case book == nil || !setUp(cfg):
+	case tab == tabDirections && pageFollow(r) != "":
+		return buildFollowView(book, cfg, pageFollow(r), nil, "")
+	case direction != "":
+		return buildDirectionView(book, direction, now, r.TZ)
+	case tab == tabDirections:
+		return buildDirectionsView(book, cfg, now, r.TZ)
+	case tab == tabPace:
+		return buildPaceView(q, book, cfg, now, r.TZ)
+	}
+	return nil
 }
 
 // homeView is the home page; before setup it reads the computers the setup steps offer.
@@ -459,9 +519,41 @@ func (a *atsApp) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResu
 		return res, nil
 	}
 
+	if book := a.boostBook(); book != nil {
+		if kind == "follow" {
+			return a.follow(ctx, q, book, target, r, now), nil
+		}
+		if toast, ok := a.boostAction(book, kind, target, r.Values); ok {
+			if d != nil {
+				d.poke()
+			}
+			a.syncUI()
+			if kind == "direction-remove" {
+				r.State = ext.EncodeState(taskPage{Tab: tabDirections})
+			}
+			return &wire.ActionResult{View: a.boostView(ctx, q, r, now), Toast: toast}, nil
+		}
+	}
+
 	filter, query := pageQueueFilter(r)
 	var toast string
 	switch kind {
+	case "tab":
+		r.State = ext.EncodeState(taskPage{Tab: cleanTab(r.Values["tab"])})
+		if view := a.boostView(ctx, q, r, now); view != nil {
+			return &wire.ActionResult{View: view}, nil
+		}
+		return &wire.ActionResult{View: a.homeViewFiltered(ctx, q, "", "", now, r.TZ)}, nil
+	case "open-follow":
+		return &wire.ActionResult{Push: followPush(target, "跟进它")}, nil
+	case "open-direction":
+		title := "长期方向"
+		if book := a.boostBook(); book != nil {
+			if dir, err := book.Direction(target); err == nil {
+				title = dir.Title
+			}
+		}
+		return &wire.ActionResult{Push: &wire.Push{State: ext.EncodeState(taskPage{Direction: target}), Title: firstLinePreview(title, 40)}}, nil
 	case "search":
 		query = cleanQueueQuery(r.Values["q"])
 		return &wire.ActionResult{View: a.homeViewFiltered(ctx, q, filter, query, now, r.TZ)}, nil
@@ -585,6 +677,8 @@ func buildHomeViewFiltered(q *Queue, cfg ExtConfig, info setupInfo, filter, quer
 		}
 	}
 	allTasks, _ := q.ListTasks(TaskFilter{Limit: 60})
+	// The agents that lost a race are on the winner's page, and the rounds that gave way on their direction's.
+	allTasks = slices.DeleteFunc(allTasks, (*Task).silentOutcome)
 	tasks := allTasks
 	if setUp(cfg) && (filter != "" || query != "") {
 		tasks = filterQueueTasks(allTasks, filter, query)
@@ -627,6 +721,7 @@ func buildHomeViewFiltered(q *Queue, cfg ExtConfig, info setupInfo, filter, quer
 		return view
 	}
 
+	view.Tabs = homeTabs(tabQueue)
 	if len(allTasks) >= 4 || filter != "" || query != "" {
 		view.Search = &wire.Search{Placeholder: "搜任务名称或项目文件夹", Value: query, Action: wire.Action{ID: "search"}}
 		filterVal := filter
@@ -1004,6 +1099,14 @@ func taskMeta(t *Task) []string {
 	meta := []string{priorityWords(t.Priority), permissionWords(t.PermissionProfile)}
 	if name := repoName(t.Workspace.Repo); name != "" {
 		meta = append(meta, "项目 "+name)
+	}
+	switch {
+	case t.DirectionID != "":
+		meta = append(meta, "长期方向")
+	case t.Mode == ModeRace:
+		meta = append(meta, fmt.Sprintf("第 %d 个 Agent，共 %d 个", t.RaceNo, t.RaceSize))
+	case t.Mode == ModeWorkflow:
+		meta = append(meta, "多个 Agent 分工")
 	}
 	return meta
 }

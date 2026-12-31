@@ -258,7 +258,7 @@ func (q *Queue) planSchedule(now time.Time, launcherReady func(*Task, MachineSlo
 				simLastDispatched[att.Machine] = dispatchedAt
 			}
 		}
-		if t.SupersededBy != "" {
+		if t.silentOutcome() {
 			continue
 		}
 		switch t.State {
@@ -418,6 +418,9 @@ func evaluateTierAdmission(t *Task, waitMinutes float64, mode string, quota Quot
 		reqTier = TierStandard
 	}
 	reqRem := tierRemaining(quota, reqTier)
+	if t.needsHeadroom() && (mode != AdmissionFull || reqRem < reservePct) {
+		return reqTier, false, "held_multi_agent_headroom"
+	}
 
 	// Aging promotion: a P2 task waiting >= 120 minutes is treated as P1 for quota admission.
 	effPriority := t.Priority

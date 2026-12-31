@@ -24,9 +24,9 @@ import (
 var tokenBudgets = map[string]struct{ Bytes, Tokens int }{
 	// Always in the assistant's context.
 	"skill.desc": {205, 100},
-	"gate.desc":  {125, 52},
+	"gate.desc":  {150, 62},
 	// Read once per skill load: SKILL.md without its frontmatter (the description is counted in skill.desc).
-	"skill.body": {4375, 1811},
+	"skill.body": {5930, 2465},
 
 	// HTTP API answers.
 	"list.todo":        {982, 269},
@@ -43,8 +43,8 @@ var tokenBudgets = map[string]struct{ Bytes, Tokens int }{
 
 	// Flows. composite: skill body + list + get + evidence (4 calls). flow.list_evidence: skill body + list +
 	// evidence, the common "is it done" path of the skill's rule 2 (3 calls).
-	"composite":          {8677, 3050},
-	"flow.list_evidence": {7060, 2552},
+	"composite":          {10230, 3705},
+	"flow.list_evidence": {8615, 3207},
 
 	// Written back to the to-do: question, choice and reason, as its reader sees them.
 	"wb.pass":       {630, 253},

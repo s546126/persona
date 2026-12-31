@@ -75,7 +75,7 @@ const decisionReasonMost = 1000
 // words, and the reason carries what the agent said it did, what the acceptance command answered (only when it
 // ran), what was left behind and the task's id.
 func BuildOutcomeDecision(t *Task) (OutcomeDecisionPayload, bool) {
-	if t == nil || !t.IsTerminal() || t.SupersededBy != "" {
+	if t == nil || !t.IsTerminal() || t.silentOutcome() {
 		return OutcomeDecisionPayload{}, false
 	}
 	todoID := strings.TrimSpace(t.TodoID())
@@ -232,7 +232,7 @@ func (w *DecisionWriter) SyncQueueOutcomes(ctx context.Context, q *Queue) ([]Dec
 	var results []DecisionWriteResult
 	var firstErr error
 	for _, t := range tasks {
-		if !t.IsTerminal() || t.SupersededBy != "" || t.TodoID() == "" {
+		if !t.IsTerminal() || t.SupersededBy != "" || t.TodoID() == "" || q.outcomeHeld(t) {
 			continue
 		}
 		payload, ok := BuildOutcomeDecision(t)
@@ -263,7 +263,7 @@ func (w *DecisionWriter) WriteTaskOutcome(ctx context.Context, q *Queue, taskID 
 	}
 	todoID := t.TodoID()
 	payload, ok := BuildOutcomeDecision(t)
-	if !ok {
+	if !ok || q.outcomeHeld(t) {
 		return DecisionWriteResult{
 			TaskID:  t.ID,
 			TodoID:  todoID,
