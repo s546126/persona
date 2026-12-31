@@ -10,7 +10,8 @@ import PersonaExtensionWire
 // | ---------------- | --------------------------------------------------------- | ------------------------------------- |
 // | nav_page         | the sidebar / the shell's drawer after the places to go, and | the sidebar, before Settings          |
 // |                  | Settings home's Extensions section at the top             |                                       |
-// | overview_card    | Settings home, above those entries                        | Settings › Extensions, above the list |
+// | overview_card    | Settings home, above those entries; Overview, once phones | Settings › Extensions, above the list |
+// |                  | follow the arrangement made on the web (`OverviewCards`)  |                                       |
 // | machine_section  | a machine's page, after its own sections                  | the same page                         |
 //
 // Only with a hub that says `plugin_ui_slots`; an older hub is never asked about them.
@@ -95,7 +96,7 @@ import PersonaExtensionWire
         if webPages != routes { webPages = routes }
         let pages = all.filter { $0.placement == "nav_page" }
         if pages != listedPages { listedPages = pages }
-        // Reserved manager cards are only drawn on the web Overview.
+        // Reserved manager cards are only drawn on Overview (`OverviewCards`).
         let cards = all.filter { $0.placement == "overview_card" && !ReservedExtensionUI.reserved($0.owner) }
         if cards != listedCards { listedCards = cards }
         var models: [String: ExtensionViewModel] = [:]
@@ -407,13 +408,9 @@ struct ExtensionCard: View {
                     ExtensionViewStack(view: v, model: model, cards: false, link: $link)
                         .environment(\.pluginUICompact, true)
                         .buttonStyle(.borderless)
-                } else if let e = model.error {
-                    HStack(spacing: Theme.Space.s) {
-                        Label(e, systemImage: Theme.Icon.error).font(Theme.Font.label).foregroundStyle(Theme.danger).lineLimit(2)
-                        Spacer(minLength: Theme.Space.s)
-                        Button { Task { await model.load() } } label: { Text("Retry [Components b8784c]").lineLimit(1) }
-                            .buttonStyle(.borderless)
-                    }
+                    if model.updateFailed { failure }
+                } else if model.error != nil {
+                    failure
                 } else {
                     HStack(spacing: Theme.Space.s) {
                         ProgressView().controlSize(.small)
@@ -428,6 +425,26 @@ struct ExtensionCard: View {
             .accessibilityAddTraits(opens && !hasInteractiveItems ? .isButton : [])
             .task { if model.view == nil { await model.load() } }
             .pluginRefresh(model)
+    }
+
+    /// Why there is no view, or, with the last one still on screen, that it could not be drawn again and how old it is.
+    private var failure: some View {
+        HStack(spacing: Theme.Space.s) {
+            TimelineView(.everyMinute) { _ in
+                Label(model.updateFailed ? updateFailure : model.error ?? "", systemImage: Theme.Icon.error)
+                    .font(Theme.Font.label).foregroundStyle(Theme.danger).lineLimit(2)
+            }
+            Spacer(minLength: Theme.Space.s)
+            Button { Task { await model.load() } } label: { Text("Retry [Components b8784c]").lineLimit(1) }
+                .buttonStyle(.borderless)
+        }
+    }
+
+    private var updateFailure: String {
+        guard let at = model.updatedAt, Date.now.timeIntervalSince(at) >= 60 else {
+            return String(localized: "Couldn't update [Extension Card]")
+        }
+        return String(localized: "Couldn't update. This is from \(at.formatted(.relative(presentation: .named))). [Extension Card]")
     }
 
     private var title: some View {

@@ -500,6 +500,11 @@ extension APIClient {
 
     /// When the view on screen was last drawn (its `refresh_after` counts from here).
     private(set) var drawnAt: Date?
+    /// When the extension sent the view on screen. Unlike `drawnAt`, a failed refresh does not move it.
+    private(set) var updatedAt: Date?
+    private var refreshFailed = false
+    /// The view on screen is an old one: the last try to draw it again failed.
+    var updateFailed: Bool { view != nil && (refreshFailed || error != nil) }
 
     static let maxDepth = 8
 
@@ -1049,6 +1054,7 @@ extension APIClient {
         if version == invalidationVersion { stale = false }
         guard let v = result?.view else {
             drawnAt = .now
+            refreshFailed = true
             return
         }
         show(v, keeping: values)
@@ -1089,6 +1095,8 @@ extension APIClient {
             switch item { case .code(let code): return code.path == lines.path; case .diff(let diff): return diff.path == lines.path; default: return false }
         } }
         drawnAt = .now
+        updatedAt = .now
+        refreshFailed = false
         error = nil
         unsupported = false
         var next: [String: String] = [:]
