@@ -41,6 +41,8 @@ enum OverviewNavigation {
             #else
             path.wrappedValue.append(ShellRoute.routines)
             #endif
+        case .extensionPage(let route):
+            path.wrappedValue.append(ShellRoute.extensionPage(route))
         case .assistantChat(let key):
             model.openAssistantConversation(model.inHub(key))
         case .agent(let key):
@@ -50,13 +52,17 @@ enum OverviewNavigation {
 }
 
 /// iPhone and iPad Morning Overview page (#23301):
-/// 2x2 tiles (Computers, Tokens, Knowledge base, Calendar), followed by Needs You and the Today timeline.
+/// 2x2 tiles (Computers, Tokens, Knowledge base, Calendar), followed by Needs You, the extensions' cards once phones follow
+/// the arrangement made on the web (`OverviewCards`), and the Today timeline.
 struct OverviewView: View {
     var onNavigate: @MainActor (OverviewDestination) -> Void
 
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
     @State private var overview = OverviewModel()
+    /// Where the cards' links open.
+    @State private var cardLink: LinkTarget?
+    private let cards = OverviewCards.shared
 
     private var activeTaskID: String {
         let group = model.hub?.group ?? ""
@@ -90,38 +96,14 @@ struct OverviewView: View {
                     .accessibilityIdentifier("overview.header")
                 }
 
-                // Two tiles a row, each row as tall as its taller tile's content (no fixed minimum, so a short tile never
-                // leaves the row blank below both).
-                VStack(spacing: Theme.Space.m) {
-                    EqualColumns(spacing: Theme.Space.m) {
-                        OverviewComputersTile(
-                            snapshot: overview.computers,
-                            onOpenComputers: { overview.open(.computers) },
-                            onOpenMachine: { overview.open(.machine($0)) }
-                        )
-                        OverviewTokensTile(
-                            snapshot: overview.tokens,
-                            onOpenTokens: { overview.open(.tokens) }
-                        )
-                    }
-                    EqualColumns(spacing: Theme.Space.m) {
-                        OverviewKnowledgeTile(
-                            snapshot: overview.knowledge,
-                            onOpenKnowledge: { overview.open(.knowledge) }
-                        )
-                        OverviewCalendarTile(
-                            snapshot: overview.calendarTile,
-                            onOpenCalendar: { overview.open(.calendar) }
-                        )
-                    }
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("overview.tiles")
+                OverviewTilesGrid(overview: overview, cards: cards)
 
                 OverviewNeedsYouSection(
                     items: overview.needsYou,
                     onOpen: { overview.open($0) }
                 )
+
+                OverviewCardsSection(cards: cards, link: $cardLink, onOpen: { overview.open($0) })
 
                 OverviewTodaySection(
                     snapshot: overview.today,
@@ -131,6 +113,8 @@ struct OverviewView: View {
             .padding(Theme.Space.page)
         }
         .themedGroupedPage()
+        .pluginLinks($cardLink)
+        .extensionPushes(cards.cardPages)
         .devScreen("overview")
         .navigationTitle(String(localized: "Overview [Sidebar]", defaultValue: "Overview", comment: "Navigation title for the morning overview page"))
         .navigationBarTitleDisplayMode(.large)
@@ -139,6 +123,7 @@ struct OverviewView: View {
         }
         .refreshable {
             await overview.refresh(force: true)
+            await cards.refresh()
         }
         .onAppear {
             overview.setNavigator(onNavigate)
@@ -158,6 +143,7 @@ struct OverviewView: View {
         }
         .background {
             OverviewLiveWatcher(overview: overview)
+            OverviewCardsDriver(cards: cards)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("overview.page")
