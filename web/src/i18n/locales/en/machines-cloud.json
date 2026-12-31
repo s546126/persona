@@ -18,9 +18,6 @@
   "address": "Address",
   "problem_line": "{provider}: {error}",
   "partial": "Some accounts couldn't be read, so this list may be incomplete.",
-  "unbound_open": "Link a cloud server to a computer…",
-  "unbound_title": "Cloud servers not linked to a computer",
-  "unbound_body": "Link each one to the computer that runs on it, so its page can show the server and start it when it's off.",
   "state_running": "Running",
   "state_stopped": "Stopped",
   "state_starting": "Starting",
@@ -122,5 +119,9 @@
   "next_overdue": "This takes much longer than usual. Check again, or look in the provider's console.",
   "start_fell": "The provider took the request, but the server didn't start. Look for a reason in the provider's notes above.",
   "reassign_gone": "Work on {machine} can't be reassigned: that needs it to reconnect. Create a new Agent on a computer above and give it the work again.",
-  "next_missing": "The provider can't find this server: it was probably deleted, or the account changed. Start a new Agent on a computer that is available, or check again."
+  "next_missing": "The provider can't find this server: it was probably deleted, or the account changed. Start a new Agent on a computer that is available, or check again.",
+  "open_panel": "Cloud servers…",
+  "confirm_server": "{action}: {instance}. No computer is linked to this server.",
+  "err_not_installed": "The extension for this cloud server is no longer installed.",
+  "next_uninstalled": "The provider's extension is no longer installed, so Persona does nothing to the server. Connect the provider again."
 }

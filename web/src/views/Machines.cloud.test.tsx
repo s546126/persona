@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 // The computers' list with cloud hosts (docs/design/machine-cloud-ops.md "The web"): a bound computer's card shows a
-// small vendor badge with the last state, read from the bindings (no program asked); with a provider enabled, a quiet
-// line under the list reads the instances only when opened and shows the unbound ones, each with "Link…" choosing the
-// computer. Loading the list never asks for the instances.
+// small vendor badge with the last state, read from the bindings (no program asked), and a quiet link under the list
+// leads to the cloud panel (pages/cloud-servers) once there is a provider or a link to one. The list never asks for the
+// instances.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n";
 import { resetCloudStore } from "../lib/cloud-hosts";
-import type { CloudBinding, CloudHost } from "../lib/extension-wire";
+import type { CloudBinding } from "../lib/extension-wire";
 import { cloudAccountID, cloudInstanceID, cloudMachineID, cloudProviderID } from "../lib/extension-wire";
 import type { Machine } from "../lib/types";
 
@@ -49,27 +49,13 @@ function hub(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
 
 const PROVIDER = { extension: "example-cloud", id: "main", name: "Example Cloud", vendor: "examplecloud" };
 const binding: CloudBinding = { machine_id: cloudMachineID("build"), extension: "example-cloud", provider: cloudProviderID("main"), account: cloudAccountID("team"), instance: cloudInstanceID("i-0abc"), bound_at: "2026-11-01T00:00:00Z", provider_name: "Example Cloud", vendor: "examplecloud", state: "preempted" };
-const free = (id: string): CloudHost => ({
-  extension: "example-cloud", provider: cloudProviderID("main"), provider_name: "Example Cloud", vendor: "examplecloud",
-  instance: { account: cloudAccountID("team"), id: cloudInstanceID(id), display_name: `box ${id}`, state: "stopped" }, actions: [{ action: "start", safety: "confirm" }],
-});
 
 let host: HTMLDivElement;
 let root: Root;
 const flush = async () => {
   for (let i = 0; i < 10; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 };
-// the line's chunk loads on its own: wait for it (bounded) rather than a fixed number of ticks
-const until = async (ok: () => boolean) => {
-  for (let i = 0; i < 200 && !ok(); i++) await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
-  expect(ok()).toBe(true);
-};
 const $ = (sel: string) => document.body.querySelector<HTMLElement>(sel);
-const click = async (el: Element | null | undefined) => {
-  expect(el).toBeTruthy();
-  await act(async () => { (el as HTMLElement).click(); });
-  await flush();
-};
 
 beforeEach(() => {
   calls = [];
@@ -98,7 +84,7 @@ describe("Machines with cloud hosts", () => {
     act(() => root.render(<Machines onToggleSidebar={() => {}} />));
     await flush();
     expect($("[data-testid=cloud-badge]")).toBeNull();
-    expect($("[data-testid=cloud-unbound-line]")).toBeNull();
+    expect($("[data-testid=cloud-panel-link]")).toBeNull();
     expect(calls.some((c) => c.path.endsWith("/cloud/instances"))).toBe(false);
     expect(calls.some((c) => c.path.startsWith("/api/v1/machines/"))).toBe(false);
   });
@@ -115,40 +101,22 @@ describe("Machines with cloud hosts", () => {
     expect(calls.some((c) => c.path.endsWith("/cloud/instances")), "no provider: no instances").toBe(false);
   });
 
-  it("asks for the instances only when the line is opened, and links one to the computer chosen", async () => {
+  it("leads to the cloud panel once a provider is there, and asks no program for it", async () => {
     routes["GET /api/v1/extensions/-/cloud"] = () => json({ providers: [PROVIDER] });
-    routes["GET /api/v1/extensions/-/cloud/bindings"] = () => json({ bindings: [binding] });
-    routes["GET /api/v1/extensions/-/cloud/instances"] = () => json({ hosts: [{ ...free("i-0abc"), machine_id: "build" }, free("vm-2"), free("vm-3")], problems: [] });
+    routes["GET /api/v1/extensions/-/cloud/bindings"] = () => json({ bindings: [] });
     act(() => root.render(<Machines onToggleSidebar={() => {}} />));
-    await until(() => !!$("[data-testid=cloud-unbound-line]"));
     await flush();
-    const instanceReads = () => calls.filter((c) => c.path.endsWith("/cloud/instances")).length;
-    expect(instanceReads(), "loading the list asks no program").toBe(0);
-    expect($("[data-testid=cloud-unbound-line]")?.textContent).toBe(t("machines-cloud.unbound_open"));
-    await click($("[data-testid=cloud-unbound-line]"));
-    expect(instanceReads(), "opening the line reads the instances once").toBe(1);
-    expect([...document.querySelectorAll<HTMLElement>("[data-cloud-host]")].map((r) => r.dataset.cloudHost)).toEqual(["example-cloud/main/team/vm-2", "example-cloud/main/team/vm-3"]);
-    const link = document.querySelector<HTMLElement>("[data-cloud-host='example-cloud/main/team/vm-2'] [data-testid=cloud-unbound-link]");
-    expect(link?.getAttribute("aria-label")).toBe(t("machines-cloud.link_to_label", { instance: "box vm-2" }));
-    await click(link);
-    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    expect(items.map((i) => i.textContent?.trim()), "only computers not linked yet").toEqual(["NAS"]);
-    routes["PUT /api/v1/machines/nas/cloud"] = () => json({ bound: true, binding: { ...binding, machine_id: "nas", instance: "vm-2" } });
-    routes["GET /api/v1/extensions/-/cloud/instances"] = () => json({ hosts: [{ ...free("i-0abc"), machine_id: "build" }, { ...free("vm-2"), machine_id: "nas" }, free("vm-3")], problems: [] });
-    await click(items[0]);
-    expect(calls.find((c) => c.method === "PUT")).toEqual({ method: "PUT", path: "/api/v1/machines/nas/cloud", body: { extension: "example-cloud", provider: "main", account: "team", instance: "vm-2" } });
-    expect([...document.querySelectorAll<HTMLElement>("[data-cloud-host]")].map((r) => r.dataset.cloudHost)).toEqual(["example-cloud/main/team/vm-3"]);
+    const link = $("[data-testid=cloud-panel-link]");
+    expect(link?.textContent).toBe(t("machines-cloud.open_panel"));
+    expect(link?.getAttribute("href")).toMatch(/\/cloud$/);
+    expect(calls.some((c) => c.path.endsWith("/cloud/instances"))).toBe(false);
   });
 
-  it("says nothing is waiting when every instance is linked", async () => {
-    routes["GET /api/v1/extensions/-/cloud"] = () => json({ providers: [PROVIDER] });
+  it("still leads there while a computer is linked to a provider whose extension is gone", async () => {
+    routes["GET /api/v1/extensions/-/cloud"] = () => json({ providers: [] });
     routes["GET /api/v1/extensions/-/cloud/bindings"] = () => json({ bindings: [binding] });
-    routes["GET /api/v1/extensions/-/cloud/instances"] = () => json({ hosts: [{ ...free("i-0abc"), machine_id: "build" }], problems: [] });
     act(() => root.render(<Machines onToggleSidebar={() => {}} />));
-    await until(() => !!$("[data-testid=cloud-unbound-line]"));
-    expect(calls.some((c) => c.path.endsWith("/cloud/instances"))).toBe(false);
-    await click($("[data-testid=cloud-unbound-line]"));
-    expect($("[data-testid=cloud-host-list-empty]")?.textContent).toBe(t("machines-cloud.link_empty"));
-    expect(document.querySelector("[data-cloud-host]")).toBeNull();
+    await flush();
+    expect($("[data-testid=cloud-panel-link]")).toBeTruthy();
   });
 });

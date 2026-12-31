@@ -78,10 +78,6 @@ function showSection(s: ResourcesSection) {
   document.getElementById(`resources-${s}`)?.scrollIntoView?.({ block: "start", behavior: scrollBehavior() });
 }
 
-// The cloud servers no computer is linked to (docs/design/machine-cloud-ops.md "The web"): its own chunk, loaded only
-// once the providers list says a provider is enabled.
-const CloudUnbound = lazy(() => import("./machines/CloudUnbound").then((m) => ({ default: m.CloudUnbound })));
-
 const NOOP = () => {};
 type MachineDeployProps = ComponentProps<typeof import("./machines/MachineDeploy").MachineDeploy>;
 
@@ -418,8 +414,13 @@ export function Machines({ onToggleSidebar }: { onToggleSidebar: () => void }) {
               )}
             </div>
           )}
-          {view === "cards" && machines.length > 0 && !!cloud.providers?.length && (
-            <Suspense fallback={null}><CloudUnbound machines={machines} /></Suspense>
+          {/* the way to the cloud panel: only for someone with a provider, or with a computer still linked to one */}
+          {view === "cards" && (!!cloud.providers?.length || !!cloud.bindings?.length) && (
+            <a href={href({ name: "cloud" })} onClick={(e) => onLinkClick(e, { name: "cloud" })} data-testid="cloud-panel-link"
+              className="col-span-full inline-flex min-h-11 w-fit items-center gap-1.5 rounded-control px-1 text-submeta text-ink-3 hover:text-ink">
+              <Icon name="cloud" size={12} className="shrink-0" />
+              {t("machines-cloud.open_panel")}
+            </a>
           )}
         </div>
         <div className="rs-section" id="resources-quotas">

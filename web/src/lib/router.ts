@@ -82,6 +82,8 @@ export type Route =
   | { name: "agent-list" }
   // standalone Persona Annual Review editorial spread (/annual-review?year=YYYY)
   | { name: "annual-review"; year?: number }
+  // every connected cloud provider and its servers (/cloud, docs/design/machine-cloud-ops.md "The panel")
+  | { name: "cloud" }
   // the staged new-agent conversation page (/agents/new)
   | { name: "agent-new" }
   // the agents archived from the Agents list (lib/agent-archives.ts), to find and restore
@@ -196,6 +198,7 @@ export function parse(path: string, search = "", hash = ""): Route {
     const y = Number(new URLSearchParams(search).get("year"));
     return Number.isInteger(y) && y >= 2000 && y <= 2100 ? { name: "annual-review", year: y } : { name: "annual-review" };
   }
+  if (p[0] === "cloud" && !p[1]) return { name: "cloud" };
   if (p[0] === "overview") return { name: "home" };
   if (p[0] === "lark-oauth" && !p[1]) return { name: "lark-oauth" };
   if (p[0] === "authorize-browser" && !p[1]) return authorizeBrowserRoute(search);
@@ -439,6 +442,8 @@ export function routePath(r: Route): string {
       return r.id ? `/a/${encodeURIComponent(r.id)}` : "/a";
     case "agent-list":
       return "/agents";
+    case "cloud":
+      return "/cloud";
     case "annual-review":
       return r.year ? `/annual-review?year=${r.year}` : "/annual-review";
     case "agent-new":

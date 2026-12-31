@@ -16,16 +16,20 @@ Force restart, Power off); vendor terms stay in the vendor's own console.
 Code: `server/internal/extension/cloud_hosts.go` (the contribution's rules, the registry's providers and the safety
 table), `server/internal/extmgr/extension_cloud.go` (the routes, calling a program, the re-checks),
 `server/internal/extmgr/extension_cloud_ops.go` (bindings, the gate, actions, snapshots, the audit and the computer
-routes' handlers), `server/internal/extmgr/extension_cloud_recovery.go` (start and reconnect),
-`server/internal/extmgr/extension_cloud_tools.go` (the assistant's tools); the web's client and its rules
+routes' handlers), `server/internal/extmgr/cloudanswer` (the re-checks of a program's answers),
+`server/internal/extmgr/cloudkeep` (start and reconnect, keep online: the rules and the loop, with
+`cloudkeep/cloudhosttest` as its fake manager), `server/internal/extmgr/extension_cloud_keep.go` (the manager's side of
+it and the keep routes), `server/internal/extmgr/extension_cloud_tools.go` (the assistant's tools); the web's client and its rules
 `web/src/lib/cloud-hosts.ts`, and `web/src/views/machines/CloudSection.tsx` (the computer's page), `CloudOffline.tsx`
 (the offline sheet's cloud panel), `CloudRecovery.tsx` (what both share: status, next step, steps, targets; rules in
-`web/src/lib/cloud-recovery.ts`), `CloudUnbound.tsx` (the computers' list's line of unbound instances) and
-`CloudParts.tsx` (what they share). Tests: `server/internal/extension/cloud_hosts_test.go`,
+`web/src/lib/cloud-recovery.ts`) and `CloudParts.tsx` (what they share); and the panel of every provider and server,
+`web/src/pages/cloud-servers/` with its rules in `web/src/lib/cloud-servers.ts`. Tests: `server/internal/extension/cloud_hosts_test.go`,
 `server/internal/extmgr/extension_cloud_test.go`, `server/internal/extmgr/extension_cloud_tools_test.go`,
 `web/src/lib/cloud-hosts.test.ts`, `web/src/lib/cloud-recovery.test.ts`, `web/src/views/machines/CloudSection.test.tsx`, `web/src/views/Machines.cloud.test.tsx`,
-`web/src/views/machines/AlertOffline.cloud.test.tsx`, and in a browser `web/e2e/cloud-recovery.mjs` against
-`scripts/mock/machine_cloud_mock.py`. Types:
+`web/src/views/machines/AlertOffline.cloud.test.tsx`, `web/src/lib/cloud-servers.test.ts`,
+`web/src/pages/cloud-servers/CloudServersPage.test.tsx`, the packages above, and in a browser
+`web/e2e/cloud-recovery.mjs` against `scripts/mock/machine_cloud_mock.py` and `web/e2e/cloud-panel.mjs` against
+`scripts/mock/cloud_panel_mock.py`. Types:
 `schema/extension/cloud.schema.json` and `CloudHostItem`, `CloudCustomAction`, `CloudSafety` in
 `schema/extension/manifest.schema.json`.
 
@@ -193,7 +197,9 @@ without asking a program.
   it stops.
 - A binding survives its extension being switched off or failing: `GET …/cloud` answers the binding with a `problem`
   (409 `provider_off`, 502 `plugin_failed`, …) and the computer's page says why and offers only Unlink. Uninstalling the
-  extension leaves the binding too (its problem is `not_found`; a reinstall finds it); the user removes it. A binding
+  extension leaves the binding too: its problem is `not_installed`, the pages say so with **Connect again**, every
+  action is refused with the same code, and nothing is asked of any program. A reinstall finds the binding; otherwise
+  the user removes it. A binding
   keeps the extension id it was made with and is matched through a later rename.
 - A computer removed from the hub is dropped from the bindings the next time they are read (not while the devices list
   no computer at all, which may only mean they have not loaded yet).
@@ -224,6 +230,44 @@ does, and the apps say so: the hub never rewrites the user's connection settings
 The recovery lives in the manager's memory and is read with `GET …/cloud`. A restart of the manager forgets it, and
 nothing breaks: the instance's state says where it is, and Reconnect remains.
 
+## Keep online
+
+A switch per bound computer, off until its owner turns it on. While it is on, the manager brings the computer back by
+itself. Turning it on takes `confirm`: that one yes covers starts that may cost money, so the dialog shows what the
+provider says of the price (`state_detail`), or that it said nothing, and the limits.
+
+Once a minute the loop looks at the kept computers. One that is online costs no request to its provider. For
+one that is offline it reads `cloud.instance` afresh and does at most one thing:
+
+| What it sees | What it does |
+| --- | --- |
+| `stopped`, `preempted` | `start`, with the reconnect that follows |
+| `running`, the computer offline | asks the computer to connect for 2 minutes, then one graceful `reboot` per outage, then stops (`unreachable`). A server without `reboot` is asked to connect for 10 minutes. |
+| `starting`, `stopping`, `rebooting` | waits, at most 15 minutes (`stuck`) |
+| `unknown`, or a provider that can't be asked | nothing. After 30 minutes the owner is told; it goes on reading. |
+| `terminated`, or no longer listed | stops (`gone`) |
+| its extension uninstalled | stops (`not_installed`) |
+
+- **Limits.** 3 starts and restarts an hour and 8 a day unless the owner chose others (1 to 12, 1 to 48). Past the
+  hour's it waits, past the day's it stops (`limit`). Between tries of one outage it waits 1, 2, 5, 15, then 30 minutes.
+  At most one start or restart per provider per round. A try is written down before it is made, so a manager that dies
+  in between counts it and does not make it twice.
+- **Off means off.** A server shut down in Persona stays off (`shut_down`) until someone starts it. One that goes off
+  within 30 minutes of Persona's own start, and was not taken back, is left off and its owner is asked (`turned_off`):
+  someone may have shut it down at the provider. One that ran longer is started again, since short-lived machines end
+  as a matter of course.
+- **No thrashing.** Three runs in a row shorter than 10 minutes and it stops (`flapping`).
+- **A provider's outage.** With three or more kept computers at one provider and over a third of them down, everything
+  there waits for 30 minutes (`paused`), then goes on.
+- **Answers that don't come.** A refused start stops it (`refused`). A lost answer is not sent again: it waits 7
+  minutes and reads the state.
+- **Never by itself:** `hard_reset`, `force_stop`, custom actions, resizing, reinstalling.
+
+`CloudKeep.phase` is `watching`, `acting`, `waiting`, `unknown`, `paused` or `stopped` (with the `reason` above), and
+`text` says it in the reader's language. When only the owner can move it on, one notification goes out that opens the
+panel. Switching it on again begins with nothing held against the computer. The assistant sees all of it in
+`cloud_hosts`; nothing wakes the assistant by itself. The records are one row of the manager's settings.
+
 ## Routes for the apps
 
 For a device with full credentials only; an extension's token or an answer-only device gets 403 `read_only`. Errors
@@ -231,10 +275,13 @@ are `CloudError` `{error, code, safety?, detail?, machine_id?}`, the error in th
 
 | Method | Path | Answer |
 | --- | --- | --- |
-| GET | `/api/v1/extensions/-/cloud` | `CloudProviders`: the enabled providers. No program is asked. |
+| GET | `/api/v1/extensions/-/cloud` | `CloudProviders` `{providers, known?}`: the enabled providers, and in `known` every provider with its `status` (`ready`, `off`, `not_running`, `not_installed`: uninstalled while computers are still bound to it) and how many computers are bound. No program is asked. |
 | GET | `/api/v1/extensions/-/cloud/instances?refresh=1` | `CloudHosts` `{hosts, problems, partial?}`: every provider's instances, each with its actions and safety levels and the computer bound to it. A provider that failed is in `problems`; the others are still listed. |
 | GET | `/api/v1/extensions/-/cloud/bindings` | `CloudBindings`: every binding with what was last read. No program is asked. |
-| GET | `/api/v1/machines/{mid}/cloud?refresh=1` | `CloudMachine` `{bound, binding?, host?, problem?, recovery?}`. A bound computer's provider is asked `cloud.instance`; when it cannot be asked or fails, the answer is still 200 with the binding and the `problem`. |
+| GET | `/api/v1/extensions/-/cloud/keep` | `CloudKeeps`: how keeping each bound computer online goes, those ever switched on. No program is asked. |
+| POST | `/api/v1/extensions/-/cloud/actions` | `CloudServerActionRequest` `{extension, provider, account, instance, request}`: an action on a server itself, bound or not, through the same gate, re-checks and audit as a computer's → `CloudActionOutcome`. |
+| PUT | `/api/v1/machines/{mid}/cloud/keep` | `CloudKeepRequest` `{on, confirm?, per_hour?, per_day?}` → `CloudKeep`. `on` needs `confirm: true` (else 400 `confirmation_required`) and an installed provider. |
+| GET | `/api/v1/machines/{mid}/cloud?refresh=1` | `CloudMachine` `{bound, binding?, host?, problem?, recovery?, keep?}`. A bound computer's provider is asked `cloud.instance`; when it cannot be asked or fails, the answer is still 200 with the binding and the `problem`. |
 | PUT | `/api/v1/machines/{mid}/cloud` | `CloudBindRequest` `{extension, provider, account, instance}` → `CloudMachine`. 409 `already_bound` (with `machine_id`) when another computer holds the instance. |
 | DELETE | `/api/v1/machines/{mid}/cloud` | Unbind → `CloudMachine` `{bound: false}`. |
 | POST | `/api/v1/machines/{mid}/cloud/actions` | `CloudActionRequest` `{action, id?, confirm?, acknowledge?, name?, reconnect?}` → 200 `CloudActionOutcome` (`done`) or 202 (`accepted`). |
@@ -245,7 +292,8 @@ A body (PUT and POST) is at most 16 KiB, held to its schema definition, and may 
 not name: otherwise 400 `bad_request`.
 
 Error codes: 400 `bad_request`, `confirmation_required`, `acknowledgement_required` (the last two with the action's
-`safety`); 403 `read_only`; 404 `not_found` (no such computer, provider or instance), `not_bound`; 409
+`safety`); 403 `read_only`; 404 `not_found` (no such computer or instance), `not_installed` (no installed extension offers the provider),
+`not_bound`; 409
 `already_bound`, `invalid_state`, `provider_off`; 422 `unsupported`, `refused`; 401-like states of the vendor as 409
 `not_signed_in`; 429 `rate_limited`; 503 `capacity`, `no_database` (no database, or the bindings could not be read or
 written); 502 `plugin_failed`; 504 `deadline`.
@@ -255,8 +303,9 @@ An older hub answers 404 to all of them, which the apps read as "no cloud hosts"
 ## Audit
 
 Binds, unbinds and every action that is not `read` are written to the extensions' audit (`plugin_audit`, read back by
-`GET /api/v1/extensions/-/audit` and, per computer, by `…/cloud/audit`): the events `cloud_bind`, `cloud_unbind` and
-`cloud_action`, with the actor (the device, or `assistant` for a tool call a person approved) and a detail of
+`GET /api/v1/extensions/-/audit` and, per computer, by `…/cloud/audit`): the events `cloud_bind`, `cloud_unbind`,
+`cloud_action` and `cloud_keep` (switched on or off), with the actor (the device, `assistant` for a tool call a person
+approved, or `keep_online` for what the manager did by itself) and a detail of
 `{machine_id, provider, instance, action, safety, outcome}` (`action` and `safety` only for `cloud_action`; a custom
 action is written `custom:<id>`). `outcome` is `done`, `accepted`, `refused` (the provider refused, or the instance
 did not offer the action or was in the wrong state) or `failed`. `read` actions are not written.
@@ -266,8 +315,7 @@ No address, no provider's words and nothing of a credential is written. The mana
 
 Two tools, offered only to the assistant's conversations and only while a cloud provider is enabled:
 
-- `cloud_hosts {machine?, refresh?}`: the hosts and the computers bound to them (each named), or one computer's host.
-  Reads only. `machine` is a computer's id or name.
+- `cloud_hosts {machine?, refresh?}`: the hosts and the computers bound to them (each named), or one computer's host, each with how keeping it online goes. Reads only. `machine` is a computer's id or name.
 - `cloud_host_action {machine, action, id?, name?, reconnect?}`: an action on the instance a computer is bound to,
   through the same function as `POST …/cloud/actions` (the same request checks, gate, re-checks and audit, with the
   actor `assistant`). A `read` action runs at once (`snapshot_list` answers the snapshots). A `confirm` or
@@ -322,16 +370,39 @@ The assistant cannot bind or unbind: which computer is which instance stays the 
     **Reassign work…** (the hand-off, `docs/web/web.md` "Machines") when this computer holds work linked to to-dos.
     A hand-off from an offline computer waits for it to reconnect and fails after 24 hours without; the panel says so,
     and offers none when the server was deleted or its provider can't find it (`not_found` from a provider that is
-    installed and on; the hub answers the same code when no extension offers the provider, which is not taken for it). See
+    installed and on; an older hub answers the same code when no extension offers the provider, which is not taken for
+    it). See
     "Not in this version" for what the core would need to move it at once.
 - **The computers' list** (`Machines`): a bound computer shows a small vendor badge with the state the binding last
-  had, and offline its card's **Reconnect** opens the offline sheet (asking a server that is off to connect does nothing); while a provider is enabled, a quiet line under the cards (`CloudUnbound`, no count) opens the instances no
-  computer is bound to, each with **Link…**, which asks which of the computers not linked yet runs on it.
+  had, and offline its card's **Reconnect** opens the offline sheet (asking a server that is off to connect does nothing); once there
+  is a provider or a binding, a quiet link under the cards (no count) opens the cloud panel.
 
 Loading the list asks `GET …/-/cloud` and `GET …/-/cloud/bindings` once (no program is asked; the list and the
-computer's page share one store of both); the instances are read only when the unbound line or the link picker is
-opened, and an instance's state only when a computer's page or the offline sheet shows it. Any failure to read the
-providers or the bindings (an older hub's 404 included) reads as no cloud hosts, and nothing is drawn.
+computer's page share one store of both); the instances are read only by the cloud panel and the link picker, and one
+instance's state only when a computer's page or the offline sheet shows it. Any failure to read the providers or the
+bindings (an older hub's 404 included) reads as no cloud hosts there, and nothing is drawn.
+
+### The panel
+
+`/cloud` (`web/src/pages/cloud-servers/`) is one page for every provider and all of their servers. It is a page of the
+app and not an extension's: the cloud routes refuse an extension's token, a page of one vendor's extension should not
+see the others' servers, and the confirmations have to be the app's own.
+
+- **Servers.** One list, bound or not. What needs the owner comes first, then computers that are offline, the other
+  bound ones, and the servers no computer is bound to. Each row says five things side by side, and none stands in for
+  another: **Power** (the provider's word, and when), **Connection** (whether Persona reaches the computer),
+  **Computer health** (the computer's own alerts; "Good" only for one that is online and was measured), **Cost and
+  credits** (the provider's words, unparsed) and **Keep online**. What nobody said reads "Unknown".
+- **One button.** A row leads with the one thing that helps: Connect again (its extension was uninstalled), Settings
+  and permissions (it is off, not running or signed out), Link…, Start and reconnect, or Reconnect. While the keeper is
+  bringing it back there is none. Everything else is in the row's menu, behind the gates of the computer's page. A
+  server no computer is bound to goes through `POST …/-/cloud/actions`; its confirmation names the server alone.
+- **Providers.** Each with its state (Working only when it answered just now), how many servers and computers it has,
+  and the way to its extension's page, which has its settings, permissions and log.
+- **What it asks.** The providers are asked on opening, on Refresh, after a press, and every 6 seconds while something
+  is on its way (at most 15 minutes). Otherwise only the hub's own records are read, every 20 seconds while the page is
+  shown. A failed read keeps the last list and says why. Another account or assistant starts the page over.
+- **An older hub** without `known` or the keep routes gets the list without the switch.
 
 ## Writing a provider (Part 2)
 

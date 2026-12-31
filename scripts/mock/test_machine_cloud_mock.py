@@ -67,13 +67,13 @@ class CloudMockTest(unittest.TestCase):
         self.ask("GET", "/mock/machine_cloud?scenario=gone")
         self.assertEqual(self.cloud()["host"]["instance"]["state"], "terminated")
 
-    def test_missing_and_not_installed_share_a_code(self):
+    def test_missing_and_not_installed_are_told_apart(self):
         got = []
         for scenario in ("missing", "not_installed"):
             self.ask("GET", "/mock/machine_cloud?scenario=" + scenario)
             problem = self.cloud()["problem"]
             got.append((problem["code"], problem["error"], len(self.ask("GET", "/api/v1/extensions/-/cloud")[1]["providers"])))
-        self.assertEqual(got, [("not_found", "Lightning AI 找不到这台服务器", 1), ("not_found", "没有已安装的扩展提供这个云服务商", 0)])
+        self.assertEqual(got, [("not_found", "Lightning AI 找不到这台服务器", 1), ("not_installed", "Lightning AI 的扩展已经卸载，Persona 不会对这台服务器做任何操作。请安装这家厂商的扩展，然后重新连接。", 0)])
 
     def test_never_connects_and_unknown(self):
         self.ask("GET", "/mock/machine_cloud?scenario=never_connects&speed=0")

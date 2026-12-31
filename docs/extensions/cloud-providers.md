@@ -32,10 +32,11 @@ vendor's extension, enter the key again and link the computer again.
 
 - A computer still linked through `cloud-hosts` shows that its vendor's extension is no longer installed, with
   **Connect again**. Persona asks nothing of the server and starts, stops or restarts nothing until the computer is
-  linked again.
-- Uninstalling `cloud-hosts` deletes its settings and its sealed keys with it, as for any extension. An installed copy
-  does not uninstall itself: remove it in **Settings › Extensions**. Revoke the old key at the vendor as well if you
-  make a new one.
+  linked again: on the **Cloud servers** page, **Link…** on its server offers that computer too, and replaces the old
+  link.
+- Uninstalling `cloud-hosts` deletes the keys you entered in it, whether or not you choose to keep its data, as for any
+  extension. An installed copy does not uninstall itself: remove it in **Settings › Extensions**. Revoke the old key at
+  the vendor as well if you make a new one.
 
 ## Regions
 

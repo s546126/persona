@@ -12,7 +12,7 @@ takes `scenario` (which also starts over) and `speed` (seconds each phase lasts)
   falls_back      the start is accepted, the server begins to start and is off again; the next start works
   gone            the server was deleted
   missing         the provider can't find the server
-  not_installed   no installed extension offers the provider: the hub's code is the same as for missing
+  not_installed   the provider's extension was uninstalled while the computer is still linked
   never_connects  the instance runs but the computer stays offline; its next Reconnect brings it online
   unknown         the provider cannot tell the instance's state
   provider_off    the extension is switched off
@@ -134,8 +134,9 @@ def _machine(lang="en"):
             "error": _hub(lang, "provider_off")}}
     if _state["scenario"] in ("missing", "not_installed"):
         return {"bound": True, "binding": dict(BINDING), "problem": {
-            "extension": "cloud-lightning", "provider": "lightning", "provider_name": "Lightning AI", "code": "not_found",
-            "error": _hub(lang, "not_found" if _state["scenario"] == "missing" else "no_provider")}}
+            "extension": "cloud-lightning", "provider": "lightning", "provider_name": "Lightning AI",
+            "code": "not_found" if _state["scenario"] == "missing" else "not_installed",
+            "error": _hub(lang, "not_found" if _state["scenario"] == "missing" else "not_installed")}}
     detail = _detail(state, lang)
     actions = {"stopped": ["start"], "running": ["stop"], "starting": ["stop"]}.get(state, [])
     out = {"bound": True, "binding": binding, "host": {

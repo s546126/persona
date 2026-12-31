@@ -6,11 +6,14 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { t } from "../../i18n";
 import { api, credentialOwner, enc, subscribeCredentialOwner } from "../../lib/api";
 import { cloudFailure, lifecycleNotes, lostAnswer, recoveryRunning, reloadCloud, runCloudAction, startAndReconnectRequest, useCloudStore } from "../../lib/cloud-hosts";
-import { FOLLOW_LIMIT_MS, liveAttempt, nextAction, nextKey, powerOf, RECONNECT_WAIT_MS, RECOVERY_STEPS, recoveryProgress, serverMissing, START_HOLD_MS, type Attempt, type Watched } from "../../lib/cloud-recovery";
+import { FOLLOW_LIMIT_MS, liveAttempt, nextAction, nextKey, powerOf, RECONNECT_WAIT_MS, RECOVERY_STEPS, recoveryProgress, serverMissing, START_HOLD_MS, uninstalled, type Attempt, type Watched } from "../../lib/cloud-recovery";
 import type { CloudMachine } from "../../lib/extension-wire";
+import { defaultManager, shownManager } from "../../lib/manager-choice";
 import { rankTargets } from "../../lib/machine-capabilities";
 import { openNewAgent } from "../../lib/new-agent";
 import { relativeTime } from "../../lib/relative-time";
+import { navigate } from "../../lib/router";
+import { integrationHref } from "../../lib/settings-href";
 import { refresh as refreshMachines } from "../../lib/store";
 import type { Machine, MachineMetrics } from "../../lib/types";
 import { Button, Pill } from "../../ui/atoms";
@@ -346,7 +349,8 @@ export function CloudNext({ machine, cm, recovery, more }: { machine: Machine; c
       </p>
       {(next !== "none" || more) && (
         <div className="mt-2.5 flex flex-wrap gap-2">
-          {next !== "none" && (
+          {uninstalled(cm) && !online && <ConnectAgain />}
+          {next !== "none" && !uninstalled(cm) && (
             <Button tone="primary" icon={next === "start" || next === "wait" ? "power" : "retry"} busy={next === "wait" || checking} disabled={next === "wait"} onClick={() => void press()} testId="cloud-recover" className="[@media(pointer:coarse)]:min-h-11">
               {label}
             </Button>
@@ -370,6 +374,16 @@ export function CloudNext({ machine, cm, recovery, more }: { machine: Machine; c
         </div>
       )}
     </div>
+  );
+}
+
+/** The way back for a server whose provider's extension was uninstalled: the extensions to install, its own among them. */
+export function ConnectAgain() {
+  const manager = shownManager();
+  return (
+    <Button tone="primary" onClick={() => navigate(integrationHref({ kind: "catalog" }, manager !== defaultManager() ? manager : undefined))} testId="cloud-connect-again">
+      {t("cloud-servers.connect_again")}
+    </Button>
   );
 }
 

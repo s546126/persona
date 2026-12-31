@@ -20,13 +20,18 @@ import type {
   CloudInstance,
   CloudInstanceID,
   CloudInstanceState,
+  CloudKeep,
+  CloudKeepRequest,
+  CloudKeeps,
   CloudLifecycle,
   CloudMachine,
   CloudMachineID,
   CloudProvider,
   CloudProviders,
+  CloudProviderState,
   CloudRecovery,
   CloudSafety,
+  CloudServerActionRequest,
   CloudSnapshot,
   CloudSnapshots,
   CloudSpec,
@@ -79,7 +84,7 @@ export function lostAnswer(f: CloudFailure): boolean {
   return ["", "deadline", "plugin_failed"].includes(f.code) && !(f.status && f.status >= 400 && f.status < 500);
 }
 
-const FALLBACK_CODES = new Set(["provider_off", "not_signed_in", "plugin_failed", "deadline", "capacity", "rate_limited", "already_bound", "not_bound", "unsupported", "invalid_state", "refused", "read_only"]);
+const FALLBACK_CODES = new Set(["provider_off", "not_signed_in", "plugin_failed", "deadline", "capacity", "rate_limited", "already_bound", "not_bound", "unsupported", "invalid_state", "refused", "read_only", "not_installed"]);
 
 function fallbackError(code: string): string {
   return FALLBACK_CODES.has(code) ? t(`machines-cloud.err_${code}`) : "";
@@ -134,6 +139,37 @@ export function runCloudAction(mid: string, req: CloudActionRequest): Promise<Cl
 export async function fetchCloudSnapshots(mid: string, signal?: AbortSignal): Promise<CloudSnapshot[]> {
   const r = await api<CloudSnapshots>(`${machineBase(mid)}/snapshots`, { signal, timeout: pastHub(15_000) });
   return r?.snapshots ?? [];
+}
+
+/** Every provider the hub knows of, the ones that are off or uninstalled too. An older hub names only the enabled ones. */
+export async function fetchCloudProviderStates(signal?: AbortSignal): Promise<CloudProviderState[]> {
+  try {
+    const r = await api<CloudProviders>(POINT, { signal, dedupe: false });
+    return r?.known ?? (r?.providers ?? []).map((p) => ({ ...p, status: "ready" as const }));
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return [];
+    throw e;
+  }
+}
+
+/** How keeping each linked computer online goes; null from a hub that can't keep one online. */
+export async function fetchCloudKeeps(signal?: AbortSignal): Promise<CloudKeep[] | null> {
+  try {
+    const r = await api<CloudKeeps>(`${POINT}/keep`, { signal, dedupe: false });
+    return r?.keeps ?? [];
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 404 || e.status === 405)) return null;
+    throw e;
+  }
+}
+
+export function setCloudKeep(mid: string, req: CloudKeepRequest): Promise<CloudKeep> {
+  return api<CloudKeep>(`${machineBase(mid)}/keep`, { method: "PUT", json: req, timeout: pastHub(10_000) });
+}
+
+/** An action on a server itself, whether or not a computer is linked to it. */
+export function runCloudServerAction(req: CloudServerActionRequest): Promise<CloudActionOutcome> {
+  return api<CloudActionOutcome>(`${POINT}/actions`, { method: "POST", json: req, timeout: pastHub(30_000) });
 }
 
 // ── the shared store: the providers and the bindings, one read of each per load ──
@@ -408,8 +444,10 @@ export function actionLabel(a: Pick<CloudHostAction, "action" | "id" | "title">)
   return kind ? t(`machines-cloud.action_${kind}`) : a.action;
 }
 
-/** What the confirmation says will happen, naming the computer and the instance. */
-export function confirmBody(a: CloudHostAction, machine: string, instance: string): string {
+/** What the confirmation says will happen, naming the computer and the instance. Without a computer (a server none is
+ *  linked to) it names the server alone. */
+export function confirmBody(a: CloudHostAction, machine: string | undefined, instance: string): string {
+  if (machine === undefined) return a.action === "custom" && a.confirm_text?.trim() ? a.confirm_text.trim() : t("machines-cloud.confirm_server", { action: actionLabel(a), instance });
   if (a.action === "custom") return a.confirm_text?.trim() || t("machines-cloud.confirm_custom", { action: actionLabel(a), machine, instance });
   const kind = standardKind(a.action);
   return kind && kind !== "sync_ip" && kind !== "console" && kind !== "snapshot_list"

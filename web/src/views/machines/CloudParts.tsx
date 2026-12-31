@@ -60,7 +60,8 @@ export function FailureLine({ failure, className }: { failure: CloudFailure | nu
  *  be lost and showing the instance's id, which the request sends back as its acknowledgement. */
 export function ActionConfirm({ action, machine, instance, busy, failure, onCancel, onConfirm }: {
   action: CloudHostAction;
-  machine: string;
+  /** The computer linked to it; none: the server alone is named. */
+  machine?: string;
   instance: CloudInstance;
   busy: boolean;
   failure: CloudFailure | null;
@@ -73,7 +74,7 @@ export function ActionConfirm({ action, machine, instance, busy, failure, onCanc
     <Dialog
       open
       onClose={() => !busy && onCancel()}
-      title={t(destructive ? "machines-cloud.confirm_title_destructive" : "machines-cloud.confirm_title", { action: label, machine })}
+      title={t(destructive ? "machines-cloud.confirm_title_destructive" : "machines-cloud.confirm_title", { action: label, machine: machine ?? hostName(instance) })}
       footer={
         <>
           <Button tone="quiet" disabled={busy} onClick={onCancel}>{t("common.cancel")}</Button>

@@ -44,11 +44,18 @@ export interface Watched {
   missing?: boolean;
 }
 
-/** Whether the provider itself can't find the server: deleted, or no longer the account's. The hub uses the same code
- *  when no installed extension offers the provider, so only a provider that is installed and on (`providers`) counts. */
+/** Whether the provider itself can't find the server: deleted, or no longer the account's. Older hubs
+ *  use the same code when no installed extension offers the provider, so only a provider that is installed and on
+ *  (`providers`) counts. */
 export function serverMissing(cm: CloudMachine | null | undefined, providers: readonly CloudProvider[] | null): boolean {
   const p = cm?.problem;
   return p?.code === "not_found" && !!providers?.some((x) => x.id === p.provider && x.extension === p.extension);
+}
+
+/** Whether the extension of its provider is no longer installed. Persona then does nothing to the server, and only
+ *  connecting the provider again helps. */
+export function uninstalled(cm: CloudMachine | null | undefined): boolean {
+  return cm?.problem?.code === "not_installed";
 }
 
 /** `fell` only means something while the server is off: one that moved again since is on its way. */
@@ -134,14 +141,14 @@ export function recoveryProgress(cm: CloudMachine | null | undefined, online: bo
 }
 
 /** The key of the sentence that says what to do next (machines-cloud.next_*). */
-export type NextKey = "online" | "start" | "reconnect" | "link" | "wait" | "slow" | "overdue" | "stopping" | "check" | "problem" | "missing" | "gone";
+export type NextKey = "online" | "start" | "reconnect" | "link" | "wait" | "slow" | "overdue" | "stopping" | "check" | "problem" | "uninstalled" | "missing" | "gone";
 
 export function nextKey(cm: CloudMachine | null | undefined, online: boolean, attempt?: Attempt | null, watched: Watched = {}): NextKey {
   if (online) return "online";
   const next = nextAction(cm, online, attempt, watched);
   if (next === "wait") return powerOf(cm) === "stopping" ? "stopping" : cm?.recovery?.phase === "failed" && isStarting(powerOf(cm)) ? "slow" : "wait";
   if (next === "none") return "gone";
-  if (next === "check") return watched.missing ? "missing" : cm?.problem ? "problem" : watched.overdue ? "overdue" : "check";
+  if (next === "check") return watched.missing ? "missing" : uninstalled(cm) ? "uninstalled" : cm?.problem ? "problem" : watched.overdue ? "overdue" : "check";
   // it runs and a try to connect already failed: pressing again alone may not help, so say what to look at
   if (next === "reconnect" && recoveryProgress(cm, online, attempt, watched).outcome === "failed") return "link";
   return next;

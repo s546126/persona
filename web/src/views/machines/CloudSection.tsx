@@ -5,7 +5,7 @@
 // back, its steps and the computers that can take the work; the address, place and size, Refresh, and the instance's own actions: Start, Shut down and
 // Restart in the row, the rest and Unlink in the menu. Each action passes its gate as interface ("Actions and safety
 // levels"): read runs at once, confirm asks in a dialog that names the computer, destructive asks in the danger tone
-// and sends the instance's id back. The row shows the press's progress and outcome, and the section reads the host
+// and sends the instance's id back. The switch that keeps it online is pages/cloud-servers/KeepOnline.tsx. The row shows the press's progress and outcome, and the section reads the host
 // again after a write, every few seconds while the instance is on its way or a recovery runs (not while the page is
 // hidden, and not for ever). A provider that is off or failing leaves the binding, its words and only Unlink.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -42,7 +42,8 @@ import {
 } from "../../lib/cloud-hosts";
 import type { CloudBinding, CloudHost, CloudHostAction, CloudHosts, CloudMachine, CloudSnapshot } from "../../lib/extension-wire";
 import { isAbort } from "../../lib/api";
-import { currentCloud } from "../../lib/cloud-recovery";
+import { currentCloud, uninstalled } from "../../lib/cloud-recovery";
+import { costNotes } from "../../lib/cloud-servers";
 import { useScopedMachines, useScopedTodos } from "../../lib/current-assistant";
 import { offlineHandoffAgents } from "../../lib/machine-handoff";
 import { useMachineMetrics } from "../../lib/machine-metrics";
@@ -55,8 +56,9 @@ import type { MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { HandoffStep } from "./AlertHandoff";
 import { scrollBehavior } from "../../ui/stream/motion";
+import { ComputerKeepOnline } from "../../pages/cloud-servers/KeepOnline";
 import { ActionConfirm, FailureLine, HostList, InstanceFacts, StateChip, VendorBadge } from "./CloudParts";
-import { CloudNext, CloudStatus, CloudTargets, useCloudRecovery } from "./CloudRecovery";
+import { CloudNext, CloudStatus, CloudTargets, ConnectAgain, useCloudRecovery } from "./CloudRecovery";
 
 /** How often a host on its way is read again, and for how long at most after the last press or change. */
 export const CLOUD_POLL_MS = 4_000;
@@ -383,6 +385,9 @@ function Bound({ mid, machineName, binding, heading }: { mid: string; machineNam
               )}
             </div>
           )}
+          {/* online, nothing else on the page says how to get its provider back */}
+          {uninstalled(cm) && !away && <ConnectAgain />}
+          {!uninstalled(cm) && <ComputerKeepOnline mid={mid} machine={machineName} provider={host?.provider_name || binding.provider_name || binding.provider} notes={costNotes(instance)} />}
           {away && <AwayWork source={machine} gone={recovery.gone} />}
         </div>
       </div>

@@ -18,9 +18,6 @@
   "address": "地址",
   "problem_line": "{provider}：{error}",
   "partial": "有些账户无法读取，这个列表可能不完整。",
-  "unbound_open": "把云服务器关联到电脑…",
-  "unbound_title": "尚未关联电脑的云服务器",
-  "unbound_body": "把每台服务器关联到运行在它上面的电脑，这样电脑页面就能显示服务器，并在它关机时把它开起来。",
   "state_running": "运行中",
   "state_stopped": "已关机",
   "state_starting": "正在开机",
@@ -121,5 +118,9 @@
   "next_overdue": "等待时间远超平时。请重新检查，或到服务商控制台查看。",
   "start_fell": "服务商接受了开机请求，但云服务器没有启动。原因可看上方服务商的说明。",
   "reassign_gone": "{machine} 上的工作无法改派，因为改派要等它重连。请在上面的电脑新建 Agent，重新交代这项工作。",
-  "next_missing": "服务商找不到这台云服务器，可能已删除，或账户已更换。请在可用的电脑上新建 Agent，也可以重新检查。"
+  "next_missing": "服务商找不到这台云服务器，可能已删除，或账户已更换。请在可用的电脑上新建 Agent，也可以重新检查。",
+  "open_panel": "云服务器…",
+  "confirm_server": "对云服务器 {instance} 执行「{action}」。没有电脑关联它。",
+  "err_not_installed": "这台云服务器的扩展已经卸载。",
+  "next_uninstalled": "厂商的扩展已经卸载，Persona 不会对服务器做任何操作。请重新连接这家厂商。"
 }
